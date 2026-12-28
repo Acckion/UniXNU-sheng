@@ -4,6 +4,8 @@
 
 [R4](docs/r3-handoff.md#r4-data-binding) is the installed test branch. This branch builds **R4D** with the same Data binding check, both reviewed data imports and the sheng startup job check. Keep the existing private Data seed for the kernel build, EFI package and final menu check. The earlier R3, R3W, R3D and R3N images used a different volume identity. Keep them for comparison only. Read `dual-r4` and `dual-r4d` logs separately.
 
+For a [paired R4D build](docs/r1-build.md#compare-with-installed-r4), supply the installed R4 runtime and its original tree. The checker reopens both menus. It rejects differences in the runtime, trust bundle, root policy, Data seed or boot settings other than time and label. Keep both image hashes with the test.
+
 **ipados27-dual** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
 
 | Need | Start here |

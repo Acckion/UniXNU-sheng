@@ -82,6 +82,33 @@ python3 -B tests/dual/test_service_sample.py
 
 The combined check reads the compact FAT back out of the menu and matches all eight extracted files to the source. It compares the prelinked candidate with its map, checks the later EFI kernel including the panic display, validates the original OS resources and checks the signed archive. The boot parent is still B. Nothing here selects a slot, erases Android, formats a volume or changes TWRP.
 
+## Compare with installed R4
+
+Keep an independent verified R4 menu, its payload and report, its staged
+kernel tree, its runtime directory and the original runtime check. Rebuild
+the R4D kernel with the same original private Data seed. In a fresh output
+directory use the R4 runtime and check for the R4D packaging invocation.
+Pass that runtime again to the final R4D verification command, adding
+`--reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD"`. Keep the R4D tree,
+prelink, menu and payload as the primary inputs. The normal single-build
+check still requires the runtime to have been built from that build's own
+tree.
+
+The paired check extracts both compact EFI filesystems independently and
+checks both kernel bindings to the Data seed. It verifies the runtime
+against its original build tree, matches the runtime verification tools,
+compares the two installed payload inventories, and rejects changes to
+the addon, trust bundle, root policy, Data seed or kernel arguments apart
+from the unique epoch and build tag. Keep the two immutable input trees.
+Editing their runtime receipts invalidates the experiment.
+
+The local control pinned all 68 R4 runtime files. The ordinary and paired
+R4D menus carried the same R4D kernel. The ordinary menu failed the R4
+runtime comparison as expected. Both R4D builds use `dual-r4d`, so save the
+image digest and the `reference_r4` receipt alongside each measurement.
+This comparison controls user-space differences. The R4D kernel still
+includes both the watchdog binding and the startup job check.
+
 ## Qualification boundary
 
 The installed reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). These instructions build [R4D](r3-handoff.md#r4d-host-candidate) for host testing. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.

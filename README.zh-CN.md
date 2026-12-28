@@ -4,6 +4,8 @@
 
 实机安装的是 [R4](docs/r3-handoff.md#r4-data-binding)。本分支构建 **R4D**，保留 R4 的数据卷检查、两处内核数据引用修复和平板启动服务核验。编译、封包和菜单检查须使用同一份本机 Data 种子。R3、R3W、R3D、R3N 旧镜像找错了卷，仅供比对，请勿安装。读取日志时分开核对 `dual-r4` 和 `dual-r4d`。
 
+[R4D 对照构建](docs/r1-build.md#compare-with-installed-r4)复用平板上 R4 的运行文件。核验工具按原始构建目录分别拆开两份菜单，检查图形插件、信任缓存、根策略和 Data 种子。启动参数只允许时间和版本标签不同。两个 R4D 包共用日志标记，请按镜像摘要区分。
+
 本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
 
 - [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
