@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R17** extends the [GPU input boost](docs/r1-build.md#r17-gpu-input-window) from 100 to 200 ms for swipe and scroll animations. The R16 panel profile, clock ceiling and thermal limits stay in place. The host test measures governor decisions only.
+
 **R16** adds the [internal display profile](docs/r1-build.md#r16-internal-display). The panel is 294 ppi with 66 px corners at 2×. Both visual quality values follow the stock M5 tablet. App resources can fall back to iPad16,5. The primary model, graphics runtime and memory window are unchanged.
 
 **R15** booted on sheng. [On-device checks](docs/r1-build.md#r15-device-results) confirmed resizable or side-by-side windows and the Apple Pencil settings page. The touch driver still filters stylus reports. AirDrop found no recipient in either direction. Automatic brightness remains on hold.

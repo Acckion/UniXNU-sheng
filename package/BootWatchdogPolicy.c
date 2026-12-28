@@ -106,7 +106,9 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchd
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040"
 #if SHENG_IPADOS27_POLICY
     " thermal=1 thermal-ms=100 cpufreq-boost=1 cpufreq-boost-max-c=75"
-    " gpu-ifpc=0 gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1"
+    // R17 holds the touch/HID vote through the start of a page settle or fling.
+    // GpuDcvsPolicy still gates and caps it for power, panel state and temperature.
+    " gpu-ifpc=0 gpu-dcvs-boost-ms=200 gpu-dcvs-hid-boost=1"
     // These are read through PE_parse_boot_argn in ArmCpu::start. Retain both
     // R12 values here so the explicit device opt-ins fit the loader limit.
     " armcpu-spi-ipi=1 armcpu-self-ipi=1"

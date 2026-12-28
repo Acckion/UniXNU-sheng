@@ -397,6 +397,42 @@ class ControlImage(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 compare(old, dict(new, kernel_args=new['kernel_args'] + ' ' + extra))
 
+    def test_r17_keeps_panel_and_limits_delta_to_input_tail(self):
+        api = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        compare, mod = api['compare_r16'], api['payload']
+        args = ('build-tag=dual-r16 epoch=8 log=1 buttons=1 sheng-tap-ms=175 '
+                'dpu-layers=2 audio=4 log-audio=1 offline-legacy-unit-scale=2 usb=1 '
+                'gpu-dcvs=1 gpu-dcvs-active-min=5 gpu-metal=1 vsync=120 cpufreq=4 '
+                'backlight=1 touch=4 dpu-ubwc=2')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r16', tablet_model=pack['TABLET_MODEL'])
+        new = copy.deepcopy(old)
+        new['kernel_args'] = args.replace('dual-r16', 'dual-r17').replace('epoch=8', 'epoch=9')
+        new.update(kernel_sha256='r17', payload_kernel_sha256='r17-compact')
+        for key in (mod.CONFIG, mod.KERNEL, mod.KERNEL + '.adt', mod.KERNEL + '.crypto-hmac.json'):
+            new['firmware_files'][key] += '-changed'
+        compare(old, new)
+        for bad in ('gpu-dcvs-boost-ms=100', 'cpufreq=3', 'log=0', 'data-reset=1'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'] + ' ' + bad))
+        with self.assertRaises(ValueError):
+            compare(old, dict(new, tablet_model='different'))
+        for key in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][key] += '-bad'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                compare(old, bad)
+
+    def test_r17_packed_gpu_policy(self):
+        check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['check_gpu_tail']
+        old = (b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 thermal=1 '
+               b'gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1\0')
+        new = old.replace(b'ms=100', b'ms=200')
+        check(old, new)
+        for bad in (old, new + new, new[:-1], new.replace(b'thermal=1', b'thermal=0'),
+                    new.replace(b'ms=200', b'ms=2000'), new.replace(b'hid-boost=1', b'hid-boost=0')):
+            with self.assertRaises(ValueError):
+                check(old, bad)
+
     def test_r12_excludes_only_the_board_respawn(self):
         verify = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
         prefix = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 disable-jobs='

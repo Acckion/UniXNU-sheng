@@ -72,7 +72,8 @@ python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
 python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
   --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --tree "$T" \
   --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
-  --previous "$PREVIOUS" --reference-r15 "$R15_MENU" "$R15_PAYLOAD" --out "$OUT/receipt.json"
+  --previous "$PREVIOUS" --reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
+  --reference-r15 "$R15_MENU" "$R15_PAYLOAD" --out "$OUT/receipt.json"
 python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
   --metal "$M" --os-root "$OS_ROOT" --out "$OUT/host"
 KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUT/menu.img" SHENG_V0_LEGACY="${LEGACY_BOOT:-}" \
@@ -330,7 +331,7 @@ is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
 For the optional historical comparison, pass all of the following controls.
-For routine R16 builds use the R15 control alone.
+For routine R17 builds supply both the R16 panel release and its R15 control.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -344,15 +345,41 @@ For routine R16 builds use the R15 control alone.
 --reference-r12 "$R12_MENU" "$R12_PAYLOAD" \
 --reference-r13 "$R13_MENU" "$R13_PAYLOAD" \
 --reference-r14 "$R14_MENU" "$R14_PAYLOAD" \
---reference-r15 "$R15_MENU" "$R15_PAYLOAD"
+--reference-r15 "$R15_MENU" "$R15_PAYLOAD" \
+--reference-r16 "$R16_MENU" "$R16_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11, R12, R13, R14, R15 and R16.
+All 68 entries must match across R10, R11, R12, R13, R14, R15, R16 and R17.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
 audio and USB paths. Keep the verified R13 readback locally for recovery.
+
+## R17 GPU input window
+
+Only the iPadOS 27 built-in GPU input window changes, from 100 to 200 ms.
+The last observed touchscreen, button or keyboard report refreshes the window.
+This covers the start of a fling or page snap. The same cap, L5 active
+floor, temperature policy, panel-off and low-power gates apply. A short
+interaction may consume a little more energy. Constant touch and saturated
+rendering can already request the highest permitted level.
+
+Run `python3 scripts/check-tablet-gpu.py`. With a 16 ms sample period,
+4% synthetic GPU busy time and no new input, the first lower vote moves
+from 112 to 208 ms. A 128 ms gap between reports no longer drops a level
+in this trace. The test also checks pending input under thermal pressure,
+low power, panel blanking and GPU cooldown. These are requested levels.
+They do not establish delivered frames or battery life on a tablet.
+
+The release verifier extracts both built-in argument strings from the
+actual R16 and R17 menus and checks the single change. External arguments
+must match except for the boot epoch and release tag. The board tree
+must match except for its seed. Keep the full R16 menu for rollback.
+
+After startup settles, flip between the same two Home Screen pages, then
+fling the General list in Settings. Watch the first part of the glide
+after lifting your finger, page settling, local flicker and warmth.
 
 ## R16 internal display
 
@@ -656,7 +683,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R16 recipe uses the dual-r16 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R17 recipe uses the dual-r17 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

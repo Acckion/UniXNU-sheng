@@ -189,6 +189,36 @@ def compare_r15(before, after):
                         payload.KERNEL + '.crypto-hmac.json'}, 'unexpected R16 file changes')
 
 
+def compare_r16(before, after):
+    """Keep R16's display, runtime and thermal controls. Only change the built-in HID tail."""
+    compare_tablet(before, after, 'dual-r16', 'dual-r17', (
+        'gpu-dcvs=1', 'gpu-dcvs-active-min=5', 'gpu-metal=1', 'vsync=120', 'cpufreq=4',
+        'offline-legacy-unit-scale=2', 'dpu-ubwc=2', 'usb=1', 'backlight=1', 'touch=4'))
+    require(before.get('tablet_model') == after.get('tablet_model') == pack['TABLET_MODEL'],
+            'R16 tablet class changed')
+    require(not any(v.partition('=')[0] == 'gpu-dcvs-boost-ms' for v in after['kernel_args'].split()),
+            'loader masks built-in GPU vote')
+    changed = {name for name in payload.FILES if before['firmware_files'][name] != after['firmware_files'][name]}
+    require(changed == {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
+                        payload.KERNEL + '.crypto-hmac.json'}, 'unexpected R17 file changes')
+
+
+def check_gpu_tail(previous, current):
+    """Compare the complete policy strings extracted from both EFI kernels."""
+    def policy(kernel, ms):
+        key = b'gpu-dcvs-boost-ms='
+        anchor = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 '
+        require(kernel.count(key) == 1 and kernel.count(anchor) == 1, 'ambiguous GPU policy')
+        start = kernel.index(anchor)
+        end = kernel.find(b'\0', start, start + 4096)
+        line = kernel[start:end]
+        value = key + str(ms).encode('ascii')
+        require(end > start and value in line.split() and b'gpu-dcvs-hid-boost=1' in line.split(),
+                'wrong GPU input boost')
+        return line.replace(value, key)
+    require(policy(previous, 100) == policy(current, 200), 'other built-in settings changed')
+
+
 def compare_usb_control(before, after, prior, current):
     compare_tablet(before, after, prior, current, (
         'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
@@ -222,7 +252,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15") else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -246,6 +276,9 @@ def verify_usb_control(a, meta, work, new, addon, inputs, label, compare):
         sku = meta.get('tablet_model')
         require(sku == pack['TABLET_MODEL'], 'missing tablet model')
         expected = sorted(expected + pack['TABLET_DELTA'])
+    if label == 'R16':
+        sku = meta['tablet_model']
+        pack['features'].verify(old, 16)
     revision = {'R14': 15, 'R15': 16}.get(label)
     if revision:
         sku = meta['tablet_model']
@@ -381,6 +414,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r16', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   help='compare the input boost with the R16 panel release')
     p.add_argument('--reference-r15', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True), required=True,
                    help='check the four interface fields against the unchanged R15 kernel and runtime')
@@ -523,8 +559,16 @@ def main():
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         addon = actual[payload.KERNEL + '.gpuaddon']
+        r16_meta, r16_tree, control16 = verify_usb_control(
+            a, meta, w / 'control16', new, addon, a.reference_r16, 'R16', compare_r16)
+        prior = subprocess.check_output(['mtype', '-i', w / 'control16/verify.fat', '::/' + payload.KERNEL])
+        require(hashlib.sha256(prior).hexdigest() == r16_meta['firmware_files'][payload.KERNEL],
+                'R16 control kernel mismatch')
+        check_gpu_tail(prior, actual[payload.KERNEL])
+        control16.update(gpu_input_ms=[100, 200], other_builtin_args_equal=True,
+                         panel_unchanged=True, service_overrides=[], performance='needs-device')
         r15_meta, r15_tree, control15 = verify_usb_control(
-            a, meta, w / 'control15', new, addon, a.reference_r15, 'R15', compare_r15)
+            a, r16_meta, w / 'control15', r16_tree, addon, a.reference_r15, 'R15', compare_r15)
         control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
                          service_overrides=[], activation='needs-device')
         control = control14 = None
@@ -617,6 +661,7 @@ def main():
                                 runtime_activation='needs-device')
     summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
+    summary['reference_r16'] = control16
     summary['reference_r15'] = control15
     if control14:
         summary['reference_r14'] = control14

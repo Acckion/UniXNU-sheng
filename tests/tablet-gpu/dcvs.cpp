@@ -51,7 +51,60 @@ static void check_continuous() {
     }
 }
 
+// Model a 4% busy animation at the governor's 16 ms cadence after the last
+// input sample. Each vote succeeds. The test predicts requests, not display FPS.
+static unsigned first_step_down(unsigned tail_ms, unsigned hid_period_ms = 0) {
+    auto base = sheng_gpu_dcvs_make_config(1, 5, 80, true, 95, 5);
+    sheng_gpu_dcvs_set_display_wake_mode(&base, SHENG_GPU_DISPLAY_WAKE_DESKTOP);
+    auto cfg = sheng_gpu_dcvs_effective_config_ex(&base, SHENG_GPU_PM_AUTO, false, 0, true);
+    ShengGpuDcvsState state{};
+    ShengGpuDcvsSpan span{};
+    sheng_gpu_dcvs_span_init(&span, 3);
+    uint64_t peak = 0;
+    unsigned until = 0;
+    for (unsigned t = 0; t <= 320; t += 16) {
+        if (t == 0 || (hid_period_ms && t % hid_period_ms == 0)) until = t + tail_ms;
+        // Start at L8. Every sample has the same demand until the first step.
+        auto s = sheng_gpu_dcvs_span_record(&span, 16 * ms * 4 / 100, 16 * ms,
+                                            sheng_gpu_mhz[SHENG_GPU_TOP], true);
+        if (s.need_mhz > peak) peak = s.need_mhz;
+        ShengGpuDcvsInput in{SHENG_GPU_TOP, 1, s.span_active, true, true, s.sum_busy,
+                             s.sum_ns, s.need_mhz, peak, 0, 0, UINT64_MAX, t < until, false, 40000};
+        auto d = sheng_gpu_dcvs_decide(&cfg, &in, &state);
+        if (d.want < SHENG_GPU_TOP) return t;
+    }
+    return UINT32_MAX;
+}
+
+static void check_hid_tail() {
+    const unsigned old = first_step_down(100), current = first_step_down(200);
+    assert(old == 112 && current == 208);
+    assert(first_step_down(100, 128) == 112);
+    assert(first_step_down(200, 128) == UINT32_MAX);
+    // Exercise a *pending* boost across the state change, without a new input.
+    auto base = sheng_gpu_dcvs_make_config(1, 5, 80, true, 95, 5);
+    auto pending = [&](unsigned mode, bool off, unsigned pressure, int32_t temp) {
+        auto cfg = sheng_gpu_dcvs_effective_config_ex(&base, mode, off, pressure, true);
+        ShengGpuDcvsInput in{};
+        in.cur = 1;
+        in.sum_ns = 16 * ms;  // A complete idle interval, never an empty first window.
+        in.disp_age_ns = UINT64_MAX;
+        in.touch_active = true;
+        in.gpu_mc = temp;
+        ShengGpuDcvsState state{};
+        return sheng_gpu_dcvs_decide(&cfg, &in, &state).want;
+    };
+    assert(pending(SHENG_GPU_PM_AUTO, false, 0, 40000) == SHENG_GPU_TOP);
+    assert(pending(SHENG_GPU_PM_LOW_POWER, false, 0, 40000) == 1);
+    assert(pending(SHENG_GPU_PM_AUTO, true, 0, 40000) == 1);
+    assert(pending(SHENG_GPU_PM_AUTO, false, 3, 40000) == 1);
+    assert(pending(SHENG_GPU_PM_AUTO, false, 0, 96000) == 1);
+    std::printf("PASS R17 synthetic HID tail, first lower vote %u -> %u ms, power and thermal gates preserved\n",
+                old, current);
+}
+
 int main() {
+    check_hid_tail();
     check_continuous();
     assert(sheng_gpu_dcvs_poll_ms(false, true, false) == 100);
     assert(sheng_gpu_dcvs_poll_ms(false, false, false) == 16);
