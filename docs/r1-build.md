@@ -72,7 +72,7 @@ python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
 python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
   --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --tree "$T" \
   --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
-  --previous "$PREVIOUS" --out "$OUT/receipt.json"
+  --previous "$PREVIOUS" --reference-r15 "$R15_MENU" "$R15_PAYLOAD" --out "$OUT/receipt.json"
 python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
   --metal "$M" --os-root "$OS_ROOT" --out "$OUT/host"
 KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUT/menu.img" SHENG_V0_LEGACY="${LEGACY_BOOT:-}" \
@@ -330,7 +330,7 @@ is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
 For the optional historical comparison, pass all of the following controls.
-For routine R15 builds use the R14 control alone.
+For routine R16 builds use the R15 control alone.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -343,15 +343,62 @@ For routine R15 builds use the R14 control alone.
 --reference-r11 "$R11_MENU" "$R11_PAYLOAD" \
 --reference-r12 "$R12_MENU" "$R12_PAYLOAD" \
 --reference-r13 "$R13_MENU" "$R13_PAYLOAD" \
---reference-r14 "$R14_MENU" "$R14_PAYLOAD"
+--reference-r14 "$R14_MENU" "$R14_PAYLOAD" \
+--reference-r15 "$R15_MENU" "$R15_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11, R12, R13, R14 and R15.
+All 68 entries must match across R10, R11, R12, R13, R14, R15 and R16.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
 audio and USB paths. Keep the verified R13 readback locally for recovery.
+
+## R16 internal display
+
+The [Xiaomi panel](https://www.mi.com/global/product/xiaomi-pad-6s-pro-124/specs/)
+runs at 3048 by 2032 with 294 pixels per inch. The sheng
+[HyperOS 4.0.4.0 package](https://bn.d.miui.com/OS4.0.4.0.XNXCNXM/sheng-ota_full-OS4.0.4.0.XNXCNXM-user-17.0-6200ca6cb6.zip)
+sets the general, top and bottom rounded corner radii to 66 pixels in
+DevicesAndroidOverlay.apk under both default and anydpi. The 86 pixel
+status bar and 208 pixel mask strips describe different dimensions.
+
+R15 reported a display scale of 2 over USB. Use 66 / 2 = 33 points in the
+[paired little-endian format used by fuxi](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/board.toml#L320-L322).
+R15 omitted the product radius. The stock J820AP product value is 30/1.
+The stock four-byte zero under chosen is a separate placeholder.
+
+| Location | R16 value | Check |
+| --- | --- | --- |
+| product / display-corner-radius | 33/1, eight bytes | Inspect the four outer screen corners in both orientations. Keep the 2x scale. |
+| product / ui-background-quality and ui-weather-quality | 100 each, unsigned 32-bit | Compare the same wallpaper, Control Center and weather page without changing accessibility preferences. |
+| product / compatible-device-fallback | iPad16,5, NUL-terminated | Both M5 variants use this resource fallback in Xcode. The main identity remains iPad17,3. |
+| chosen / display-rotation and display-boot-rotation | 0 from the internal GOP handoff | Check USB after boot. The display scale remains 2. |
+| arm-io / gop-display | dot-pitch 294 and dot-pitch-float 294.0, default color 0 | Inspect the NativeGOPFramebuffer provider. The binary32 representation is 0x43930000. |
+
+Only the iPadOS 27 builder enables the new internal panel metadata. The
+[GOP driver](../package/LegacyDisplayProbe.cpp) publishes it before attaching
+the framebuffer. Its getDotPitch method consumes a four-byte integer from
+the provider. The additional binary32 property follows the J820AP layout.
+The sheng panel keeps its own driver, timing, sRGB, scanout and power limits.
+The build creates no Apple disp0 controller. No DPI value is applied to an
+external monitor. A successful property read establishes publication only.
+Check actual UI layout, corner clipping, gestures and window resizing on the tablet.
+
+### Other J820AP properties reviewed
+
+| Keys | Decision |
+| --- | --- |
+| bluetooth-lea2 | The private flag alone cannot prove LE Audio. Keep the existing Bluetooth path until transport support is measured. |
+| supports-audio-mix, supports-auto-mic-mode | Separate software candidates. Check [Audio Mix](https://support.apple.com/en-euro/guide/ipad/ipada587259a/27/ipados/27) with a compatible video and [microphone modes](https://support.apple.com/zh-cn/101993) in a supported app. The exact mapping of these private keys remains unverified. |
+| stereo-sound-recording | The current [input route](../package/AudioProbe.cpp) uses AMIC3. Speaker channels do not establish two independent microphone inputs. |
+| wireless-splitter | A paired headset does not prove simultaneous playback or independent volume control on two headsets. |
+| iap2-protocol-supported | Test a real accessory session independently of USB enumeration. |
+| device-perf-memory-class, memory-configurations | The J820AP tree has 8 and 12:16. Xcode lists 12 and 16 for the two app resource variants. The current DarwinBoot memory window is 4.75 GiB. Keep memory declarations and limits unchanged. |
+
+The release comparison requires the R15 control image. It checks the four
+product additions, the rebuilt display kernel, its integrity metadata and
+all 68 runtime entries. R14 is optional for a longer comparison.
 
 ## R15 iPad interface support
 
@@ -416,7 +463,7 @@ completion, failure and last error counts or codes. The last two words
 count advertising and scan disable requests. Enable completions include
 the matching disable opcode. No names, addresses or packets are published.
 
-For an R15 comparison supply `--reference-r14 "$R14/menu.img" "$R14/efi/payload/payload.img"`
+For the previous R15 release comparison also supply `--reference-r14 "$R14/menu.img" "$R14/efi/payload/payload.img"`
 to the candidate verifier. Older control images are optional as a group.
 The 68 runtime entries, original Android boot input, independent Data volume
 and policy must be identical. The host checks 72 stock jobs and eight
@@ -609,7 +656,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R15 recipe uses the dual-r15 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R16 recipe uses the dual-r16 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

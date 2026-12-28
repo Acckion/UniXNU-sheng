@@ -10,6 +10,7 @@ import runpy
 import struct
 import sys
 import tempfile
+import tomllib
 import unittest
 import zlib
 
@@ -370,6 +371,32 @@ class ControlImage(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 compare(old, bad)
 
+    def test_r16_panel_driver_keeps_r15_runtime(self):
+        api = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        compare, mod = api['compare_r15'], api['payload']
+        args = ('build-tag=dual-r15 epoch=8 log=1 buttons=1 sheng-tap-ms=175 '
+                'dpu-layers=2 audio=4 log-audio=1 offline-legacy-unit-scale=2 usb=1 '
+                'als=1 awdl=1 backlight=1 touch=4 diag=0 dpu-ubwc=2 board-clock=8')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r15', tablet_model='A3360')
+        new = copy.deepcopy(old)
+        new['kernel_args'] = args.replace('dual-r15', 'dual-r16').replace('epoch=8', 'epoch=9')
+        new.update(kernel_sha256='r16', payload_kernel_sha256='r16-compact')
+        changed = {mod.CONFIG, mod.KERNEL, mod.KERNEL + '.adt', mod.KERNEL + '.crypto-hmac.json'}
+        for key in changed:
+            new['firmware_files'][key] += '-changed'
+        compare(old, new)
+        for k in ('kernel_sha256', 'payload_kernel_sha256', 'tablet_model'):
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                compare(old, dict(new, **{k: old[k] if k != 'tablet_model' else 'different'}))
+        for key in mod.FILES:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][key] = old['firmware_files'][key] if key in changed else 'different'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                compare(old, bad)
+        for extra in ('als=2', 'awdl=0', 'offline-legacy-unit-scale=3', 'diag=1', 'data-reset=1'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'] + ' ' + extra))
+
     def test_r12_excludes_only_the_board_respawn(self):
         verify = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
         prefix = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 disable-jobs='
@@ -592,9 +619,9 @@ class Images(unittest.TestCase):
         new[self.chosen]['random-seed'] = bytes([0x69]) * 256
         new[f.PRODUCT].update(f.PROFILE)
         new[f.MAPS] = dict(f.MAP_PROPERTIES)
-        report = pack['compare'](base, new, 'A3360', ipad_features=True)
+        report = pack['compare'](base, new, 'A3360', ipad_features=16)
         self.assertEqual(report['changed_properties'], sorted(f.CHANGES + ['random-seed']))
-        self.assertEqual(len(f.CHANGES), 21)
+        self.assertEqual(len(f.CHANGES), 25)
         self.assertEqual(len(f.MARKERS), 6)
         for k in ('ui-floating-live-app', 'ui-pinned-app', 'ui-overlay-app', 'ui-pip'):
             self.assertEqual(new[f.PRODUCT][k], b'')
@@ -608,7 +635,7 @@ class Images(unittest.TestCase):
                 else:
                     bad[f.PRODUCT][key] = malformed
                 with self.subTest(key=key, value=malformed), self.assertRaises(ValueError):
-                    pack['compare'](base, bad, 'A3360', ipad_features=True)
+                    pack['compare'](base, bad, 'A3360', ipad_features=16)
         for path, key, value in [(f.MAPS, 'adaptive-ui', b'\0'), (f.MAPS, '3d-maps', b'\1'),
                                  (f.PRODUCT, 'artwork-display-gamut', b'P3\0'),
                                  (f.PRODUCT, 'supports-apple-pencil', bytes(4)),
@@ -619,14 +646,75 @@ class Images(unittest.TestCase):
             bad = copy.deepcopy(new)
             bad[path][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
-                pack['compare'](base, bad, 'A3360', ipad_features=True)
+                pack['compare'](base, bad, 'A3360', ipad_features=16)
         with self.assertRaises(ValueError):
             pack['compare'](base, new, 'A3360')
         with self.assertRaises(ValueError):
-            pack['compare'](base, new, ipad_features=True)
+            pack['compare'](base, new, ipad_features=16)
         del new[f.MAPS]
         with self.assertRaises(ValueError):
-            pack['compare'](base, new, 'A3360', ipad_features=True)
+            pack['compare'](base, new, 'A3360', ipad_features=16)
+
+    def test_r16_panel_geometry_and_types(self):
+        f = pack['features']
+        board = tomllib.loads((SCRIPTS.parent / 'board.toml').read_text())
+        profile = board['os_overrides']['ipados-27.0.1-24A446']
+        product = profile['adt']['product']
+        self.assertEqual(product['string']['compatible-device-fallback'], 'iPad16,5')
+        self.assertEqual(f.PROFILE['compatible-device-fallback'], b'iPad16,5\0')
+        for key in ('ui-background-quality', 'ui-weather-quality'):
+            self.assertEqual(product['u32'][key], 100)
+            self.assertEqual(f.PROFILE[key], b'\x64\0\0\0')
+        corner = bytes.fromhex(product['bytes']['display-corner-radius'])
+        self.assertEqual(corner, f.PROFILE['display-corner-radius'])
+        num, den = struct.unpack('<II', corner)
+        self.assertEqual((num, den), (33, 1))
+        self.assertEqual(num * product['u32']['artwork-scale-factor'], 66 * den)
+        args = profile['payload'].get('kernel_args', board['payload']['kernel_args'])
+        self.assertEqual([x for x in args if x.startswith('offline-legacy-unit-scale=')],
+                         ['offline-legacy-unit-scale=2'])
+        self.assertEqual(product['audio'], {'u32': {'acoustic-id': 2029}})
+        for group in ('u32', 'bytes', 'string'):
+            self.assertFalse({'memory-configurations', 'device-perf-memory-class',
+                              'bluetooth-lea2', 'iap2-protocol-supported'} & product[group].keys())
+
+    def test_r15_to_r16_exact_delta(self):
+        f = pack['features']
+        base = copy.deepcopy(self.after)
+        base['device-tree',] = {'model': b'iPad17,3\0', 'compatible': b'J820AP\0xiaomi,sheng\0qcom,sm8550\0',
+                                'model-number': b'A3360\0', 'regulatory-model-number': b'A3360\0'}
+        base[f.PRODUCT].update({'model': b'J820AP\0', 'product-name': b'iPad Pro 13-inch (M5)\0',
+                                'product-soc-name': b'Apple M5\0', 'artwork-display-gamut': b'sRGB\0',
+                                'thin-bezel': struct.pack('<I', 1)})
+        old = copy.deepcopy(base)
+        old[self.chosen]['random-seed'] = b'X' * 256
+        old[f.PRODUCT].update(f.R15_PROFILE)
+        old[f.MAPS] = dict(f.MAP_PROPERTIES)
+        self.assertEqual(len(f.R15_CHANGES), 21)
+        report = pack['compare'](base, old, 'A3360', ipad_features=15)
+        self.assertEqual(report['changed_properties'], sorted(f.R15_CHANGES + ['random-seed']))
+        new = copy.deepcopy(old)
+        new[self.chosen]['random-seed'] = b'Y' * 256
+        new[f.PRODUCT].update(f.R16_PROPERTIES)
+        report = pack['compare'](old, new, 'A3360', ipad_features=16)
+        self.assertEqual(report['changed_properties'], sorted(['random-seed', 'display-corner-radius',
+                         'ui-background-quality', 'ui-weather-quality', 'compatible-device-fallback']))
+        for tree, revision in ((old, 16), (new, 15), (new, 17)):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                f.verify(tree, revision)
+        for key, value in [('display-corner-radius', struct.pack('<II', 30, 1)),
+                           ('display-corner-radius', struct.pack('<II', 66, 1)),
+                           ('display-corner-radius', struct.pack('>II', 33, 1)),
+                           ('display-corner-radius', struct.pack('<II', 33, 0)),
+                           ('display-corner-radius', struct.pack('<f', 33.0)),
+                           ('compatible-device-fallback', b'iPad16,5'),
+                           ('compatible-device-fallback', b'iPad17,3\0'),
+                           ('ui-background-quality', struct.pack('<I', 1)),
+                           ('ui-weather-quality', struct.pack('<I', 99))]:
+            bad = copy.deepcopy(new)
+            bad[f.PRODUCT][key] = value
+            with self.subTest(field=key, value=value), self.assertRaises(ValueError):
+                pack['compare'](old, bad, 'A3360', ipad_features=16)
 
     def test_tablet_product_is_non_unique_and_board_specific(self):
         root, product = ('device-tree',), ('device-tree', 'product')

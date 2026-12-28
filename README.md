@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R16** adds the [internal display profile](docs/r1-build.md#r16-internal-display). The panel is 294 ppi with 66 px corners at 2×. Both visual quality values follow the stock M5 tablet. App resources can fall back to iPad16,5. The primary model, graphics runtime and memory window are unchanged.
+
 **R15** booted on sheng. [On-device checks](docs/r1-build.md#r15-device-results) confirmed resizable or side-by-side windows and the Apple Pencil settings page. The touch driver still filters stylus reports. AirDrop found no recipient in either direction. Automatic brightness remains on hold.
 
 **R14** uses the [13-inch M5 Wi-Fi display profile, system light sensor and AWDL](docs/r1-build.md#r14-tablet-integration). The driver reports light samples and leaves brightness to iPadOS. The boot menu still defaults to iPadOS after five seconds. Check automatic brightness, Bluetooth discovery and AirDrop separately on hardware.

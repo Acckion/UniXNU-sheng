@@ -42,12 +42,24 @@ static IOMemoryMap *diagnosticAnchorMapping;
 extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) __attribute__((weak_import));
 static IORegistryEntry *unitScaleChosen;
 static bool unitScaleAdded,unitRotationAdded;
+#if defined(SHENG_IPAD_PANEL_24A446)
+static bool bootRotationAdded;
+static bool shengInternalPanel(uint32_t width, uint32_t height) {
+    return (width == 3048 && height == 2032) || (width == 2032 && height == 3048);
+}
+#endif
 static void finishUnitScalePolicy(bool keep) {
     if(unitScaleChosen && !keep) {
         if(unitScaleAdded)unitScaleChosen->removeProperty("display-scale");
         if(unitRotationAdded)unitScaleChosen->removeProperty("display-rotation");
+#if defined(SHENG_IPAD_PANEL_24A446)
+        if(bootRotationAdded)unitScaleChosen->removeProperty("display-boot-rotation");
+#endif
     }
     OSSafeReleaseNULL(unitScaleChosen);unitScaleAdded=false;unitRotationAdded=false;
+#if defined(SHENG_IPAD_PANEL_24A446)
+    bootRotationAdded=false;
+#endif
 }
 static bool publishOrMatchWord(IORegistryEntry *entry,const char *key,uint32_t value,bool &added) {
     OSObject *previous=entry->getProperty(key);
@@ -497,6 +509,11 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
        !publishOrMatchWord(unitScaleChosen,"display-rotation",video.v_rotate,unitRotationAdded)) {
         finishUnitScalePolicy(false);return false;
     }
+#if defined(SHENG_IPAD_PANEL_24A446)
+    // Use the accepted GOP orientation. Optional metadata cannot block display startup.
+    if (shengInternalPanel(width, height))
+        publishOrMatchWord(unitScaleChosen,"display-boot-rotation",video.v_rotate,bootRotationAdded);
+#endif
     OSData *scale=OSDynamicCast(OSData,unitScaleChosen->getProperty("display-scale"));
     OSData *rotation=OSDynamicCast(OSData,unitScaleChosen->getProperty("display-rotation"));
     uint32_t actualScale=0,actualRotation=0;
@@ -787,6 +804,16 @@ void native_legacy_display_late_probe(void) {
             {
                 const uint32_t dotsPerInch=294;
                 if(OSData *pitch=OSData::withBytes(&dotsPerInch,sizeof(dotsPerInch))){nub->setProperty("dot-pitch",pitch);pitch->release();}
+            }
+#elif defined(SHENG_IPAD_PANEL_24A446)
+            // Only the built-in sheng panel. NativeLegacyDisplay::getDotPitch reads
+            // a uint32_t OSData from this provider. The device tree also uses
+            // IEEE-754 binary32. Publish its bits without kernel FP instructions.
+            if (shengInternalPanel(video.v_width, video.v_height)) {
+                bool added=false;
+                if (publishOrMatchWord(nub,"dot-pitch",294u,added))
+                    publishOrMatchWord(nub,"dot-pitch-float",0x43930000u,added);
+                publishOrMatchWord(nub,"display-default-color",0u,added);
             }
 #endif
             nubAttached=nub->attach(parent);if(nubAttached)nubStarted=nub->start(parent);

@@ -177,6 +177,18 @@ def compare_r14(before, after):
             'R14 tablet class changed')
 
 
+def compare_r15(before, after):
+    """R16 adds the internal panel density and four interface fields."""
+    compare_tablet(before, after, 'dual-r15', 'dual-r16', (
+        'offline-legacy-unit-scale=2', 'usb=1', 'als=1', 'awdl=1', 'backlight=1',
+        'touch=4', 'diag=0', 'dpu-ubwc=2', 'board-clock=8'))
+    require(before.get('tablet_model') == after.get('tablet_model') == pack['TABLET_MODEL'],
+            'R15 tablet class changed')
+    changed = {name for name in payload.FILES if before['firmware_files'][name] != after['firmware_files'][name]}
+    require(changed == {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
+                        payload.KERNEL + '.crypto-hmac.json'}, 'unexpected R16 file changes')
+
+
 def compare_usb_control(before, after, prior, current):
     compare_tablet(before, after, prior, current, (
         'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
@@ -210,7 +222,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14") else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -234,10 +246,16 @@ def verify_usb_control(a, meta, work, new, addon, inputs, label, compare):
         sku = meta.get('tablet_model')
         require(sku == pack['TABLET_MODEL'], 'missing tablet model')
         expected = sorted(expected + pack['TABLET_DELTA'])
-    if label == 'R14':
+    revision = {'R14': 15, 'R15': 16}.get(label)
+    if revision:
         sku = meta['tablet_model']
-        expected = sorted(expected + pack['features'].CHANGES)
-    require(pack['compare'](old, new, sku, ipad_features=label == 'R14')['changed_properties'] == expected,
+        features = pack['features']
+        if revision == 16:
+            features.verify(old, 15)
+            expected = sorted(expected + list(features.R16_PROPERTIES))
+        else:
+            expected = sorted(expected + features.R15_CHANGES)
+    require(pack['compare'](old, new, sku, ipad_features=revision)['changed_properties'] == expected,
             'different device tree versus ' + label)
     name = payload.KERNEL + '.gpuaddon'
     control = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
@@ -323,7 +341,7 @@ def verify_r5(a, meta, work):
             and hashfile(image) == receipt['file_sha256']
             and json.loads(reference.report.read_text()) == previous, 'R5 control mismatch')
     compare_r5(previous, meta)
-    return previous, dict(image=receipt['file_sha256'], kernel_unchanged=True,
+    return previous, dict(image=receipt['file_sha256'], kernel_unchanged=False,
                           fixed_efi_files=6, added=['dpu-layers=2'], metadata=['epoch', 'build-tag'])
 
 
@@ -363,6 +381,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r15', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   help='check the four interface fields against the unchanged R15 kernel and runtime')
     p.add_argument('--reference-r14', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare the tablet capability release with the last installed R14')
@@ -490,8 +511,10 @@ def main():
         old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())
         new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
         require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
-        comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=True)
+        comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=16)
         require(comparison == meta['adt_comparison'], 'different ADT')
+        require(all(k in actual[payload.KERNEL] for k in (b'dot-pitch\0', b'dot-pitch-float\0',
+                    b'display-boot-rotation\0', b'display-default-color\0')), 'missing tablet panel metadata')
         require(b'ShengAWDL\0' in actual[payload.KERNEL] and b'ShengBLE\0' in actual[payload.KERNEL]
                 and '_sheng_bt_ble_snapshot' in names, 'missing BLE or AWDL discovery observations')
         policy = payload.check_kernel(actual[payload.KERNEL])
@@ -499,19 +522,23 @@ def main():
             a.tree, actual[payload.SEED], actual[payload.KERNEL])
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
+        addon = actual[payload.KERNEL + '.gpuaddon']
+        r15_meta, r15_tree, control15 = verify_usb_control(
+            a, meta, w / 'control15', new, addon, a.reference_r15, 'R15', compare_r15)
+        control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
+                         service_overrides=[], activation='needs-device')
         control = control14 = None
         if a.reference_r14:
-            addon = actual[payload.KERNEL + '.gpuaddon']
             r14_meta, r14_tree, control14 = verify_usb_control(
-                a, meta, w / 'control14', new, addon, a.reference_r14, 'R14', compare_r14)
-            control14.update(capabilities=pack['features'].CHANGES, service_overrides=[],
+                a, r15_meta, w / 'control14', r15_tree, addon, a.reference_r14, 'R14', compare_r14)
+            control14.update(capabilities=pack['features'].R15_CHANGES, service_overrides=[],
                              radio='awdl-discovery', activation='needs-device')
         require(not a.reference_r4 or control14, 'the historical comparison also needs R14')
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
                 == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
                 == bool(a.reference_r10) == bool(a.reference_r11)
                 == bool(a.reference_r12)
-                == bool(a.reference_r13), 'supply the full historical chain or just R14')
+                == bool(a.reference_r13), 'supply the full historical chain or only the recent controls')
         if a.reference_r4:
             addon = actual[payload.KERNEL + '.gpuaddon']
             r13_meta, r13_tree, control13 = verify_usb_control(
@@ -588,6 +615,9 @@ def main():
     summary['tablet_ui'] = dict(added=pack['features'].CHANGES, settings_bundles=services['preference_panes'],
                                 service_checks=sorted(services['checked']['tablet_ui']), user_settings_changed=False,
                                 runtime_activation='needs-device')
+    summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
+                            radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
+    summary['reference_r15'] = control15
     if control14:
         summary['reference_r14'] = control14
     if control:

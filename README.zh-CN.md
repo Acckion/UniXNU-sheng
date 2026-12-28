@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**R16** 更新了[内屏参数](docs/r1-build.md#r16-internal-display)。按小米面板配置上报 294 PPI 和 33 点圆角。背景和天气质量采用 M5 原值。应用资源可回退到 iPad16,5，主型号、图形运行库和内存范围保持不变。
+
 **R15** 已在小米平板上启动。[实机验收](docs/r1-build.md#r15-device-results)确认窗口可以缩小或并排使用，Apple Pencil 设置页可见。触控驱动仍会过滤笔数据。隔空投送双向发现均未通过，自动亮度暂缓处理。
 
 **R14** 统一为 [13 英寸 iPad Pro（M5）Wi-Fi 版的显示信息](docs/r1-build.md#r14-tablet-integration)，接入系统环境光传感器并启用 AWDL。驱动只上报照度，由 iPadOS 决定亮度。菜单仍在 5 秒后进入 iPadOS。系统自动亮度、蓝牙搜索和隔空投送需分别实测。
