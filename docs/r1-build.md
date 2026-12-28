@@ -24,6 +24,13 @@ Read [the source index](fuxi-port.md) for the boundaries of this migration. Buil
 
 ## Build the kernel and runtime
 
+For an existing dual installation, give the kernel build the same preserved
+Data seed as the runtime and EFI package. The seed is private. Keep the
+generated configuration, header and system images outside Git. The
+[Data check](../scripts/sheng_data_volume.py) rejects a default-volume
+kernel even when the EFI seed digest matches. See the [R4 record](r3-handoff.md#r4-data-binding).
+
+
 The reference build used a 16 KiB CPU page, 4 KiB GPU pages, the native backend and seven build jobs. A wall-clock hint and fresh per-boot entropy make separate EFI images differ. Independent prelinks from identical inputs should match.
 
 ```sh
@@ -39,7 +46,7 @@ python3 ./unixnu defconfig sheng_ipados27_defconfig --device "$D" --os 27
 python3 ./unixnu status -D "$D" --os ipados-27 --json > "$OUT/status.json"
 python3 ./unixnu tree -D "$D" --os ipados-27
 T="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
-python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --kernelcache "$KC" -j 7
+python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --data-ramdisk "$PREVIOUS/scratch-data.img" --kernelcache "$KC" -j 7
 cd "$D"
 python3 scripts/verify-sheng-prelink.py --unixnu "$U" --device "$D" --kernelcache "$KC" --out "$OUT/prelink.json"
 python3 scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" --status "$OUT/status.json" --tree "$T"

@@ -87,3 +87,28 @@ Read the rows in sequence within one boot. A missing field means no usable sampl
 | requested, wanted, core | Snapshot after the role thread completed a cycle. A device role is a prerequisite for this Mac connection. Confirm enumeration on the Mac and verify trust separately. |
 
 The host tests render the board's own BootLog and LegacyDisplayProbe format strings. They also check missing rows, truncated counters and stale data. They have no device transport.
+
+## R4 Data binding
+
+The R3 RAM boot reached `native_owner_data_prepare`. The photograph showed
+`offline scratch Data mount failed: 2` at `kern_exec.c` line 9513. The R3 log
+writer recorded 3,487 rounds with zero write errors. It showed no staged
+user-space files. The panic site reports the entire preparation result.
+The return code alone cannot identify the failing substep.
+
+In this kernel the first lookup asks the typed provider to match an IOMedia
+UUID before mounting the volume. The preserved sparse Data seed from the
+actual EFI image matched the earlier working installation. The R3 configuration,
+generated header, native kernel and decoded EFI kernel all used the unrelated
+default volume. The expected identifier was absent. The earlier sheng check
+for this failure reproduced the same mismatch. A matching seed hash alone
+therefore cannot qualify an existing installation.
+
+R4 uses the supported `--data-ramdisk` input at kernel compilation and keeps
+the original Data seed, user-space addon, trust bundle, root policy, loader
+and board profile. Use `dual-r4` for the next log. The build checks the
+configuration and generated header against the APFS volume in the packed
+seed, checks the prelink and EFI kernel, then checks the kernel and seed
+extracted from the compact boot menu. No identifier belongs in a public
+defconfig or report. A stale build must be rebuilt, never corrected by
+formatting the existing volume.

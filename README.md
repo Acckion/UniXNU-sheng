@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-**ipados27-dual** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
+**ipados27-r4** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The full R3 RAM boot reached Data preparation and stopped with error 2. [R4](docs/r3-handoff.md#r4-data-binding) binds the kernel to the original Data seed and checks the binding again after menu extraction. See [build instructions](docs/r1-build.md).
 
 | Need | Start here |
 | --- | --- |
