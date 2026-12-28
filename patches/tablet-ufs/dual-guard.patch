@@ -1,0 +1,108 @@
+--- a/drivers/ShengUfs/RootCommands.h
++++ b/drivers/ShengUfs/RootCommands.h
+@@ -719,13 +719,24 @@
+ // each on its own slot, before the first is awaited. Mirrors hostReadRuns; any run that cannot go in parallel falls back to hostWrite4k.
+ struct UfsWriteRun { uint64_t lba; uint32_t blocks; const void *src; };
+ static constexpr unsigned kWritePipe = 8;
++// Only DirectDisk issues vectors on sheng. It supplies sorted disjoint runs in the
++// Data store. Check the entire batch, including fallback commands, before issuing any.
++static bool hostStoreRunsValid (const UfsWriteRun *runs, unsigned count)
++{
++  if (!gHost.ready || !runs || !count || count > 16 || !gStoreOpen ||
++      !ShengDual::canOpenStore (gStoreFirst, gStoreBlocks)) return false;
++  uint64_t next = gStoreFirst;
++  for (unsigned i = 0; i < count; ++i) {
++    const UfsWriteRun &r = runs[i];
++    if (!r.src || !r.blocks || r.blocks > kXferMax / 4096 || r.lba < next ||
++        r.lba - gStoreFirst >= gStoreBlocks || r.blocks > gStoreBlocks - (r.lba - gStoreFirst)) return false;
++    next = r.lba + r.blocks;
++  }
++  return true;
++}
+ static IOReturn hostWriteRuns (uint8_t lun, const UfsWriteRun *runs, unsigned count, bool fua = false)
+ {
+-  if (!gHost.ready || lun != 0 || (count && !runs)) return kIOReturnBadArgument;
+-  for (unsigned i = 0; i < count; ++i) {
+-    if (!runs[i].src || !runs[i].blocks || !hostInWindow (runs[i].lba, runs[i].blocks)) return kIOReturnBadArgument;
+-  }
+-  IOReturn result = kIOReturnSuccess;
++  if (lun != 0 || !hostStoreRunsValid (runs, count)) return kIOReturnBadArgument;
+   for (unsigned base = 0; base < count; base += kWritePipe) {
+     const unsigned n = count - base < kWritePipe ? count - base : kWritePipe;
+     UfsSlot slot[kWritePipe];
+@@ -734,7 +745,6 @@
+     uint32_t scsi[kWritePipe] = {};
+     for (unsigned i = 0; i < n; ++i) {
+       const UfsWriteRun &r = runs[base + i];
+-      if (r.blocks > kXferMax / 4096) continue;
+       const unsigned prds = hostBuildPrdsToTable (r.src, uint64_t (r.blocks) * 4096, nullptr);
+       if (!prds && r.blocks > kDataMax / 4096) continue;
+       if (i == 0) slot[i] = hostSlotTake (&pooled[i]);
+@@ -762,11 +772,12 @@
+     for (unsigned i = 0; i < n; ++i) {
+       if (inFlight[i]) continue;
+       const UfsWriteRun &r = runs[base + i];
++      // All commands issued in this batch have been awaited and their slots released.
+       const IOReturn status = hostWrite4k (0, r.lba, r.blocks, r.src, fua);
+-      if (status != kIOReturnSuccess && result == kIOReturnSuccess) result = status;
+-    }
+-  }
+-  return result;
++      if (status != kIOReturnSuccess) return status;
++    }
++  }
++  return kIOReturnSuccess;
+ }
+ 
+ // SYNCHRONIZE CACHE(10) for the whole LUN: every write that completed before this call is on the medium when it returns.
+--- a/drivers/ShengUfs/NativeUfs.cpp
++++ b/drivers/ShengUfs/NativeUfs.cpp
+@@ -2075,17 +2075,20 @@
+ static int storeWritev (const NativeUfsStoreWriteRun *runs, uint32_t count, bool fua)
+ {
+   if (storeMode () != 2 || !gStoreRegionBlocks || !runs || !count || count > 16) return 0;
+-  if (!__atomic_load_n (&native_ufs_writev_enabled, __ATOMIC_ACQUIRE)) {
+-    for (uint32_t i = 0; i < count; ++i) if (!storeWrite (runs[i].rel, runs[i].blocks, runs[i].src, fua)) return 0;
+-    return 1;
+-  }
+   UfsWriteRun abs[16];
+   uint32_t total = 0;
+   for (uint32_t i = 0; i < count; ++i) {
+     const NativeUfsStoreWriteRun &r = runs[i];
+-    if (!r.src || !r.blocks || r.rel >= gStoreRegionBlocks || r.blocks > gStoreRegionBlocks - r.rel) return 0;
++    if (!r.src || !r.blocks || r.blocks > kXferMax / 4096 || r.rel >= gStoreRegionBlocks ||
++        r.blocks > gStoreRegionBlocks - r.rel) return 0;
+     abs[i] = UfsWriteRun{gStoreRegionFirst + r.rel, r.blocks, r.src};
+     total += r.blocks;
++  }
++  if (gStoreRegionFirst != gStoreFirst || gStoreRegionBlocks != gStoreBlocks ||
++      !hostStoreRunsValid (abs, count)) return 0;
++  if (!__atomic_load_n (&native_ufs_writev_enabled, __ATOMIC_ACQUIRE)) {
++    for (uint32_t i = 0; i < count; ++i) if (!storeWrite (runs[i].rel, runs[i].blocks, runs[i].src, fua)) return 0;
++    return 1;
+   }
+   const uint64_t t0 = mach_absolute_time ();
+   const int ok = hostWriteRuns (0, abs, count, fua) == kIOReturnSuccess ? 1 : 0;
+--- a/drivers/RamBlock/DirectDisk.h
++++ b/drivers/RamBlock/DirectDisk.h
+@@ -43,6 +43,9 @@
+   if (!stagePages || !length || offset > seed.bytes || length > seed.bytes - offset) return 0;
+   if (!ov.active || (write && ov.readOnly)) return 0;
+   const uint64_t lastIndex = (offset + length - 1) / 4096;
++  // The vector path issues all writes before commitRun. Bound the whole
++  // request by the active overlay too, including the initial partial page.
++  if (lastIndex >= ov.pages) return 0;
+   uint64_t done = 0;
+   while (done < length) {
+     uint64_t at = offset + done, index = at / 4096, skip = at & 4095;
+--- a/drivers/RamBlock/NativeRamBlock.cpp
++++ b/drivers/RamBlock/NativeRamBlock.cpp
+@@ -621,7 +621,7 @@
+   StoreOps store; store.cached = writeBack;
+   BitCommit commit = {this, store};
+   bool storeError = false;
+-  // A read or write longer than one stage may borrow up to kReadExtra more for ShengUfs's pipelined readv/writev (up to 4 x 1 MiB in flight).
++  // Borrow available spare stages for up to eight simultaneous 256 KiB runs.
+   uint8_t *extra[kReadExtra] = {};
+   unsigned extraCount = 0;
+   if (bytes > (uint64_t) kStagePages * 4096) {
