@@ -115,13 +115,14 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs)
     return meta
 
 
-def log_options(enabled):
+def log_options(enabled, early=False):
     # A tagged kernel ring in the dedicated tail of darwin. No user-space
     # export, screen capture, filesystem reset or automatic reboot.
+    check(enabled or not early, "--early-log requires --boot-log")
     if not enabled:
         return ["log=0"]
     return ["log=1", "diag=0", "log-sys=1", "log-display=1", "log-power=1",
-            "log-gpu=1", "log-audio=1"]
+            "log-gpu=1", "storage-probe=1" if early else "log-audio=1"]
 
 
 def build(args):
@@ -147,7 +148,7 @@ def build(args):
     existing = chosen(old)["unique-chip-id"]
     check(len(existing) == 8 and any(existing), "expected same tablet's existing board tree")
     now = int(time.time())
-    extra = [f"epoch={now}", *log_options(args.boot_log)]
+    extra = [f"epoch={now}", *log_options(args.boot_log, args.early_log)]
     cmd = ["build", "payload", "-D", str(args.device), "--os", "ipados-27",
            "--owner-trust-cache", str(trust), "--data-ramdisk", str(seed), "--gpu-addon", str(addon),
            "--uefi", str(args.uefi)]
@@ -160,7 +161,7 @@ def build(args):
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
           and proof["page_size"] == 16384 and proof["reviewed_symbols"] == 13
-          and proof["closure_count"] == 57 and proof["missing"] <= 2 and proof["stubbed"] <= 6,
+          and proof["closure_count"] == 57 and proof["reviewed_data"] == 1 and proof["missing"] <= 1 and proof["stubbed"] <= 6,
           "kernel or map not reviewed")
     menu.check_kernel(kernel.read_bytes())
     spec = ctx.board["payload"]
@@ -177,9 +178,9 @@ def build(args):
                   (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
     runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r3", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
-           "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log)} <= set(expected),
+           "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
     ctx.uefi = args.uefi
     check((ctx.uefi / "Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h").is_file(),
@@ -201,8 +202,12 @@ def build(args):
     final = subprocess.check_output(["mtype", "-i", image, "::/" + menu.KERNEL])
     check(hashlib.sha256(final).hexdigest() == meta["payload_kernel_sha256"],
           "final kernel changed during verification")
-    layout = inspect(Image(final), load(kernel.with_suffix(".json"))["statistics"], Image)
+    final_image = Image(final)
+    layout = inspect(final_image, load(kernel.with_suffix(".json"))["statistics"], Image)
     check(layout == proof["layout"], "final kernel no longer has the prelinked data layout")
+    verify_hid = runpy.run_path(str(HERE / "verify-sheng-prelink.py"))["verify_hid"]
+    check(verify_hid(final_image, Image, load(kernel.with_suffix(".map.json"))) == proof["reviewed_data"],
+          "final kernel no longer has the reviewed IOHID data binding")
     payload.finish_build(ctx)
     payload.require_complete(ctx)
     print("Verified the eight EFI files. ADT comparison:", meta["adt_comparison"])
@@ -214,6 +219,7 @@ def main():
         p.add_argument("--" + name, type=lambda v: Path(v).resolve(strict=True), required=True)
     p.add_argument("--out", type=lambda v: Path(v).absolute(), required=True)
     p.add_argument("--boot-log", action="store_true", help="Record kernel diagnostics in the reserved darwin ring")
+    p.add_argument("--early-log", action="store_true", help="With --boot-log, trade audio rows for root startup checkpoints")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
           and not args.out.exists(), "use a fresh private output outside the device repo")

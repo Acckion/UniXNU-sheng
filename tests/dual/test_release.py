@@ -131,6 +131,12 @@ class Images(unittest.TestCase):
                                      'log-power=1', 'log-gpu=1', 'log-audio=1'})
         self.assertEqual(len({x.partition('=')[0] for x in args}), len(args))
         self.assertLessEqual(914 + len(' '.join(args)) - len('log=0'), 1000)
+        with self.assertRaisesRegex(ValueError, 'requires --boot-log'):
+            pack['log_options'](False, True)
+        early = pack['log_options'](True, True)
+        self.assertEqual(set(early), (set(args) - {'log-audio=1'}) | {'storage-probe=1'})
+        self.assertEqual(len(early), len(set(early)))
+        self.assertLessEqual(914 + len(' '.join(early)) - len('log=0'), 1000)
 
     def setUp(self):
         self.chosen = ('device-tree', 'chosen')

@@ -23,6 +23,23 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
+def verify_hid(image, image_type, mapping):
+    """Check the shipped GOT destination, not only the matcher's requested identity."""
+    symbol = "_kext_assertions_enable"
+    link = mapping["data"].get("0xfffffe000b8b3ce8", {})
+    require(link.get("how") == "reviewed" and link.get("name") == symbol,
+            "J820AP IOHID flag binding drift")
+    k = image_type(image.data, image.entries["com.apple.kernel"][1])
+    values = [a for a, names in k.symbols().items() if symbol in names]
+    require(len(values) == 1, "ambiguous IOHID flag symbol")
+    hid = image_type(image.data, image.entries["com.apple.iokit.IOHIDFamily"][1])
+    site = image.base + 0x13546a8  # J820AP 24A446 donor IOHIDFamily __got 0xfffffe00083586a8
+    section = hid.section(site)
+    require(section and section["segment"] == "__DATA_CONST" and section["name"] == "__got"
+            and image.fixups().get(site, (None,))[0] == values[0], "IOHID GOT does not point to its symbol")
+    return 1
+
+
 def verify(ctx, kernel, directory):
     first = ctx.work / "kernel"
     a = load(first / "kernel.json")
@@ -47,17 +64,20 @@ def verify(ctx, kernel, directory):
         require(sha(first / name) == sha(second / name), name + " depends on a cached map")
     require(sha(first / "kernel.macho") == a["candidate_sha256"], "Candidate has changed")
     symbols = load(ctx.device / "scripts/sheng-prelink/fileset-24A446-sheng-symbols.json")["functions"]
-    mapping = load(second / "kernel.map.json")["functions"]
+    compiled = load(second / "kernel.map.json")
+    mapping = compiled["functions"]
     require(len(symbols) == 13 and all(mapping[item["original"]]["name"] == item["native_symbol"]
                                         for item in symbols), "J820AP binding drift")
     counts = {key: sum(sum(refs.values()) for refs in a[key].values()) for key in ("missing", "stubbed")}
     sys.path[:0] = [str(old_tree / "kits/XnuPrelink"), str(ctx.device / "scripts/sheng-prelink")]
     from kc_image import Image
     from sheng_j820_layout import inspect
-    layout = inspect(Image((first / "kernel.macho").read_bytes()), a["statistics"], Image)
+    image = Image((first / "kernel.macho").read_bytes())
+    layout = inspect(image, a["statistics"], Image)
+    reviewed_data = verify_hid(image, Image, compiled)
     return dict(independent_prelink=True, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
-                adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols),
+                adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols), reviewed_data=reviewed_data,
                 closure_count=len(a["closure"]), mapping_complete=a["mapping_complete"],
                 runtime_qualified=a["runtime_qualified"], loadable=a["loadable"], **counts)
 

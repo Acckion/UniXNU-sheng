@@ -96,6 +96,15 @@
       "evidence": "J820AP complete-object constructor at the reference_original of XnuPrelink wsl-24A446-review40. Both earlier J820AP reference-order maps agree on C1, followed by C2 then IOCPURunPlatformQuiesceActions. The 72-byte J820AP body has its own digest, distinct from V57AP."
     }
   ],
-  "data": [],
+  "data": [
+    {
+      "original": "0xfffffe000b8b3ce8",
+      "native_symbol": "_kext_assertions_enable",
+      "clients": {
+        "com.apple.iokit.IOHIDFamily": 1
+      },
+      "evidence": "J820AP 24A446, IOHIDFamily __got 0xfffffe00083586a8. At 0xfffffe000a1b4b00 the 32-bit flag read gates a null-container check leading to the IOHIDDevice.cpp container assertion at 0xfffffe0008357558. The flag is debugger_current_op + 0x34 in this donor and the named RELEASE image. The DEVELOPMENT image defines a unique int kext_assertions_enable in __DATA,__data. Bind the symbol without an addend and retain its build-time value. Cross-check XnuPrelink 0ac4483f fileset-24A446-v57ap-symbols.json, wsl-24A446-hid-assert, reference_original."
+    }
+  ],
   "sites": []
 }

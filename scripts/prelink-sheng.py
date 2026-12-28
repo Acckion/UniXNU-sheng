@@ -15,6 +15,10 @@ LAYOUT_SHA = "3cb3a835d28fd2a345d5f5e1e1a60feb6c8cdddf63206690eeb2999b40d41de1"
 EMITTER_SHA = "ee4558109dacd75202a439329514c5aedaacad6dafe25952133a780def34e8c7"
 
 
+HID_ORIGINAL = "0xfffffe000b8b3ce8"
+HID_NAME = "_kext_assertions_enable"
+
+
 def check(condition, message):
     if not condition:
         raise ValueError(message)
@@ -25,7 +29,11 @@ def verify(kit, path):
         check(hashlib.file_digest(source, "sha256").hexdigest() == KERNEL, "expected the J820AP kernelcache")
     record = json.loads(PROOF.read_text())
     check(record["inputs"] == {"kernelcache_sha256": KERNEL, "entry": "com.apple.kernel"}
-          and record["data"] == record["sites"] == [], "unexpected prelink inputs")
+          and record["sites"] == [] and len(record["data"]) == 1, "unexpected prelink inputs")
+    flag = record["data"][0]
+    check(flag.get("original") == HID_ORIGINAL and flag.get("native_symbol") == HID_NAME
+          and flag.get("clients") == {"com.apple.iokit.IOHIDFamily": 1}
+          and flag.get("addend", 0) == 0 and flag.get("evidence"), "unexpected IOHID assertion binding")
     anchors = record["functions"]
     check(len(anchors) == len({v["native_symbol"] for v in anchors}) ==
           len({v["original"] for v in anchors}) == 13, "ambiguous sheng identities")
@@ -34,6 +42,8 @@ def verify(kit, path):
     for path in (kit / "fixtures").glob("fileset-*-symbols.json"):
         data = json.loads(path.read_text())
         if data["inputs"]["kernelcache_sha256"] == KERNEL:
+            check(all(v["original"] != HID_ORIGINAL for v in data["functions"] + data.get("data", [])),
+                  "duplicate IOHID data identity, review upstream fixtures")
             existing = {v["original"] for v in data["functions"]}
             check(not existing.intersection(v["original"] for v in anchors),
                   "duplicate J820AP identity, review upstream fixtures")
@@ -73,7 +83,10 @@ def main():
     for original, symbol in expected.items():
         check(compiled["functions"].get(original, {}).get("name") == symbol,
               f"missing or mismatched J820AP binding for {symbol}")
-    print("verified 13 J820AP bindings")
+    flag = compiled["data"].get(HID_ORIGINAL, {})
+    check(flag.get("name") == HID_NAME and flag.get("how") == "reviewed",
+          "missing or mismatched IOHID assertion flag")
+    print("verified 13 J820AP function bindings and 1 data binding")
 
 
 if __name__ == "__main__":

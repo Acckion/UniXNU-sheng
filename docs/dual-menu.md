@@ -25,7 +25,7 @@ Run from the device repository root. Use a new private output directory. Set the
 
 - `KSHIM` points to the pinned kShim repository. `DEPS` is the dependency root, normally `$KSHIM/vendor/kshim`. `ARM_BIN` contains `aarch64-none-elf-gcc`, `g++` and the matching binutils.
 - `STOCK` is an unmodified sheng HyperOS 4.0.4.0.XNXCNXM stock boot image (96 MiB) or the matching full B-slot backup (192 MiB). The stock file's SHA-256 is `687e0ae27ee3bbc1ff7d747edb8d5ed125008cd6a6289dcb5345b94e970046d3`. The tool accepts only the reviewed inputs.
-- `IPADOS_BOOT` is a local **v0 UniXNU boot image** with the tested gzip-wrapped 3,145,920-byte BootShim and firmware, plus its appended sheng DTB. A combined dual menu cannot serve as this donor. The tool checks both firmware and DTB digests.
+- `IPADOS_BOOT` is a local **v0 UniXNU boot image** with the tested gzip-wrapped 3,145,920-byte BootShim and firmware, plus its appended sheng DTB. A combined dual menu cannot serve as this donor. The tool checks both firmware and DTB digests. R3 requires the [qualified 32 MiB loader](r3-handoff.md). With the previous 2 MiB donor supply both `--uefi-fd "$FD"` and `--payload "$FAT"` to build and verify. Only the old shim and DTB are reused. An old donor alone is refused.
 - `BUILD` is the UniXNU `out/sheng/ipados-27.0.1-24A446/sheng_ipados27` build directory. Use its `payload/payload.img` and matching `payload/payload.json`. `CORE` points to the UniXNU checkout for the alternative boot-image workflow.
 - `OUTPUT` is a private directory outside the repository. Existing output files are rejected. Keep `TMPDIR` outside the repository too.
 
@@ -78,6 +78,6 @@ KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUTPUT/menu.img" \
   python3 -B -m unittest -v test_menu
 ```
 
-Omit all three environment variables to run only synthetic tests. The optional image test changes bytes in memory. It does not write to its inputs.
+Set `SHENG_V0_LEGACY` to the older approved v0 donor to test the explicit FD replacement and rejection paths. Omit all fixture variables to run only synthetic tests. The optional image test changes bytes in memory. It does not write to its inputs.
 
 The host checks reproduced the 4 MiB K2 selector, verified an existing K2 full-slot image and an AS1 menu, then compared a fresh AS1 build with a K2 firmware donor carrying the same AS1 payload. Both routes produced the same unpadded menu. Fixed FAT timestamps can change the compressed bytes from an older build while preserving the EFI files. These tests cover image assembly. A newly built kernel still needs separate HyperOS timeout and iPadOS selection tests on hardware.

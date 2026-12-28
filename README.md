@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-**ipados27-dual** targets an existing 1 TB sheng installation with an Android-default HyperOS menu and a separate darwin partition for iPadOS 27.0.1 (24A446). R1, R1L and R2 all matched their full B-slot readbacks and returned to Fastboot after iPadOS selection. See [the R2 startup investigation](docs/r1-build.md#r2-layout-comparison).
+**ipados27-dual** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
 
 | Need | Start here |
 | --- | --- |
@@ -13,7 +13,7 @@
 
 The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.
 
-**Use only the R1 build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
+**Use the dual build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
 
 ## Upstream macOS reference
 

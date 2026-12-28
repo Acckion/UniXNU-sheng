@@ -116,6 +116,12 @@
    gStoreFirst = first;
 --- a/drivers/ShengUfs/NativeUfs.cpp
 +++ b/drivers/ShengUfs/NativeUfs.cpp
+@@ -55,4 +55,5 @@
+ extern "C" {
++void boot_log_root_ready (uint64_t, uint64_t);
+ // Optional passive observer; absent in ordinary builds. It may run while a
+ // window lock is held, so its contract forbids blocking or transport access.
+ #if defined(NATIVE_UFS_SOURCE_API) && NATIVE_UFS_SOURCE_API
 @@ -1898,7 +1898,7 @@
 
  // ---- Persistent Data store window (data-persist) ----------------------------------------------------------
@@ -193,6 +199,17 @@
 -    IOLog ("NativeUfs: no valid root manifest in userdata (status %u, magic %08x %08x)\n",
 +    IOLog ("NativeUfs: no valid root manifest in darwin (status %u, magic %08x %08x)\n",
             layout->manifestStatus, layout->magic0, layout->magic1);
+     IOFree (layout, sizeof (RootLayout));
+     return false;
+@@ -3547,9 +3548,10 @@
+   if (!ufsBuildRootPlan (names, layout->windows, gPublicationPlan)) {
+     rootDiagnosticFailure ("root windows require distinct OS and SystemOS");
+     IOFree (layout, sizeof (RootLayout));
+     return false;
+   }
++  boot_log_root_ready (ShengDual::end - kLogReserveBlocks, kLogReserveBlocks);
+   if (!IOService::start (provider)) {
+     rootDiagnosticFailure ("root IOService start failed");
      IOFree (layout, sizeof (RootLayout));
      return false;
 --- a/package/SourceStorage.cpp

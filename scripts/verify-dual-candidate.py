@@ -33,6 +33,7 @@ def main():
     for arg in ('image', 'payload', 'kshim', 'stock-boot', 'ipados-boot', 'tree', 'os-root',
                 'ipsw-cache', 'runtime', 'prelink', 'previous'):
         p.add_argument('--' + arg, type=lambda v: Path(v).resolve(strict=True), required=True)
+    p.add_argument('--uefi-fd', type=Path, help='same optional replacement as menu.py')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
@@ -45,7 +46,7 @@ def main():
             meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
             and proof['map_sha256'] == hashfile(kernel.with_suffix('.map.json'))
             and proof['closure_count'] == 57 and proof['reviewed_symbols'] == 13
-            and proof['missing'] <= 2 and proof['stubbed'] <= 6, 'prelink receipt does not match')
+            and proof['reviewed_data'] == 1 and proof['missing'] <= 1 and proof['stubbed'] <= 6, 'prelink receipt does not match')
     require(not meta['skip_setup'] and meta['panic_screen'] and not meta['hardware_tested']
             and meta['independent_storage_required'] == 'darwin', 'unreviewed payload profile')
     generated = json.loads((a.runtime / 'generated.json').read_text())
@@ -54,6 +55,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sheng-release-') as tmp:
         w = Path(tmp)
         receipt = menu.package(a, w)
+        require(receipt['cpu_page_bytes'] == proof['page_size'] == 16384
+                and receipt['l2_block_bytes'] == proof['page_size'] ** 2 // 8
+                and receipt['firmware_fd_sha256'] == menu.FD
+                and receipt['qualified_driver_sha256'] == menu.DARWIN_BOOT_PE,
+                'boot loader and XNU page geometry differ')
         require(receipt['default'] == 'Android' and receipt['entries'] == ['Android', 'iPadOS 27']
                 and receipt['timeout_ms'] == 5000 and receipt['stock_kernel_equal'] is True
                 and receipt['efi_files_compared'] == 8, 'menu profile differs')

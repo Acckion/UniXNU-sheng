@@ -12,12 +12,12 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | U | [UniXNU e839161](https://github.com/UniXNU/UniXNU/tree/e839161d2405ef2fcb4bea26ba72e6203aabc1bf) with the selected SoC, drivers, kits, board firmware inputs and build caches |
 | F | [Kerfand fuxi 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c), used only for comparisons |
 | M | Independent [NativeMetal 19d7e705](https://github.com/UniXNU/NativeMetal/tree/19d7e705ad716b3659908a7bc2eb7536de0b65e0) checkout |
-| UEFI | Matching legacy sheng source for the panic font, locally [b303410](https://github.com/UniXNU/uefi-sheng/tree/b303410c8e401fc9419ae65a024356ed09a438ef). The menu takes its actual firmware from IPADOS_BOOT. The companion pin in configs describes the upstream build. |
+| UEFI, EDK2, FD | [R3 firmware inputs](r3-handoff.md#firmware-inputs-and-checks), including the matching panic font, approved 3 MiB sheng FD and the 32 MiB placement rule for 16 KiB XNU. |
 | KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |
 | OS_ROOT | The owner's matching 24A446 J820AP OS volume mounted read-only, with accessible runtime resources |
 | PREVIOUS | The same tablet's prior private EFI Payloads folder with kernel.macho.adt, kernel.macho.vroot and scratch-data.img. The sparse seed describes 215 GiB. |
 | SHENG_B1_ENDPOINT | The matching display-only backboardd endpoint from the previous sheng build. The code verifies its digest. Never supply an account library. |
-| KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the known-good UniXNU UEFI intermediate. Preserve the existing AS1 recovery image separately. |
+| KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the pinned local v0 intermediate. The commands below explicitly supply the R3 FD. Preserve the existing AS1 boot backup separately. Set LEGACY_BOOT to the older v0 donor for the ninth menu test. |
 | OUT | A fresh private directory for reports and images. Use a volume with enough space for the kernel build, intermediate graphics compiler and local verification. |
 
 Read [the source index](fuxi-port.md) for the boundaries of this migration. Building a kernel with the standard package workflow alone does not assemble a dual menu.
@@ -54,20 +54,21 @@ python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --i
 ```sh
 python3 scripts/pack-sheng-dual.py --unixnu "$U" --device "$D" --prelink "$OUT/prelink.json" \
   --runtime "$OUT/runtime" --runtime-check "$OUT/runtime-check.json" --uefi "$UEFI" \
-  --previous "$PREVIOUS" --out "$OUT/efi"
+  --previous "$PREVIOUS" --boot-log --early-log --out "$OUT/efi"
 python3 tools/dual-menu/menu.py runtime --kshim "$KSHIM" --deps "$DEPS" --toolchain "$ARM_BIN" \
   --out "$OUT/selector.bin"
 FAT="$OUT/efi/payload/payload.img"
 python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
-  --ipados-boot "$IPADOS_BOOT" --report "$OUT/efi/payload/payload.json" --payload "$FAT" \
+  --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --report "$OUT/efi/payload/payload.json" --payload "$FAT" \
   --runtime "$OUT/selector.bin" --out "$OUT/menu.img" --pad-to-slot
 python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
-  --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --tree "$T" \
+  --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --tree "$T" \
   --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
   --previous "$PREVIOUS" --out "$OUT/receipt.json"
 python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
   --metal "$M" --os-root "$OS_ROOT" --out "$OUT/host"
-KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUT/menu.img" python3 -B tools/dual-menu/test_menu.py -v
+KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUT/menu.img" SHENG_V0_LEGACY="${LEGACY_BOOT:-}" \
+  python3 -B tools/dual-menu/test_menu.py -v
 python3 -B tests/dual/test_service_sample.py
 ```
 
@@ -75,9 +76,11 @@ The combined check reads the compact FAT back out of the menu and matches all ei
 
 ## Qualification boundary
 
-The candidate has a 57-entry closure and 13 reviewed symbol bindings. Two unresolved references (AppleARMWatchdogTimer and IOHIDFamily) and six stubs remain at the previous mapped sites. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets runtime_qualified and loadable to false and derives mapping_complete from missing references. All three are false here. Do not remove those fields or relax the [prelink policy](../scripts/sheng-prelink/24A446-limits.json) to claim success.
+The current reference is [R3](r3-handoff.md). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
-The local build passed the 49-command host set, all seven menu tests and the separate service reducer fixtures. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. Real use starts with the device's partition and recovery state, then a separately authorized temporary boot, display and input, network and time, service checks, and a HyperOS fallback check. A boot image rollback cannot reverse changes already made to Data by the running OS.
+The candidate has a 57-entry closure and 13 reviewed function bindings and one reviewed data binding. The 24A446 IOHIDFamily GOT reference to `_kext_assertions_enable` is checked before and after EFI packaging. One unresolved reference in AppleARMWatchdogTimer and six stubs remain. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets runtime_qualified and loadable to false and derives mapping_complete from missing references. All three are false here. Do not remove those fields or relax the [prelink policy](../scripts/sheng-prelink/24A446-limits.json) to claim success.
+
+The R3 build passed 52 host checks, nine menu tests with private fixtures and six DarwinBoot host suites. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. On hardware verify the current slot, both OS selections, display and input, network and time, and service behavior separately. A boot image rollback cannot reverse changes already made to Data by the running OS.
 
 ## Device checkpoint
 

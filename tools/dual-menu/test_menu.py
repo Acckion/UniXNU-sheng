@@ -51,6 +51,16 @@ def sample(raw):
 
 
 class Policy(unittest.TestCase):
+    def test_reject_unqualified_loader(self):
+        candidate = bytearray(0x3000C0)
+        with self.assertRaisesRegex(ValueError, "header"):
+            menu.check_loader(candidate)
+        candidate[56:60] = b"ARM\x64"
+        struct.pack_into("<QQ", candidate, 8, 0xA7100000, len(candidate))
+        with self.assertRaisesRegex(ValueError, "unqualified"):
+            menu.check_loader(candidate)
+        self.assertNotEqual(menu.UEFI, menu.LEGACY_UEFI)
+
     def test_limit(self):
         self.assertEqual(payload.compact_size(1), 136 * payload.MIB)
         self.assertEqual(payload.compact_size(171 * payload.MIB), 176 * payload.MIB)
@@ -137,6 +147,15 @@ class LocalMenu(unittest.TestCase):
 
     def test_damaged_image(self):
         blob, length = menu.verify_header(self.tool, self.image, self.stock)
+        kernel = self.tool.boot.parse(self.image)["kernel"]
+        slot = self.tool.manifest.parse(kernel)["entries"][1]
+        raw = kernel[slot["offset"]:slot["offset"] + slot["size"]]
+        menu.check_loader(raw)
+        for offset in (8, 56, 191, 192, len(raw) - 1):
+            damaged = bytearray(raw)
+            damaged[offset] ^= 1
+            with self.subTest(byte=offset), self.assertRaises(ValueError):
+                menu.check_loader(damaged)
         end = menu.PAGE + ((menu.INITRD + len(blob) + 7) & ~7)
         offsets = [32, menu.PAGE, menu.PAGE + 1024, menu.PAGE + 47643136,
                    menu.PAGE + 48300032, menu.PAGE + 52494336, menu.PAGE + 55644160,
@@ -151,6 +170,28 @@ class LocalMenu(unittest.TestCase):
                         menu.verify_header(self.tool, self.image, self.stock)
                 finally:
                     self.image[offset] ^= 1
+
+    @unittest.skipUnless(os.environ.get("SHENG_V0_LEGACY"), "set SHENG_V0_LEGACY to the pinned v0 donor")
+    def test_firmware_replacement(self):
+        template = self.tool.boot.parse(Path(os.environ["SHENG_V0_LEGACY"]).read_bytes())
+        legacy, dtb = self.tool.upstream.extract.gunzip(template["kernel"])
+        self.assertEqual(payload.sha(legacy), menu.LEGACY_UEFI)
+        kernel = self.tool.boot.parse(self.image)["kernel"]
+        slot = self.tool.manifest.parse(kernel)["entries"][1]
+        approved = kernel[slot["offset"]:slot["offset"] + slot["size"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            fd = Path(tmp) / "volume.fd"
+            fd.write_bytes(approved[192:])
+            self.assertEqual(menu.prepare_loader(legacy, dtb, fd, True), approved)
+            self.assertEqual(menu.prepare_loader(approved, dtb, None, True), approved)
+            for candidate in ((legacy, dtb, None, True), (legacy, dtb, fd, False),
+                              (legacy, dtb[:-1], fd, True), (legacy[:-1], dtb, fd, True)):
+                with self.assertRaises(ValueError):
+                    menu.prepare_loader(*candidate)
+            for invalid in (approved[192:-1], legacy[192:], bytes(0x300000)):
+                fd.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    menu.prepare_loader(legacy, dtb, fd, True)
 
 
 if __name__ == "__main__":

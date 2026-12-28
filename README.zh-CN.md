@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。B 槽菜单保留无背景样式，5 秒默认进入 HyperOS，可选 iPadOS 27.0.1（24A446）。R1、R1L 和 R2 均通过 192 MiB 整分区读回核验，选择 iPadOS 后都回到了 Fastboot。[R2 启动记录](docs/r1-build.md#r2-layout-comparison)列出了内核布局调整、检查结果和已知限制。
+本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
 
 - [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。

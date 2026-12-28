@@ -32,7 +32,10 @@ def main():
     tests += [
         ('tests/brightness/test_restore.py',),
         ('tests/dual/test_release.py',),
+        ('tests/dual/test_startup.py',),
+        ('tests/dual/test_service_sample.py',),
         ('scripts/check-sheng-dual-ufs.py', '--sanitize'),
+        ('scripts/check-sheng-early-ufs.py',),
         ('scripts/check-tablet-clock.py', '--tree', a.tree),
         ('scripts/check-tablet-io.py', '--unixnu', a.unixnu),
         ('scripts/check-tablet-gpu.py', '--unixnu', a.unixnu, '--tree', a.tree, '--fuxi', a.fuxi, '--pm4'),

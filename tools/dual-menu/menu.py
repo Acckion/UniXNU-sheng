@@ -105,7 +105,15 @@ def build_runtime(args, work):
 # Verified sheng HyperOS 4.0.4.0.XNXCNXM input profile and matching boot container.
 STOCK = {96 * MIB: "687e0ae27ee3bbc1ff7d747edb8d5ed125008cd6a6289dcb5345b94e970046d3",
          192 * MIB: "6d525db3c1fa0586ef5cb266d0814f6447f823fc228e66b7b5a628b34b890687"}
-UEFI = "d835825e7d0cac642e2ccc27382bf4e4c3bc5958eb1c4e6fcaffbbe15d53fde3"
+# 16 KiB XNU uses TTBR1 L2 blocks of 32 MiB. BootShim + FD have the same
+# length in AS1/R2, so neither a successful FAT check nor the geometry of
+# the kShim manifest can distinguish the old 2 MiB loader from this one.
+UEFI = "e69dd63be4ba60c205e45cfac74958e45834d88d2842413ff981ea46f2d09c3f"
+LEGACY_UEFI = "d835825e7d0cac642e2ccc27382bf4e4c3bc5958eb1c4e6fcaffbbe15d53fde3"
+BOOTSHIM = "f7ee5e091c70ece86710bcc99256974a66b41134b5b07d77ceea2cfa9f758d16"
+FD = "8a316a1ef67ebbed554e87bde6c4d56586cf8ed10733489448dea808d543cc91"
+DARWIN_BOOT = "e27fa7b0708023282b7bc9850e2b913efe96b51c"
+DARWIN_BOOT_PE = "e4594d1d3999261a1d57a1080ba9c2f04da9af3f31aa86c1bf74444a131b27db"
 DONOR_DTB = "508c3ab6e62f06f093c921a4a3ff40691b41d0ae3ca731ebbe253bbfa452831c"
 MENU_DTB = "6ef01d8c2467955f0e4412e6c41967ea66b993b729416e7a3884515a85ce680b"
 # K2 and AS1 have identical manifest bytes after normalizing the initrd length.
@@ -128,6 +136,29 @@ def toolkit(kshim, work):
                            manifest=upstream.manifest, fat=fat)
 
 
+def check_loader(raw):
+    require(len(raw) == 0x3000C0 and raw[56:60] == b"ARM\x64" and
+            struct.unpack_from("<QQ", raw, 8) == (0xA7100000, len(raw)), "wrong sheng BootShim header")
+    identity = sha(raw)
+    require(identity != LEGACY_UEFI, "2 MiB DarwinBoot in a 16 KiB XNU build, use the 32 MiB loader")
+    require(identity == UEFI and sha(raw[:192]) == BOOTSHIM and sha(raw[192:]) == FD,
+            "unqualified sheng firmware or BootShim")
+
+
+def prepare_loader(uefi, dtb, new_fd, has_payload):
+    require(sha(dtb) == DONOR_DTB, "unknown appended DTB")
+    if new_fd is not None:
+        # A previous same-board v0 file can supply just the shim and FDT.
+        # Never silently combine an older FAT with another loader.
+        require(has_payload, "--uefi-fd also requires a separately verified --payload")
+        require(sha(uefi) in (UEFI, LEGACY_UEFI) and sha(uefi[:192]) == BOOTSHIM,
+                "unrecognized donor for sheng firmware replacement")
+        require(new_fd.is_file() and new_fd.stat().st_size == 0x300000, "wrong firmware volume size")
+        uefi = uefi[:192] + new_fd.read_bytes()
+    check_loader(uefi)
+    return uefi
+
+
 def inputs(tool, args, work):
     size = args.stock_boot.stat().st_size
     require(size in STOCK, "expected a stock 96 MiB image or 192 MiB B-slot backup")
@@ -139,7 +170,7 @@ def inputs(tool, args, work):
     donor = tool.boot.parse(args.ipados_boot.read_bytes())
     require(donor["version"] == 0, "expected a UniXNU v0 boot image")
     uefi, dtb = tool.upstream.extract.gunzip(donor["kernel"])
-    require(sha(uefi) == UEFI and sha(dtb) == DONOR_DTB, "unknown firmware or appended DTB")
+    uefi = prepare_loader(uefi, dtb, args.uefi_fd, args.payload is not None)
     files, inventory, payload_sha = payload.load_input(tool, donor, args, work)
     return stock, uefi, dtb, files, inventory, payload_sha
 
@@ -216,7 +247,9 @@ def verify_header(tool, image, stock):
         require(start >= cursor and not any(kernel[cursor:start]), "entry overlap or gap bytes")
         cursor = start + entry["size"]
     require(cursor == INITRD + size and not any(kernel[cursor:end]), "trailing initrd bytes")
-    for index, expected in ((1, UEFI), (2, MENU_DTB), (4, RUNTIME)):
+    loader = entries[1]
+    check_loader(kernel[loader["offset"]:loader["offset"] + loader["size"]])
+    for index, expected in ((2, MENU_DTB), (4, RUNTIME)):
         entry = entries[index]
         start = entry["offset"]
         require(sha(kernel[start:start+entry["size"]]) == expected,
@@ -254,6 +287,8 @@ def package(args, work):
                 file_sha256=sha(image), file_bytes=len(image), slot_bytes=SLOT,
                 initrd_bytes=len(blob), initrd_limit=MAX_BLOB, compact_bytes=len(raw),
                 payload_sha256=payload_sha, uefi_sha256=UEFI, runtime_sha256=RUNTIME,
+                firmware_fd_sha256=FD, bootshim_sha256=BOOTSHIM, darwin_boot_revision=DARWIN_BOOT,
+                qualified_driver_sha256=DARWIN_BOOT_PE, cpu_page_bytes=16384, l2_block_bytes=32 * MIB,
                 default="Android", entries=["Android", "iPadOS 27"], timeout_ms=5000,
                 efi_files_compared=len(inventory), stock_kernel_equal=True, device_tested=False)
 
@@ -275,6 +310,7 @@ def main():
         cmd.add_argument("--kshim", type=Path, required=True)
         cmd.add_argument("--stock-boot", type=Path, required=True)
         cmd.add_argument("--ipados-boot", type=Path, required=True, help="firmware and default payload donor")
+        cmd.add_argument("--uefi-fd", type=Path, help="replace only the FD of a pinned donor, requires --payload")
         cmd.add_argument("--report", type=Path, required=True, help="matching payload.json")
         cmd.add_argument("--payload", type=Path, help="replace the donor RAM disk with this UniXNU FAT")
         cmd.add_argument("--unixnu", type=Path, help="core checkout for decoding UNXNFAT1")

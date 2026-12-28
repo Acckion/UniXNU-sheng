@@ -17,9 +17,6 @@
   "missing": {
     "com.apple.driver.AppleARMWatchdogTimer": {
       "0xfffffe00070446a8": 1
-    },
-    "com.apple.iokit.IOHIDFamily": {
-      "0xfffffe000b8b3ce8": 1
     }
   }
 }

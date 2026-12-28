@@ -596,12 +596,21 @@ static char *checkpoint_buffer;
 static uint64_t checkpoint_sequence, checkpoint_role_sequence[2];
 extern int proc_selfpid(void);
 
+// The dual-boot adapter can prove its log bounds before it publishes either
+// root volume. Share that one open with the writer. Never publish an incomplete
+// header to the panic path or start the sampler on an unmounted Data volume.
+static uint64_t early_log_first, early_log_blocks;
+static void checkpoint_alloc(void) {
+  if (!checkpoint_lock) checkpoint_lock = IOLockAlloc();
+  if (!checkpoint_buffer) checkpoint_buffer = IOMallocAligned(LogBlock, LogBlock);
+}
+
 void boot_log_checkpoint(const char *stage) {
   uint32_t enabled = 0;
   if (!PE_parse_boot_argn("storage-probe", &enabled, sizeof enabled) || enabled != 1 || !&native_ufs_log_write) return;
   const struct boot_log_header *live = boot_log_live;
-  if (!live) {printf("[startup checkpoint] %s: log window pending\n", stage); return;}
-  const uint64_t blocks = live->window_blocks;
+  const uint64_t blocks = live ? live->window_blocks : __atomic_load_n(&early_log_blocks, __ATOMIC_ACQUIRE);
+  if (!blocks) {printf("[startup checkpoint] %s: log window pending\n", stage); return;}
   if (blocks <= LogSlotFirst || !checkpoint_lock || !checkpoint_buffer) return;
   const uint64_t first = LogSlotFirst + (blocks - LogSlotFirst) / LogSlotBlocks * LogSlotBlocks;
   if (blocks - first < 2) return;
@@ -620,7 +629,8 @@ void boot_log_checkpoint(const char *stage) {
   __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(control));
   __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(deadline));
   __asm__ volatile("mrs %0, daif" : "=r"(daif));
-  __asm__ volatile("mrs %0, icc_hppir1_el1" : "=r"(pending));
+  pending = 0;
+  if (live) __asm__ volatile("mrs %0, icc_hppir1_el1" : "=r"(pending));
   char tag[32] = "";
   PE_parse_boot_argn("build-tag", tag, sizeof tag);
   memset(checkpoint, 0, LogBlock);
@@ -632,6 +642,32 @@ void boot_log_checkpoint(const char *stage) {
            (unsigned long long)pending, (unsigned long long)(uintptr_t)__builtin_return_address(0));
   if (native_ufs_log_write(slot, 1, checkpoint) && &native_ufs_log_sync) native_ufs_log_sync();
   IOLockUnlock(checkpoint_lock);
+}
+
+// Called only by the sheng dual-boot overlay after the GPT, manifest and
+// two-volume plan checks. The early path writes one 4 KiB tail slot per
+// checkpoint through the normal checked writer. It never touches the header.
+void boot_log_root_ready(uint64_t expected_first, uint64_t expected_blocks) {
+  uint32_t log = 0, probe = 0;
+  if (!PE_parse_boot_argn("log", &log, sizeof log) || log != 1 ||
+      !PE_parse_boot_argn("storage-probe", &probe, sizeof probe) || probe != 1 ||
+      !&native_ufs_store_gpt_check || !&native_ufs_log_open ||
+      !&native_ufs_log_write || !&native_ufs_log_sync) return;
+  int idle = 0;
+  if (!__atomic_compare_exchange_n(&boot_log_started, &idle, -1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+  if (!__atomic_load_n(&early_log_blocks, __ATOMIC_RELAXED) &&
+      expected_blocks == 8192 && native_ufs_store_gpt_check() == 0) {
+    uint64_t first = 0, blocks = 0;
+    const char *why = "";
+    checkpoint_alloc();
+    if (checkpoint_lock && checkpoint_buffer && native_ufs_log_open(&first, &blocks, &why) &&
+        first == expected_first && blocks == expected_blocks) {
+      early_log_first = first;
+      __atomic_store_n(&early_log_blocks, blocks, __ATOMIC_RELEASE);
+      boot_log_checkpoint("root-plan-ready");
+    }
+  }
+  __atomic_store_n(&boot_log_started, 0, __ATOMIC_RELEASE);
 }
 
 void boot_log_startup_stage(int pid, const char *stage) {
@@ -3102,7 +3138,9 @@ static void writer(void *arg, wait_result_t result) {
   const char *why = "";
   boot_log_state = 1;
   // The window exists once NativeUfs has read the root layout; until then the open is refused ("no root layout").
-  while (!native_ufs_log_open(&first, &blocks, &why)) {
+  blocks = __atomic_load_n(&early_log_blocks, __ATOMIC_ACQUIRE);
+  if (blocks) first = early_log_first;
+  while (!blocks && !native_ufs_log_open(&first, &blocks, &why)) {
     if (strcmp(why, "no root layout")) {boot_log_open_refusal = why; boot_log_state = 3; return;}
     IOSleep(1000);
   }
@@ -3464,8 +3502,8 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, boot_reset_arm);
 // Called by the board page's monitor once a second; starts the writer the first time when log=1.
 void boot_log_tick(unsigned now) {
   (void)now;
-  if (boot_log_started) return;
-  boot_log_started = 1;
+  int idle = 0;
+  if (!__atomic_compare_exchange_n(&boot_log_started, &idle, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
   // The first tick also attempts watchdog setup when the startup hook has not run.
   boot_reset_arm();
   uint32_t mode = 0;
@@ -3486,8 +3524,7 @@ void boot_log_tick(unsigned now) {
   flush_hdr_block = (uint8_t *)IOMallocAligned(LogBlock, LogBlock);
   uint32_t checkpoint_mode = 0;
   if (PE_parse_boot_argn("storage-probe", &checkpoint_mode, sizeof checkpoint_mode) && checkpoint_mode == 1) {
-    checkpoint_lock = IOLockAlloc();
-    checkpoint_buffer = IOMallocAligned(LogBlock, LogBlock);
+    checkpoint_alloc();
   }
 #if defined(NATIVE_BOOT_PROCESS_CAPTURE) && NATIVE_BOOT_PROCESS_CAPTURE
   uint32_t diag = 0;
