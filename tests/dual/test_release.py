@@ -3,6 +3,7 @@
 """Host checks using invented data only. No mount, tablet or network needed."""
 import copy
 import hashlib
+import json
 from pathlib import Path
 import runpy
 import struct
@@ -17,6 +18,8 @@ import sheng_addon
 service = runpy.run_path(str(SCRIPTS / 'check-apple-services.py'))
 pack = runpy.run_path(str(SCRIPTS / 'pack-sheng-dual.py'))
 runtime = runpy.run_path(str(SCRIPTS / 'verify-sheng-runtime.py'))
+sys.path.insert(0, str(SCRIPTS / 'sheng-prelink'))
+import sheng_panic_hook as hook
 
 
 def field(data):
@@ -121,6 +124,89 @@ class Layout(unittest.TestCase):
                 (0x250000, 0, [(self.start, self.start - 1)], {})):
             with self.subTest(size=size, kept=kept, changes=changes), self.assertRaises(ValueError):
                 self.locate(base, dict(self.data, **changes), self.code, kept, size)
+
+
+class Watchdog(unittest.TestCase):
+    class Sample:
+        base = 0
+        data = b''
+
+        def __init__(self, shift=0):
+            self.var, self.fn = shift + 0x2100, shift + 0x1234
+            self.site = hook.SITES[hook.OWNER]
+            self.names = {self.var: [hook.HOOK], self.fn: [hook.FUNCTION]}
+            self.links = {self.site: (self.var,), self.var: (self.fn,)}
+            self.entries = {'com.apple.kernel': (0, self), hook.OWNER: (0, self)}
+
+        def symbols(self):
+            return self.names
+
+        def fixups(self):
+            return self.links
+
+        def section(self, va):
+            if va == self.site:
+                return dict(segment='__DATA_CONST', name='__got', va=va, size=8)
+            if va == self.var:
+                return dict(segment='__DATA', name='__data', va=va - 0x100, size=0x200)
+            if va == self.fn:
+                return dict(segment='__TEXT_EXEC', name='__text', va=va, size=4)
+
+    def setUp(self):
+        self.raw, self.out = self.Sample(), self.Sample(0x5000)
+        self.binding = dict(name=hook.HOOK, how='reviewed', native=hex(self.raw.var))
+
+    def check(self):
+        return hook.check_image(self.out, lambda data, entry: entry,
+                                {'data': {hook.ORIGINAL: self.binding}}, self.raw)
+
+    def test_relocated_variable(self):
+        self.assertEqual(self.check(), 1)
+        self.binding['native'] = hex(self.out.var)
+        with self.assertRaisesRegex(ValueError, 'offset'):
+            self.check()
+
+    def test_missing_direct_or_stale_reference(self):
+        for target in (0, self.out.fn, self.raw.var, int(hook.ORIGINAL, 16)):
+            self.out.links[self.out.site] = (target,)
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'watchdog must import'):
+                self.check()
+        del self.out.links[self.out.site]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_wrong_callback_or_ambiguous_export(self):
+        self.out.links[self.out.var] = (self.raw.fn,)
+        with self.assertRaisesRegex(ValueError, 'initializer'):
+            self.check()
+        self.out.names[0x9000] = [hook.HOOK]
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            self.check()
+
+    def test_other_client_excluded(self):
+        self.out.entries[hook.TRACE] = (0, self.out)
+        with self.assertRaisesRegex(ValueError, 'processor trace'):
+            self.check()
+
+    def test_diagnostic_stub_allowlist(self):
+        limits = json.loads((SCRIPTS / 'sheng-prelink/24A446-limits.json').read_bytes())
+        slide = 0x1f000000000
+        stubs = {owner: {hex(int(k, 16) + slide): n for k, n in targets.items()}
+                 for owner, targets in limits['stubbed'].items()}
+        record = dict(inputs=dict(kernelcache_sha256=limits['kernelcache_sha256']), mapping_complete=True,
+                      missing={}, statistics={}, closure=[hook.OWNER], allow_missing=True,
+                      stub_symbol='_unixnu_fileset_unmapped', collection_slide=hex(slide), stubbed=stubs)
+        hook.check_profile(record)
+        owner = next(iter(stubs))
+        other = {owner: {'0xa': 1}}
+        for changes in (dict(missing={hook.OWNER: {'0xb': 1}}), dict(mapping_complete=False),
+                        dict(closure=[hook.OWNER, hook.TRACE]), dict(stubbed=other),
+                        dict(statistics={'closure_pointers_unmapped': 1}), dict(stub_symbol='_other')):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                hook.check_profile(dict(record, **changes))
+        stubs[owner][next(iter(stubs[owner]))] += 1
+        with self.assertRaises(ValueError):
+            hook.check_profile(record)
 
 
 class Images(unittest.TestCase):

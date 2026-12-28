@@ -87,3 +87,18 @@ Read the rows in sequence within one boot. A missing field means no usable sampl
 | requested, wanted, core | Snapshot after the role thread completed a cycle. A device role is a prerequisite for this Mac connection. Confirm enumeration on the Mac and verify trust separately. |
 
 The host tests render the board's own BootLog and LegacyDisplayProbe format strings. They also check missing rows, truncated counters and stale data. They have no device transport.
+
+## R3W host candidate
+
+R3W is an offline follow-up. The test tablet still has R3. An identical prelink gap existed in AS1, which booted successfully, so this change alone does not explain the absent USB session.
+
+The J820AP release kernel exports `_PE_arm_debug_panic_hook` as an empty constant. The development XNU has a writable variable initialized to `_PE_arm_panic_hook`. The watchdog's GOT entry must point at the variable. A direct pointer to the callback has the wrong level of indirection. See the selected XNU's `pexpert/arm/hwtrace/hwtrace.c`, `pexpert/pexpert/pexpert.h` and `config/IOKit.arm64.exports`.
+
+1. [The checker](../scripts/sheng-prelink/sheng_panic_hook.py) compares a unique 192-byte window in the donor kernel and the independently built RELEASE reference. It checks the adjacent exports and both original clients. Only the watchdog is selected for this build.
+2. The checker follows the named variable to its initializer in the native development kernel. It compares the variable's offset in the relocated data section, then follows the watchdog import and the initializer in the emitted image. Independent prelinks, the EFI payload and the compacted menu all undergo checks. Mixing the old R3 image with the new map fails.
+3. R3 and R3W use the same 57 entries and the same native kernel. All 241,585 fixup positions match. Exactly one destination changed. Only four bytes in the eight-byte pointer at file offset `0xf833f0` changed across the 96,813,056-byte prelinks and again across the extracted EFI kernels. The other 96,813,048 bytes are identical. This comparison is limited to the kernel.
+4. The stock emitter uses `--allow-missing` to provide its diagnostic stub for six historical function sites. A separate run without the flag failed at exactly those six sites. The shipped build checks each owner, donor address and count. The missing-reference set must be empty. A complete map leaves the six stubs and all hardware qualification work outstanding.
+
+The host run passed 52 test commands using the macOS SDK through the system compiler wrappers, including 20 release tests, and nine menu tests with real inputs. The two independent prelinks and maps matched byte for byte. The 192 MiB candidate uses `dual-r3w`, the existing 32 MiB loader and a freshly compiled runtime. The runtime's graphics plugin, its build metadata and resource signature, and the Wi-Fi supplicant differ from the retained R3 archive. All four services still require device tests.
+
+A private, RAM-only comparison build tagged `dual-r3wc` pairs that same checked kernel with the original R3 runtime, trust bundle, root policy and Data seed. It keeps the R3 boot options except for the diagnostic tag and normal per-build timing. The full FAT was decoded and compared after packaging. Neither build has been started on the tablet. Do not write a RAM-only container to a slot.

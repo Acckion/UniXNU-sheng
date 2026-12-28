@@ -14,9 +14,5 @@
       "0xfffffe000b2a1798": 1
     }
   },
-  "missing": {
-    "com.apple.driver.AppleARMWatchdogTimer": {
-      "0xfffffe00070446a8": 1
-    }
-  }
+  "missing": {}
 }

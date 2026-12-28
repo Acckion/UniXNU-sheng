@@ -17,6 +17,8 @@ EMITTER_SHA = "ee4558109dacd75202a439329514c5aedaacad6dafe25952133a780def34e8c7"
 
 HID_ORIGINAL = "0xfffffe000b8b3ce8"
 HID_NAME = "_kext_assertions_enable"
+sys.path.insert(0, str(PROOF.parent))
+import sheng_panic_hook as panic_hook
 
 
 def check(condition, message):
@@ -29,11 +31,14 @@ def verify(kit, path):
         check(hashlib.file_digest(source, "sha256").hexdigest() == KERNEL, "expected the J820AP kernelcache")
     record = json.loads(PROOF.read_text())
     check(record["inputs"] == {"kernelcache_sha256": KERNEL, "entry": "com.apple.kernel"}
-          and record["sites"] == [] and len(record["data"]) == 1, "unexpected prelink inputs")
-    flag = record["data"][0]
+          and record["sites"] == [] and len(record["data"]) == 2, "unexpected prelink inputs")
+    flag, hook = record["data"]
     check(flag.get("original") == HID_ORIGINAL and flag.get("native_symbol") == HID_NAME
           and flag.get("clients") == {"com.apple.iokit.IOHIDFamily": 1}
           and flag.get("addend", 0) == 0 and flag.get("evidence"), "unexpected IOHID assertion binding")
+    check(hook.get("original") == panic_hook.ORIGINAL and hook.get("native_symbol") == panic_hook.HOOK
+          and hook.get("clients") == {owner: 1 for owner in panic_hook.SITES}
+          and hook.get("addend", 0) == 0 and hook.get("evidence"), "unexpected panic hook binding")
     anchors = record["functions"]
     check(len(anchors) == len({v["native_symbol"] for v in anchors}) ==
           len({v["original"] for v in anchors}) == 13, "ambiguous sheng identities")
@@ -42,8 +47,9 @@ def verify(kit, path):
     for path in (kit / "fixtures").glob("fileset-*-symbols.json"):
         data = json.loads(path.read_text())
         if data["inputs"]["kernelcache_sha256"] == KERNEL:
-            check(all(v["original"] != HID_ORIGINAL for v in data["functions"] + data.get("data", [])),
-                  "duplicate IOHID data identity, review upstream fixtures")
+            check(all(v["original"] not in (HID_ORIGINAL, panic_hook.ORIGINAL)
+                      for v in data["functions"] + data.get("data", [])),
+                  "duplicate J820AP data identity, review upstream fixtures")
             existing = {v["original"] for v in data["functions"]}
             check(not existing.intersection(v["original"] for v in anchors),
                   "duplicate J820AP identity, review upstream fixtures")
@@ -70,7 +76,16 @@ def main():
     args = sys.argv[1:]
     kit = Path.cwd() / "kits/XnuPrelink"
     check(args.count("--prelinked") == args.count("--output") == 1, "expected a core build request")
-    expected = verify(kit, Path(args[args.index("--prelinked") + 1]))
+    check(args.count("--fileset-reference") == args.count("--kernel") == 1
+          and args.count("--allow-missing") == 1, "expected J820AP profile with a release reference")
+    cache = Path(args[args.index("--prelinked") + 1])
+    expected = verify(kit, cache)
+    sys.path.insert(0, str(kit))
+    from kc_image import Image
+    reference = Path(args[args.index("--fileset-reference") + 1])
+    panic_hook.check_reference(Image(cache.read_bytes()), Image(reference.read_bytes()), Image)
+    native = Image(Path(args[args.index("--kernel") + 1]).read_bytes())
+    panic_hook.check_native(native, native.fixups())
     output = Path(args[args.index("--output") + 1])
     with tempfile.TemporaryDirectory(prefix="sheng-j820ap-") as work:
         tool = Path(work) / "XnuPrelink"
@@ -80,13 +95,15 @@ def main():
         install_layout(tool)
         subprocess.run([sys.executable, "-B", tool / "emit_prelink.py", *args], check=True)
     compiled = json.loads(output.with_suffix(".map.json").read_text())
+    panic_hook.check_profile(json.loads(output.with_suffix(".json").read_text()))
     for original, symbol in expected.items():
         check(compiled["functions"].get(original, {}).get("name") == symbol,
               f"missing or mismatched J820AP binding for {symbol}")
     flag = compiled["data"].get(HID_ORIGINAL, {})
     check(flag.get("name") == HID_NAME and flag.get("how") == "reviewed",
           "missing or mismatched IOHID assertion flag")
-    print("verified 13 J820AP function bindings and 1 data binding")
+    panic_hook.check_image(Image(output.read_bytes()), Image, compiled, native)
+    print("verified 13 J820AP function bindings and 2 data bindings")
 
 
 if __name__ == "__main__":

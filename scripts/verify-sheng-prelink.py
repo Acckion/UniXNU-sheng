@@ -40,7 +40,18 @@ def verify_hid(image, image_type, mapping):
     return 1
 
 
+def verify_bindings(image, image_type, mapping):
+    from sheng_panic_hook import check_image
+    return verify_hid(image, image_type, mapping) + check_image(image, image_type, mapping)
+
+
+def strict_profile(record):
+    from sheng_panic_hook import check_profile
+    check_profile(record)
+
+
 def verify(ctx, kernel, directory):
+    sys.path.insert(0, str(ctx.device / "scripts/sheng-prelink"))
     first = ctx.work / "kernel"
     a = load(first / "kernel.json")
     policy = load(ctx.device / "scripts/sheng-prelink/24A446-limits.json")
@@ -49,6 +60,7 @@ def verify(ctx, kernel, directory):
     abi = sha(ctx.tree / "drivers/Adreno740/NativeAdrenoABI.h")
     require(a["adreno_abi_sha256"] == abi, "Adreno ABI drift")
     kernel.check_prelink_regressions(a, policy)
+    strict_profile(a)
     require(not any(directory.iterdir()), "Prelink test must start in an empty directory")
     old_tree = ctx.tree
     ctx.work, ctx.tree, ctx.logs = directory, old_tree, directory / "logs"
@@ -56,6 +68,7 @@ def verify(ctx, kernel, directory):
     kernel.prelink(ctx, abi)
     second = directory / "kernel"
     b = load(second / "kernel.json")
+    strict_profile(b)
     for attr in ("adreno_abi_sha256", "inputs", "candidate_sha256", "candidate_bytes", "reference_sha256",
                  "stubbed", "missing", "matcher_signature", "closure", "statistics", "page_size",
                  "mapping_complete", "loadable", "runtime_qualified"):
@@ -69,12 +82,12 @@ def verify(ctx, kernel, directory):
     require(len(symbols) == 13 and all(mapping[item["original"]]["name"] == item["native_symbol"]
                                         for item in symbols), "J820AP binding drift")
     counts = {key: sum(sum(refs.values()) for refs in a[key].values()) for key in ("missing", "stubbed")}
-    sys.path[:0] = [str(old_tree / "kits/XnuPrelink"), str(ctx.device / "scripts/sheng-prelink")]
+    sys.path.insert(0, str(old_tree / "kits/XnuPrelink"))
     from kc_image import Image
     from sheng_j820_layout import inspect
     image = Image((first / "kernel.macho").read_bytes())
     layout = inspect(image, a["statistics"], Image)
-    reviewed_data = verify_hid(image, Image, compiled)
+    reviewed_data = verify_bindings(image, Image, compiled)
     return dict(independent_prelink=True, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
                 adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols), reviewed_data=reviewed_data,

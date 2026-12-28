@@ -24,6 +24,8 @@ Read [the source index](fuxi-port.md) for the boundaries of this migration. Buil
 
 ## Build the kernel and runtime
 
+For the macOS host regressions, leave the system `/usr/bin/clang` and `/usr/bin/clang++` wrappers first in the compiler search path so they supply the macOS SDK. The device compiler still uses the selected iOS SDK. On this build, Homebrew Clang 23 diagnosed unused counters in three host fixtures with warnings treated as errors. Direct Xcode toolchain binaries without an SDK path missed system headers. The system wrappers passed without suppressing warnings.
+
 The reference build used a 16 KiB CPU page, 4 KiB GPU pages, the native backend and seven build jobs. A wall-clock hint and fresh per-boot entropy make separate EFI images differ. Independent prelinks from identical inputs should match.
 
 ```sh
@@ -76,9 +78,9 @@ The combined check reads the compact FAT back out of the menu and matches all ei
 
 ## Qualification boundary
 
-The current reference is [R3](r3-handoff.md). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The installed reference is [R3](r3-handoff.md). These instructions now build [R3W](r3-handoff.md#r3w-host-candidate) for host testing. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
-The candidate has a 57-entry closure and 13 reviewed function bindings and one reviewed data binding. The 24A446 IOHIDFamily GOT reference to `_kext_assertions_enable` is checked before and after EFI packaging. One unresolved reference in AppleARMWatchdogTimer and six stubs remain. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets runtime_qualified and loadable to false and derives mapping_complete from missing references. All three are false here. Do not remove those fields or relax the [prelink policy](../scripts/sheng-prelink/24A446-limits.json) to claim success.
+R3W selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 
 The R3 build passed 52 host checks, nine menu tests with private fixtures and six DarwinBoot host suites. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. On hardware verify the current slot, both OS selections, display and input, network and time, and service behavior separately. A boot image rollback cannot reverse changes already made to Data by the running OS.
 

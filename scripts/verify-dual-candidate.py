@@ -46,7 +46,8 @@ def main():
             meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
             and proof['map_sha256'] == hashfile(kernel.with_suffix('.map.json'))
             and proof['closure_count'] == 57 and proof['reviewed_symbols'] == 13
-            and proof['reviewed_data'] == 1 and proof['missing'] <= 1 and proof['stubbed'] <= 6, 'prelink receipt does not match')
+            and proof['reviewed_data'] == 2 and proof['mapping_complete'] is True
+            and proof['missing'] == 0 and proof['stubbed'] <= 6, 'prelink receipt does not match')
     require(not meta['skip_setup'] and meta['panic_screen'] and not meta['hardware_tested']
             and meta['independent_storage_required'] == 'darwin', 'unreviewed payload profile')
     generated = json.loads((a.runtime / 'generated.json').read_text())
@@ -70,6 +71,18 @@ def main():
         actual = {str(f.relative_to(unpacked)): f.read_bytes() for f in unpacked.rglob('*') if f.is_file()}
         manifest = payload.validate_files(actual, meta)
         require(manifest == meta['firmware_files'], 'compact EFI inventory differs')
+        sys.path[:0] = [str(a.tree / 'kits/XnuPrelink'), str(HERE / 'sheng-prelink')]
+        from kc_image import Image
+        from sheng_j820_layout import inspect
+        checks = runpy.run_path(str(HERE / 'verify-sheng-prelink.py'))
+        record = json.loads(kernel.with_suffix('.json').read_text())
+        checks['strict_profile'](record)
+        mapping = json.loads(kernel.with_suffix('.map.json').read_text())
+        installed = Image(actual[payload.KERNEL])
+        require(inspect(installed, record['statistics'], Image) == proof['layout'],
+                'compact kernel layout changed')
+        require(checks['verify_bindings'](installed, Image, mapping) == proof['reviewed_data'],
+                'compact kernel is missing a reviewed data binding')
         require(manifest[payload.KERNEL + '.vroot'] == hashfile(a.previous / 'kernel.macho.vroot')
                 and manifest[payload.SEED] == hashfile(seed), 'Data or verified root policy changed')
         old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())

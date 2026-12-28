@@ -104,6 +104,15 @@
         "com.apple.iokit.IOHIDFamily": 1
       },
       "evidence": "J820AP 24A446, IOHIDFamily __got 0xfffffe00083586a8. At 0xfffffe000a1b4b00 the 32-bit flag read gates a null-container check leading to the IOHIDDevice.cpp container assertion at 0xfffffe0008357558. The flag is debugger_current_op + 0x34 in this donor and the named RELEASE image. The DEVELOPMENT image defines a unique int kext_assertions_enable in __DATA,__data. Bind the symbol without an addend and retain its build-time value. Cross-check XnuPrelink 0ac4483f fileset-24A446-v57ap-symbols.json, wsl-24A446-hid-assert, reference_original."
+    },
+    {
+      "original": "0xfffffe00070446a8",
+      "native_symbol": "_PE_arm_debug_panic_hook",
+      "clients": {
+        "com.apple.driver.AppleARMWatchdogTimer": 1,
+        "com.apple.driver.AppleProcessorTrace": 1
+      },
+      "evidence": "24A446 J820AP. A unique 192-byte __TEXT,__const window surrounding the null export matches the RELEASE XNU reference. The next symbols are _empty_label at +8 and ___kernelVersionString at +40. Both original __got clients are checked. The sheng closure retains only AppleARMWatchdogTimer. As declared in pexpert/arm/hwtrace/hwtrace.c, DEVELOPMENT exports a variable initialized to _PE_arm_panic_hook. Verify both indirections in the finished image."
     }
   ],
   "sites": []

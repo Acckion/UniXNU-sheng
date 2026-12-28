@@ -161,7 +161,8 @@ def build(args):
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
           and proof["page_size"] == 16384 and proof["reviewed_symbols"] == 13
-          and proof["closure_count"] == 57 and proof["reviewed_data"] == 1 and proof["missing"] <= 1 and proof["stubbed"] <= 6,
+          and proof["closure_count"] == 57 and proof["reviewed_data"] == 2
+          and proof["mapping_complete"] is True and proof["missing"] == 0 and proof["stubbed"] <= 6,
           "kernel or map not reviewed")
     menu.check_kernel(kernel.read_bytes())
     spec = ctx.board["payload"]
@@ -178,7 +179,7 @@ def build(args):
                   (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
     runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r3", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r3w", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
@@ -203,11 +204,13 @@ def build(args):
     check(hashlib.sha256(final).hexdigest() == meta["payload_kernel_sha256"],
           "final kernel changed during verification")
     final_image = Image(final)
-    layout = inspect(final_image, load(kernel.with_suffix(".json"))["statistics"], Image)
+    record = load(kernel.with_suffix(".json"))
+    layout = inspect(final_image, record["statistics"], Image)
     check(layout == proof["layout"], "final kernel no longer has the prelinked data layout")
-    verify_hid = runpy.run_path(str(HERE / "verify-sheng-prelink.py"))["verify_hid"]
-    check(verify_hid(final_image, Image, load(kernel.with_suffix(".map.json"))) == proof["reviewed_data"],
-          "final kernel no longer has the reviewed IOHID data binding")
+    verify = runpy.run_path(str(HERE / "verify-sheng-prelink.py"))
+    verify["strict_profile"](record)
+    check(verify["verify_bindings"](final_image, Image, load(kernel.with_suffix(".map.json"))) == proof["reviewed_data"],
+          "final kernel no longer has both reviewed data bindings")
     payload.finish_build(ctx)
     payload.require_complete(ctx)
     print("Verified the eight EFI files. ADT comparison:", meta["adt_comparison"])
