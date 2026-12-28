@@ -2,9 +2,13 @@
 
 [English](README.md)
 
-当前源码构建的是 [R3D 离线候选](docs/r3-handoff.md#r3d-host-candidate)。保留看门狗修正，启动时改查平板实际携带的服务文件。平板上仍是 R3。读日志时请按版本选择标记，已安装版用 `dual-r3`，前一候选用 `dual-r3w`，当前候选用 `dual-r3d`。
+本分支从 [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3) 分出，构建 [R3N 无线扫描候选](docs/tablet-network.md#r3n-scan-completion)。保留看门狗和启动服务文件检查。R3N 日志标记为 `dual-r3n`。平板安装的 R3 仍使用 `dual-r3`。
 
-本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
+驱动返回扫描失败、取消或超时时，R3N 会结束当前等待，保留上次成功的记录，允许下一次符合条件的请求重新扫描。快速关闭再打开无线网络时，先处理上一轮取消通知，最长等 22 秒。模拟测试覆盖两种 iPadOS 27 配置。实机还需确认真实扫描、加入网络、熄屏唤醒后重连及访问网页。
+
+[对照构建](docs/r1-build.md#package-decode-and-verify)沿用 R3D 的全部 68 个运行文件。核验脚本会解开两份完整菜单，比对图形插件、无线服务、信任缓存、根卷策略和数据种子。请保存每轮镜像的摘要和核验报告，单看 R3N 标记无法区分是否复用了运行包。
+
+本分支 `ipados27-wifi-scan` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
 
 - [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。

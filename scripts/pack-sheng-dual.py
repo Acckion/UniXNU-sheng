@@ -159,6 +159,7 @@ def build(args):
           "unsupported board or OS")
     kernel = ctx.work / "kernel/kernel.macho"
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
+          and proof.get("station") == dict(scan_result="int", callbacks=8, cache_notification=False)
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
           and proof["page_size"] == 16384 and proof["reviewed_symbols"] == 13
           and proof["closure_count"] == 57 and proof["reviewed_data"] == 2
@@ -180,7 +181,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r3d", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r3n", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

@@ -53,6 +53,31 @@ python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --i
 
 ## Package, decode and verify
 
+The default path below recompiles the graphics and station executables.
+For a controlled R3N comparison, keep the original verified R3D runtime
+directory, its original tree, full menu, payload and adjacent payload report.
+Use a separate output directory. In the packing command supply the original
+R3D directory and receipt to `--runtime` and `--runtime-check`. Keep the R3N
+prelink and tree. In the final verification command use that same runtime
+directory and add `--reference-r3d "$R3D_TREE" "$R3D_MENU" "$R3D_PAYLOAD"`.
+The verifier decodes both images, checks the original tools and runtime,
+and requires identical addon, trust cache, root policy and Data seed.
+The only accepted boot option differences are epoch and build tag.
+The reference image must have its own R3D tag. Never edit the input receipts.
+
+The local comparison uses the original sheng Wi-Fi user service from R3D.
+The newer Ath12kWifi interface changes the kernel callback structure. A
+fresh service build had the same ten file-backed Mach-O section contents
+as R3D. The full signed files differed. The separately rebuilt Metal plugin
+also had different code bytes. The paired image uses all 68 original files.
+The boot record alone cannot distinguish a fresh R3N from a paired R3N.
+Keep the image digest and the verification report with each run.
+
+The prelink verifier and the menu verifier each check the eight arm64e
+station callback targets in order, the unused ninth slot, the new driver
+cache routine and pending request storage. R3D fails the first slot check.
+The fresh R3N build fails the frozen runtime comparison as expected.
+
 ```sh
 python3 scripts/pack-sheng-dual.py --unixnu "$U" --device "$D" --prelink "$OUT/prelink.json" \
   --runtime "$OUT/runtime" --runtime-check "$OUT/runtime-check.json" --uefi "$UEFI" \
@@ -78,9 +103,9 @@ The combined check reads the compact FAT back out of the menu and matches all ei
 
 ## Qualification boundary
 
-The installed reference is [R3](r3-handoff.md). These instructions build [R3D](r3-handoff.md#r3d-host-candidate) for host testing. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The installed reference is [R3](r3-handoff.md). These instructions build [R3N](tablet-network.md#r3n-scan-completion) for host testing. Use [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3) with its own driver checkout for a comparison. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
-R3D selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
+R3N selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 
 The R3 build passed 52 host checks, nine menu tests with private fixtures and six DarwinBoot host suites. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. On hardware verify the current slot, both OS selections, display and input, network and time, and service behavior separately. A boot image rollback cannot reverse changes already made to Data by the running OS.
 

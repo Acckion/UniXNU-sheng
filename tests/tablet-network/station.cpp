@@ -173,6 +173,8 @@ int main(int argc, char **argv) {
     testSwitch();
     testIoctls();
     testScan();
+    testScanOutcomes();
+    printf("PASS %s: scan outcomes, retries, late callbacks, retained channels, timeouts and inline completion\n", argv[1]);
     printf("PASS %s: 442 valid MTUs, bounds, interface ownership, errors, link events, wake, request sizes, scan generations and 32 network switches\n", argv[1]);
 #else
     assert(ioctlCase(gIf, &request) == 0 && !calls && station.mtu == 1500);

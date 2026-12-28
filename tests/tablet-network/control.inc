@@ -27,6 +27,8 @@ static void thread_call_enter1_delayed(thread_call_t fn, void *cookie, uint64_t 
 static uint32_t lastChannels[NW_WIFI_SCAN_FREQUENCIES_MAX];
 static size_t lastCount;
 static int numScans, scanError, numBss;
+static decltype(nw_wifi_events::scan_done) inlineCompletion;
+static int inlineStatus;
 static nw_bss_info records[5];
 extern "C" int nw_wifi_bss_count() { assert(!locked); return numBss; }
 extern "C" int nw_wifi_bss_get(int index, nw_bss_info *out) {
@@ -39,6 +41,7 @@ extern "C" int nw_wifi_scan_frequencies(const uint8_t *, size_t, const uint32_t 
     ++numScans;
     lastCount = n;
     memcpy(lastChannels, list, n * sizeof(*list));
+    if (inlineCompletion) inlineCompletion(inlineStatus);
     return scanError;
 }
 

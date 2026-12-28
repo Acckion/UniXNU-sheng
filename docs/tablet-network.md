@@ -1,4 +1,49 @@
-# Station MTU on sheng
+# Wi-Fi on sheng
+
+## R3N scan completion
+
+This branch pairs the sheng adapter with [Ath12kWifi 73de387](https://github.com/UniXNU/Ath12kWifi/commit/73de387dd94181a11ce4146f1ae5b6904b4e7580).
+The [driver ABI](https://github.com/UniXNU/Ath12kWifi/blob/73de387dd94181a11ce4146f1ae5b6904b4e7580/include/nw_abi.h#L72-L84)
+now passes an outcome to the scan callback. Update the device repository and
+its submodule together. The original transport on R3D and the pinned Xiaomi 13
+reference at aa9a1b0 only supply a completion. Source remains in the upstream
+repository through the gitlink. The station headers retain their
+[original license and provenance](../package/fuxi-wifi/README.md).
+
+| Input | iPadOS 27 behavior |
+| --- | --- |
+| Request accepted | Copy the bounded frequency list while the caller owns it. Keep the previous successful scan history until completion. |
+| `scan_done(1)` | Release the live wait once and record its successful scan time and applicable channel history. The result list may be empty. |
+| `scan_done(0)` | Failure, cancellation and transport timeout share this value. Release the wait once. Leave the last valid history unchanged. |
+| Optional cache notification | The driver already published the snapshot. Leave this callback unset to avoid reporting a second completion. |
+| Power off or explicit cancellation | Drain the outstanding hardware callback across power-on. Fresh eligible cache requests may proceed. Otherwise return busy until the acknowledgement arrives or the 22 s guard expires. |
+| Missing completion | The station watchdog releases its waiter at 22 s without extending the previous success window. |
+
+The interface carries no hardware request ID. A callback that arrives after
+the guard expired and another hardware scan began can still be ambiguous.
+The upper layer retains its own scan and power generations for cached timers.
+The adapter issues no autonomous retries. Each retry below came from the
+test client. Other OS profiles keep their previous policy.
+
+The comparison used fresh synthetic BSS entries and injected a failed
+completion. In two OS profiles the next passive disconnected request,
+connected same-channel request and power-save request reached the radio
+model 0 of 6 times on R3D and 6 of 6 times on R3N. The
+[replay](../tests/tablet-network/replay.inc) also checks successful
+cooldowns, maximum power save, synchronous callbacks, cache clear, lost
+acknowledgement and 32 rapid power cycles per profile. Run
+`python3 -B scripts/check-tablet-network.py`. The upstream tests in
+`drivers/Ath12kWifi/tools` use a simulated radio and the Linux network
+stack. Run `test-mainline-runtime.py` and `test-cfg80211-control.py`
+with the pinned inputs and an existing `out` directory.
+
+Compare R3N against [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3)
+only after confirming a stable boot on the same tablet. Check list refresh,
+joining, network change, ordinary sleep, wake and reconnection one at a time.
+Confirm IP addressing, DNS and a page load separately. Neither a failure on
+the tablet nor its cause can be established from this replay.
+
+## Station MTU on sheng
 
 The iPadOS 27 sheng station starts with an MTU of 1500. On 24A446,
 the original board callback acknowledged SIOCSIFMTU without changing

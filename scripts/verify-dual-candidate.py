@@ -27,6 +27,41 @@ def hashfile(file):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def compare_r3d(before, after):
+    """Require the original menu's user-space files and radio-independent settings."""
+    def settings(meta, tag):
+        args = meta['kernel_args'].split()
+        require([v for v in args if v.startswith('build-tag=')] == ['build-tag=' + tag],
+                'wrong control build tag')
+        epochs = [v.split('=', 1)[1] for v in args if v.startswith('epoch=')]
+        require(len(epochs) == 1 and epochs[0].isdecimal(), 'unexpected epoch')
+        return [v for v in args if not v.startswith(('epoch=', 'build-tag='))]
+
+    require(settings(before, 'dual-r3d') == settings(after, 'dual-r3n'), 'boot options changed')
+    keep = [payload.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')] + [payload.SEED]
+    require(all(before['firmware_files'][p] == after['firmware_files'][p] for p in keep),
+            'reference runtime, trust, root or seed changed')
+    require(before['payload_kernel_sha256'] != after['payload_kernel_sha256'], 'unchanged reference kernel')
+
+
+def verify_reference(a, meta, work):
+    tree, image, source = a.reference_r3d
+    require(tree != a.tree and image.stat().st_size == menu.SLOT, 'expected independent full reference')
+    for name in ('scripts/build-boot-runtime.py', 'drivers/DarwinBoot/Test/packed_ramdisk.py'):
+        require(hashfile(tree / name) == hashfile(a.tree / name), 'different runtime verification tools')
+    reference = argparse.Namespace(**vars(a))
+    reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
+    work.mkdir()
+    previous = json.loads(reference.report.read_text())
+    receipt = menu.package(reference, work)
+    require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
+            and json.loads(reference.report.read_text()) == previous
+            and hashfile(image) == receipt['file_sha256'], 'reference verification failed')
+    compare_r3d(previous, meta)
+    return tree, dict(image=receipt['file_sha256'], unchanged=['addon', 'trust', 'vroot', 'seed'],
+                      boot_options_equal_except=['epoch', 'build-tag'])
+
+
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
@@ -34,6 +69,9 @@ def main():
                 'ipsw-cache', 'runtime', 'prelink', 'previous'):
         p.add_argument('--' + arg, type=lambda v: Path(v).resolve(strict=True), required=True)
     p.add_argument('--uefi-fd', type=Path, help='same optional replacement as menu.py')
+    p.add_argument('--reference-r3d', nargs=3, metavar=('TREE', 'IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='check the original R3D runtime against its complete control image')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
@@ -56,6 +94,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sheng-release-') as tmp:
         w = Path(tmp)
         receipt = menu.package(a, w)
+        require(receipt['payload_sha256'] == meta['payload_sha256'] and json.loads(a.report.read_text()) == meta,
+                'payload report changed during verification')
         require(receipt['cpu_page_bytes'] == proof['page_size'] == 16384
                 and receipt['l2_block_bytes'] == proof['page_size'] ** 2 // 8
                 and receipt['firmware_fd_sha256'] == menu.FD
@@ -83,6 +123,9 @@ def main():
                 'compact kernel layout changed')
         require(checks['verify_bindings'](installed, Image, mapping) == proof['reviewed_data'],
                 'compact kernel is missing a reviewed data binding')
+        station = Image(installed.data, installed.entries['com.apple.kernel'][1])
+        require(checks['verify_station'](station, installed.fixups()) == proof['station'],
+                'compact station table differs from the verified prelink')
         require(manifest[payload.KERNEL + '.vroot'] == hashfile(a.previous / 'kernel.macho.vroot')
                 and manifest[payload.SEED] == hashfile(seed), 'Data or verified root policy changed')
         old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())
@@ -92,8 +135,11 @@ def main():
         policy = payload.check_kernel(actual[payload.KERNEL])
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
+        runtime_tree, control = a.tree, None
+        if a.reference_r3d:
+            runtime_tree, control = verify_reference(a, meta, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
-            a.runtime, a.tree, a.ipsw_cache, seed)
+            a.runtime, runtime_tree, a.ipsw_cache, seed)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
@@ -124,6 +170,8 @@ def main():
                        checked_jobs=len(indexed), checked_endpoints=sum(len(j['checked_endpoints']) for j in indexed),
                        counts={k: len(v) for k, v in services['checked'].items()},
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
+    if control:
+        summary['reference_r3d'] = control
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

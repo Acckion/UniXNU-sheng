@@ -100,8 +100,8 @@ static void testScan() {
     assert(lastChannels[0] == 2412 && lastChannels[31] == 5825);
     assert(scan(1) == 0 && numScans == 1);
     unsigned events = wirelessEvents;
-    on_scan_done();
-    on_scan_done();
+    on_scan_done(1);
+    on_scan_done(1);
     assert(wirelessEvents == events + 1 && tabletState.scan == WIFI_SCAN_IDLE);
     nowMs += 1000;
     numBss = 4;
@@ -138,7 +138,7 @@ static void testScan() {
     tabletCancelScan();
     events = wirelessEvents;
     assert(scan(1) == EBUSY);
-    on_scan_done();
+    on_scan_done(1);
     assert(wirelessEvents == events);
     uint32_t list[NW_WIFI_SCAN_FREQUENCIES_MAX];
     for (unsigned i = 0; i < NW_WIFI_SCAN_FREQUENCIES_MAX; ++i) list[i] = 2412 + i;
@@ -151,7 +151,7 @@ static void testScan() {
     tabletScanTick();
     assert(tabletState.scan == WIFI_SCAN_IDLE && tabletState.scan_timeouts == 1);
     events = wirelessEvents;
-    on_scan_done();
+    on_scan_done(1);
     assert(events == wirelessEvents);
     scanError = -1;
     assert(scan(1) == ENETDOWN && tabletState.scan == WIFI_SCAN_IDLE);
@@ -176,7 +176,7 @@ static void testScan() {
     tabletCachedDone(nullptr, lastTimer);
     nowMs += 6001;
     assert(scan(1) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
-    on_scan_done();
+    on_scan_done(1);
     nowMs += 15000;
     tabletDisplayPower(false);
     assert(scan(1) == 0 && tabletState.scan == WIFI_SCAN_CACHED && tabletState.sleep_scans_suppressed);
@@ -186,6 +186,133 @@ static void testScan() {
     tabletCachedDone(nullptr, lastTimer);
     nowMs += 61000;
     assert(scan(1) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
-    on_scan_done();
+    on_scan_done(1);
     assert(!locked && tabletState.scan == WIFI_SCAN_IDLE);
+}
+
+// The actual Ath12kWifi callback is the sole source of the scan outcome.
+// Supply only invented records to the real sheng state transitions.
+static void testScanOutcomes() {
+    const decltype(nw_wifi_events::scan_done) complete = on_scan_done;
+    auto start = [](bool up) {
+        tabletRadioPower(false);
+        tabletRadioPower(true);
+        nowMs += 62000;
+        numBss = 1;
+        records[0].age_ms = 1;
+        radio.state = NW_STA_IDLE;
+        if (up) {
+            beginJoin();
+            radio.state = NW_STA_UP;
+            on_connect_done(NW_RES_OK);
+            nowMs += 65000;
+        }
+    };
+    auto scan = [](uint32_t kind, uint32_t save, uint32_t channel = 2462) {
+        return tabletRequestScan(kind, nullptr, 0, &channel, 1, radio, save);
+    };
+    // Passive disconnected, same-channel connected, power-save and max PS.
+    for (int mode = 0; mode < 4; ++mode) {
+        for (int result : {0, 1}) {
+            start(mode != 0);
+            const unsigned events = wirelessEvents;
+            assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+            assert(!tabletLastScanMs && !tabletState.last_hw_scan_done_ms);
+            nowMs += 230;
+            complete(result);
+            complete(!result);
+            assert(wirelessEvents == events + 1 && tabletState.scan == WIFI_SCAN_IDLE);
+            assert(!!tabletLastScanMs == !!result && !!tabletState.last_hw_scan_done_ms == !!result);
+            nowMs += 10;
+            const int previous = numScans;
+            assert(scan(mode ? 1u : 2u, mode > 1 ? mode-1 : 0) == 0);
+            if (result) {
+                assert(numScans == previous && tabletState.scan == WIFI_SCAN_CACHED);
+                complete(0);
+                assert(wirelessEvents == events + 1 && tabletState.scan == WIFI_SCAN_CACHED);
+                tabletCachedDone(nullptr, lastTimer);
+            } else {
+                assert(numScans == previous + 1 && tabletState.scan == WIFI_SCAN_ON_AIR);
+                complete(1);
+            }
+            assert(wirelessEvents == events + 2 && tabletState.scan == WIFI_SCAN_IDLE);
+        }
+    }
+    // A failed second scan cannot invalidate a previously confirmed channel.
+    start(true);
+    uint32_t mhz = 2412;
+    assert(tabletRequestScan(1, nullptr, 0, &mhz, 1, radio, 0) == 0);
+    mhz = 2462;
+    complete(1);
+    const auto good = tabletState.last_hw_scan_done_ms;
+    const auto goodStart = tabletLastScanMs;
+    nowMs += 40;
+    assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+    complete(0);
+    assert(good && tabletState.last_hw_scan_done_ms == good && tabletLastScanMs == goodStart);
+    assert(scan(1, 0, 2412) == 0 && tabletState.scan == WIFI_SCAN_CACHED);
+    tabletCachedDone(nullptr, lastTimer);
+    assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+    tabletCancelScan();
+    const unsigned afterCancel = wirelessEvents;
+    complete(0);
+    assert(wirelessEvents == afterCancel && tabletState.last_hw_scan_done_ms == good);
+    // The watchdog releases the wait without extending any freshness window.
+    start(true);
+    assert(scan(1, 0) == 0);
+    nowMs += 22000;
+    tabletScanTick();
+    const unsigned afterTimeout = wirelessEvents;
+    complete(1);
+    assert(!tabletLastScanMs && !tabletState.last_hw_scan_done_ms && wirelessEvents == afterTimeout);
+    assert(scan(1, 1) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+    tabletClearScanCache();
+    complete(1);
+    assert(!tabletLastScanMs && !tabletState.last_hw_scan_done_ms);
+    scanError = -1;
+    assert(scan(1, 0) == ENETDOWN && !tabletAirRequest.pending && !tabletLastScanMs);
+    scanError = 0;
+    // The radio can be back before nw_mainline_run acknowledges the
+    // cancellation. Do not let that untagged callback finish a new scan.
+    for (int i = 0; i < 32; ++i) {
+        start(false);
+        numBss = 0;
+        const unsigned before = wirelessEvents;
+        assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+        if (i & 1) tabletCancelScan();
+        tabletDisconnect();
+        tabletRadioPower(false);
+        tabletRadioPower(true);
+        tabletTeardownDone();
+        assert(wirelessEvents == before + 1 && scan(1, 0) == EBUSY);
+        complete(0);
+        assert(wirelessEvents == before + 1 && !tabletLastScanMs);
+        assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+        complete(1);
+        assert(wirelessEvents == before + 2 && tabletLastScanMs);
+    }
+    // If the old acknowledgement is lost, the drain must still be bounded.
+    start(false);
+    numBss = 0;
+    assert(scan(1, 0) == 0);
+    tabletRadioPower(false);
+    tabletRadioPower(true);
+    nowMs += 21999;
+    assert(scan(1, 0) == EBUSY);
+    ++nowMs;
+    assert(scan(1, 0) == 0 && tabletState.scan == WIFI_SCAN_ON_AIR);
+    complete(1);
+    // A completion may arrive during submission. It must see a complete
+    // request and cannot be overwritten on return from the transport.
+    for (int result : {0, 1}) {
+        start(true);
+        inlineCompletion = complete;
+        inlineStatus = result;
+        const unsigned before = wirelessEvents;
+        assert(scan(1, 0) == 0 && !tabletAirRequest.pending);
+        inlineCompletion = nullptr;
+        assert(wirelessEvents == before + 1 && tabletState.scan == WIFI_SCAN_IDLE);
+        assert(!!tabletLastScanMs == !!result && !!tabletState.last_hw_scan_done_ms == !!result);
+    }
+    assert(!locked);
 }

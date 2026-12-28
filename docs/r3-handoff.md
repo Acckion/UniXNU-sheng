@@ -118,7 +118,7 @@ The [service check](../scripts/check-apple-services.py) reads the lower job labe
 
 ### Reading the timeline
 
-Keep using `--tag dual-r3` with the installed R3. The current candidate uses `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
+Keep using `--tag dual-r3` with the installed R3. R3D uses `--tag dual-r3d`. The independent [Wi-Fi candidate](tablet-network.md#r3n-scan-completion) uses `--tag dual-r3n`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
 
 | Field | What the retained sample supports |
 | --- | --- |

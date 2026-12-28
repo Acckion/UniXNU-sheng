@@ -153,6 +153,91 @@ class Layout(unittest.TestCase):
                 self.locate(base, dict(self.data, **changes), self.code, kept, size)
 
 
+class ControlImage(unittest.TestCase):
+    def setUp(self):
+        module = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        self.check, p = module['compare_r3d'], module['payload']
+        self.before = dict(kernel_args='epoch=2 build-tag=dual-r3d log=1 awdl=0',
+                           firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
+                           payload_kernel_sha256='old')
+        self.after = dict(kernel_args='epoch=3 build-tag=dual-r3n log=1 awdl=0',
+                          firmware_files=dict(self.before['firmware_files']), payload_kernel_sha256='new')
+        self.fixed = [p.SEED] + [p.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')]
+
+    def test_control(self):
+        self.check(self.before, self.after)
+        with self.assertRaises(ValueError):
+            self.check(self.before, dict(self.after, payload_kernel_sha256='old'))
+        for f in self.fixed:
+            other = copy.deepcopy(self.after)
+            other['firmware_files'][f] += 'x'
+            with self.subTest(file=f), self.assertRaises(ValueError):
+                self.check(self.before, other)
+
+    def test_boot_options(self):
+        for args in ('epoch=3 build-tag=dual-r3d log=1 awdl=0',
+                     'epoch=3 build-tag=dual-r3n log=1 awdl=1',
+                     'epoch=3 epoch=4 build-tag=dual-r3n log=1 awdl=0',
+                     'epoch=3 build-tag=dual-r3n build-tag=dual-r3n log=1 awdl=0',
+                     'epoch=x build-tag=dual-r3n log=1 awdl=0'):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.check(self.before, dict(self.after, kernel_args=args))
+
+
+class StationTable(unittest.TestCase):
+    def setUp(self):
+        self.check = runpy.run_path(str(SCRIPTS / 'verify-sheng-prelink.py'))['verify_station']
+        self.prefix = '__ZN12_GLOBAL__N_1'
+        self.table = self.prefix + '7gEventsE'
+        self.names = {0: [self.table], 80: [self.table], 96: [self.prefix + '16tabletAirRequestE'],
+                      100: ['_nwk_nw_cfg80211_scan_cache_updated']}
+        self.slots = {}
+        for i, name in enumerate(('12on_scan_doneEi', '15on_connect_doneEi', '12on_link_lostEi',
+                                  '5on_rxEPKhm', '8flush_rxEv', '12on_rx_packetEPvmPFiS0_mS0_mE',
+                                  '14on_link_updateEPK14nw_wifi_status', '15on_rx_packet_exEPvmPFiS0_mS0_mEj')):
+            self.names[128 + i*4] = [self.prefix + name]
+            self.slots[i*8] = (128 + i*4,)
+        self.cache = bytes(8)
+
+    def symbols(self):
+        return self.names
+
+    def read(self, va, size):
+        self.assertEqual((va, size), (64, 8))
+        return self.cache
+
+    def section(self, va):
+        return dict(name='__const' if va < 80 else '__bss' if va < 100 else '__text')
+
+    def test_station(self):
+        self.assertEqual(self.check(self, self.slots),
+                         dict(scan_result='int', callbacks=8, cache_notification=False))
+
+    def test_old_or_incomplete(self):
+        with self.assertRaises(SystemExit):
+            self.check(self, {**self.slots, 0: self.slots[8]})
+        with self.assertRaises(SystemExit):
+            self.check(self, {k: v for k, v in self.slots.items() if k != 56})
+        self.names[128] = [self.prefix + '12on_scan_doneEv']
+        with self.assertRaises(SystemExit):
+            self.check(self, self.slots)
+
+    def test_cache_must_be_null(self):
+        with self.assertRaises(SystemExit):
+            self.check(self, {**self.slots, 64: self.slots[0]})
+        self.cache = bytes([1]) + bytes(7)
+        with self.assertRaises(SystemExit):
+            self.check(self, self.slots)
+
+    def test_ambiguous_or_missing(self):
+        self.names[72] = [self.table]
+        with self.assertRaises(SystemExit):
+            self.check(self, self.slots)
+        del self.names[72], self.names[100]
+        with self.assertRaises(SystemExit):
+            self.check(self, self.slots)
+
+
 class Watchdog(unittest.TestCase):
     class Sample:
         base = 0

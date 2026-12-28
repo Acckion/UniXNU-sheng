@@ -45,6 +45,32 @@ def verify_bindings(image, image_type, mapping):
     return verify_hid(image, image_type, mapping) + check_image(image, image_type, mapping)
 
 
+SCAN_SLOTS = ("12on_scan_doneEi", "15on_connect_doneEi", "12on_link_lostEi", "5on_rxEPKhm",
+              "8flush_rxEv", "12on_rx_packetEPvmPFiS0_mS0_mE", "14on_link_updateEPK14nw_wifi_status",
+              "15on_rx_packet_exEPvmPFiS0_mS0_mEj")
+
+
+def verify_station(kernel, links):
+    """Check the linked sheng arm64e event table, including its unused ninth slot."""
+    names = kernel.symbols()
+    prefix = "__ZN12_GLOBAL__N_1"
+    # Two translation units use gEvents. Only the board table is a constant.
+    tables = [va for va, labels in names.items() if prefix + "7gEventsE" in labels
+              and (kernel.section(va) or {}).get("name") == "__const"]
+    require(len(tables) == 1, "missing or ambiguous sheng station table")
+    table, = tables
+    for i, callback in enumerate(SCAN_SLOTS):
+        dest = links.get(table + 8 * i)
+        require(dest and prefix + callback in names.get(dest[0], ())
+                and (kernel.section(dest[0]) or {}).get("name") == "__text",
+                "unexpected sheng station callback in slot " + str(i))
+    last = table + 8 * len(SCAN_SLOTS)
+    require(last not in links and kernel.read(last, 8) == bytes(8), "duplicate station cache notification")
+    for marker in ("_nwk_nw_cfg80211_scan_cache_updated", prefix + "16tabletAirRequestE"):
+        require(sum(marker in labels for labels in names.values()) == 1, "missing scan transport or pending state")
+    return dict(scan_result="int", callbacks=len(SCAN_SLOTS), cache_notification=False)
+
+
 def strict_profile(record):
     from sheng_panic_hook import check_profile
     check_profile(record)
@@ -88,7 +114,8 @@ def verify(ctx, kernel, directory):
     image = Image((first / "kernel.macho").read_bytes())
     layout = inspect(image, a["statistics"], Image)
     reviewed_data = verify_bindings(image, Image, compiled)
-    return dict(independent_prelink=True, layout=layout, candidate_sha256=a["candidate_sha256"],
+    station = verify_station(Image(image.data, image.entries["com.apple.kernel"][1]), image.fixups())
+    return dict(independent_prelink=True, station=station, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
                 adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols), reviewed_data=reviewed_data,
                 closure_count=len(a["closure"]), mapping_complete=a["mapping_complete"],

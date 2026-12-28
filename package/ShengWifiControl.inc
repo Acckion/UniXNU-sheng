@@ -8,8 +8,24 @@ static WifiScanDedup tabletSeen;
 static WifiAppleEventFilter tabletFilter;
 static thread_call_t tabletCacheCall;
 static bool tabletScanSubmitting;
+static constexpr uint32_t tabletScanLimitMs = 22000u;
 static uint64_t tabletDrainUntil;
 static uint64_t tabletLastScanMs;
+// A successful submission can still time out or get cancelled by a join.
+// Preserve the requested channels, never a pointer to the caller's stack.
+static struct {
+  uint64_t started;
+  uint32_t generation, count;
+  uint32_t channels[NW_WIFI_SCAN_FREQUENCIES_MAX];
+  bool pending;
+} tabletAirRequest;
+
+static void tabletResetScanHistoryLocked() {
+  tabletAirRequest.pending = false;
+  tabletLastScanMs = 0;
+  tabletState.last_hw_scan_done_ms = 0;
+  memset(&tabletState.air, 0, sizeof tabletState.air);
+}
 
 struct TabletWifiLock {
   TabletWifiLock() { IOSimpleLockLock(tabletStateLock); }
@@ -67,12 +83,14 @@ static void tabletRadioPower(bool on) {
   const uint64_t now = continuous_ms();
   {
     TabletWifiLock guard;
+    // nw_wifi_power queues an untagged cancellation for nw_mainline_run.
+    // Preserve that drain across the next power-on, including sleep/wake.
+    if (tabletState.scan == WIFI_SCAN_ON_AIR) tabletDrainUntil = now + tabletScanLimitMs;
     wifi_sm_power_begin(&tabletState, on, false, now, &action, nullptr);
     wifi_sm_power_finish(&tabletState, on, &finished);
     tabletState.active_assoc_power_gen = tabletState.power_gen;
     tabletState.allow_auto_reconnect = on;
-    tabletDrainUntil = 0;
-    tabletLastScanMs = 0;
+    tabletResetScanHistoryLocked();
     wifi_scan_dedup_reset(&tabletSeen);
   }
   // sheng already emits the power event, link down and association result.
@@ -83,8 +101,7 @@ static void tabletDisconnect() {
   TabletWifiLock guard;
   WifiActions ignored{};
   wifi_sm_disconnect_begin(&tabletState, &ignored, nullptr);
-  memset(&tabletState.air, 0, sizeof(tabletState.air));
-  tabletLastScanMs = 0;
+  tabletResetScanHistoryLocked();
 }
 
 static void tabletTeardownDone() {
@@ -131,19 +148,35 @@ static bool tabletLinkLost(int reason) {
   TabletWifiLock guard;
   wifi_sm_on_link_lost(&tabletState, reason, &action);
   if (!(action.bits & WIFI_ACT_POST_LINK_DOWN)) return false;
-  memset(&tabletState.air, 0, sizeof(tabletState.air));
-  tabletLastScanMs = 0;
+  tabletResetScanHistoryLocked();
   return true;
 }
 
-static void tabletAirDone() {
+static void tabletAirDone(bool success) {
   const uint64_t now = continuous_ms();
   WifiActions action{};
   {
     TabletWifiLock guard;
     tabletDrainUntil = 0;
-    wifi_sm_on_hw_scan_done(&tabletState, now, &action);
-    if (action.bits & WIFI_ACT_POST_SCAN_DONE) wifi_scan_dedup_reset(&tabletSeen);
+    const bool active = tabletState.radio == WIFI_RADIO_ON && tabletState.scan == WIFI_SCAN_ON_AIR &&
+                        tabletState.active_scan_power_gen == tabletState.power_gen;
+    if (active && (!success || !tabletAirRequest.pending || tabletAirRequest.generation != tabletState.scan_gen)) {
+      // End the current wait once, without extending any scan cooldown.
+      wifi_sm_abort_scan(&tabletState, &action);
+    } else {
+      // The shared state machine also filters stale completions after an
+      // abort, a radio change or a new cache timer.
+      wifi_sm_on_hw_scan_done(&tabletState, now, &action);
+      if (action.bits & WIFI_ACT_POST_SCAN_DONE) {
+        tabletLastScanMs = tabletAirRequest.started;
+        if (tabletAirRequest.count)
+          sheng_wifi_air_mark(&tabletState.air, tabletAirRequest.channels, tabletAirRequest.count, tabletLastScanMs);
+      }
+    }
+    if (action.bits & WIFI_ACT_POST_SCAN_DONE) {
+      tabletAirRequest.pending = false;
+      wifi_scan_dedup_reset(&tabletSeen);
+    }
   }
   tabletScanEvent(action);
 }
@@ -155,8 +188,9 @@ static void tabletCancelScan() {
     TabletWifiLock guard;
     // The station ABI does not identify a hardware completion by generation.
     // Do not replace an aborted in-flight scan before its callback drains.
-    if (tabletState.scan == WIFI_SCAN_ON_AIR) tabletDrainUntil = now + 22000u;
+    if (tabletState.scan == WIFI_SCAN_ON_AIR) tabletDrainUntil = now + tabletScanLimitMs;
     wifi_sm_abort_scan(&tabletState, &action);
+    tabletAirRequest.pending = false;
     wifi_scan_dedup_reset(&tabletSeen);
   }
   tabletScanEvent(action);
@@ -166,8 +200,7 @@ static void tabletClearScanCache() {
   const uint64_t now = continuous_ms();
   TabletWifiLock guard;
   wifi_sm_clear_cache(&tabletState, now);
-  memset(&tabletState.air, 0, sizeof tabletState.air);
-  tabletLastScanMs = 0;
+  tabletResetScanHistoryLocked();
   wifi_scan_dedup_reset(&tabletSeen);
 }
 
@@ -217,6 +250,17 @@ static int tabletRequestScan(uint32_t kind, const uint8_t *name, uint32_t length
   if (length > 32 || (length && !name) || count > NW_WIFI_SCAN_FREQUENCIES_MAX || (count && !mhz)) return EINVAL;
   const uint64_t now = continuous_ms();
   const bool fresh = tabletHasFreshBss(now);
+  // Keep the original request for the cache policy. A whole-band request
+  // actually goes on the air on the 32 common frequencies.
+  uint32_t fallback[FUXI_WIFI_SUPPORTED_CHANNEL_COUNT];
+  static_assert(FUXI_WIFI_SUPPORTED_CHANNEL_COUNT <= NW_WIFI_SCAN_FREQUENCIES_MAX, "station scan capacity");
+  const uint32_t *submitted = mhz;
+  size_t submittedCount = count;
+  if (!count) {
+    const uint16_t *list = wifi_proto_supported_mhz(&submittedCount);
+    for (size_t i = 0; i < submittedCount; ++i) fallback[i] = list[i];
+    submitted = fallback;
+  }
   bool air = false, merged = false;
   uint32_t generation;
   WifiActions action{};
@@ -237,28 +281,25 @@ static int tabletRequestScan(uint32_t kind, const uint8_t *name, uint32_t length
     if (result) return result == -1 ? ENETDOWN : EBUSY;
     wifi_scan_dedup_reset(&tabletSeen);
     generation = tabletState.scan_gen;
+    if (air && !merged) {
+      tabletAirRequest.generation = generation;
+      tabletAirRequest.started = now;
+      tabletAirRequest.count = kind == 2 ? 0 : static_cast<uint32_t>(submittedCount);
+      if (tabletAirRequest.count)
+        memcpy(tabletAirRequest.channels, submitted, tabletAirRequest.count * sizeof(*submitted));
+      tabletAirRequest.pending = true;
+    }
     tabletScanSubmitting = true;
   }
   int status = 0;
   if (air) {
-    // Preserve sheng's explicit channel lists, including its 64-entry ABI.
-    // Bound unsolicited whole-band scans to the phone's 32 common frequencies.
-    uint32_t fallback[FUXI_WIFI_SUPPORTED_CHANNEL_COUNT];
-    static_assert(FUXI_WIFI_SUPPORTED_CHANNEL_COUNT <= NW_WIFI_SCAN_FREQUENCIES_MAX, "station scan capacity");
-    if (!count) {
-      size_t n = 0;
-      const uint16_t *list = wifi_proto_supported_mhz(&n);
-      for (size_t i = 0; i < n; ++i) fallback[i] = list[i];
-      mhz = fallback;
-      count = static_cast<uint32_t>(n);
-    }
-    status = nw_wifi_scan_frequencies(length ? name : nullptr, length, mhz, count);
-    {
+    status = nw_wifi_scan_frequencies(length ? name : nullptr, length, submitted, submittedCount);
+    if (status) {
       TabletWifiLock guard;
       if (generation == tabletState.scan_gen && tabletState.scan == WIFI_SCAN_ON_AIR) {
-        wifi_sm_scan_on_air_result_ex(&tabletState, status, merged, mhz, count, now, kind != 2);
-        if (!status && !merged) tabletLastScanMs = now;
-      } else if (status) tabletDrainUntil = 0;
+        wifi_sm_scan_on_air_result_ex(&tabletState, status, merged, submitted, submittedCount, now, false);
+        if (!merged) tabletAirRequest.pending = false;
+      } else tabletDrainUntil = 0;
     }
     if (!status) sheng_wifi_wake();
   } else if (action.bits & WIFI_ACT_SCHED_CACHED_TIMER) {
@@ -281,8 +322,12 @@ static void tabletScanTick() {
   WifiActions action{};
   {
     TabletWifiLock guard;
-    if (wifi_sm_on_scan_watchdog(&tabletState, now, 22000u, &action))
+    const uint64_t lastSuccess = tabletState.last_hw_scan_done_ms;
+    if (wifi_sm_on_scan_watchdog(&tabletState, now, tabletScanLimitMs, &action)) {
+      tabletState.last_hw_scan_done_ms = lastSuccess;
+      tabletAirRequest.pending = false;
       wifi_scan_dedup_reset(&tabletSeen);
+    }
   }
   tabletScanEvent(action);
 }

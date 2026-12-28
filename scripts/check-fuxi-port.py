@@ -20,9 +20,10 @@ METAL = '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
 REF = 'docs/fuxi-files.tsv'
 DUAL = 'patches/ipados27-dual/'
 XNU = 'patches/xnu-12377/'
-EXACT = set('ArmCpu AppleKeyStoreState NativeIOA2Audio Ath12kWifi QcaBluetooth QcomDwc3 '
+EXACT = set('ArmCpu AppleKeyStoreState NativeIOA2Audio QcaBluetooth QcomDwc3 '
             'QcomIris ShengHidInput ShengUfs'.split())
-LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': METAL}
+LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': METAL,
+         'Ath12kWifi': '73de387dd94181a11ce4146f1ae5b6904b4e7580'}
 SUBSTITUTES = {
     'AppleAuthStore': ('stock-services', 'docs/apple-services.md'),
     'FuxiCamera': ('unavailable', 'package/CameraProbe.cpp'),
