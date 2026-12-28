@@ -24,6 +24,12 @@ Read [the source index](fuxi-port.md) for the boundaries of this migration. Buil
 
 ## Build the kernel and runtime
 
+For an existing dual installation, give the kernel build the same preserved
+Data seed as the runtime and EFI package. The seed is private. Keep the
+generated configuration, header and system images outside Git. The
+[Data check](../scripts/sheng_data_volume.py) rejects a default-volume
+kernel even when the EFI seed digest matches. See the [R4 record](r3-handoff.md#r4-data-binding).
+
 For the macOS host regressions, leave the system `/usr/bin/clang` and `/usr/bin/clang++` wrappers first in the compiler search path so they supply the macOS SDK. The device compiler still uses the selected iOS SDK. On this build, Homebrew Clang 23 diagnosed unused counters in three host fixtures with warnings treated as errors. Direct Xcode toolchain binaries without an SDK path missed system headers. The system wrappers passed without suppressing warnings.
 
 The reference build used a 16 KiB CPU page, 4 KiB GPU pages, the native backend and seven build jobs. A wall-clock hint and fresh per-boot entropy make separate EFI images differ. Independent prelinks from identical inputs should match.
@@ -41,7 +47,7 @@ python3 ./unixnu defconfig sheng_ipados27_defconfig --device "$D" --os 27
 python3 ./unixnu status -D "$D" --os ipados-27 --json > "$OUT/status.json"
 python3 ./unixnu tree -D "$D" --os ipados-27
 T="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
-python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --kernelcache "$KC" -j 7
+python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --data-ramdisk "$PREVIOUS/scratch-data.img" --kernelcache "$KC" -j 7
 cd "$D"
 python3 scripts/verify-sheng-prelink.py --unixnu "$U" --device "$D" --kernelcache "$KC" --out "$OUT/prelink.json"
 python3 scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" --status "$OUT/status.json" --tree "$T"
@@ -54,29 +60,29 @@ python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --i
 ## Package, decode and verify
 
 The default path below recompiles the graphics and station executables.
-For a controlled R3N comparison, keep the original verified R3D runtime
+For a controlled R4N comparison, keep the original verified R4D runtime
 directory, its original tree, full menu, payload and adjacent payload report.
 Use a separate output directory. In the packing command supply the original
-R3D directory and receipt to `--runtime` and `--runtime-check`. Keep the R3N
+R4D directory and receipt to `--runtime` and `--runtime-check`. Keep the R4N
 prelink and tree. In the final verification command use that same runtime
-directory and add `--reference-r3d "$R3D_TREE" "$R3D_MENU" "$R3D_PAYLOAD"`.
+directory and add `--reference-r4d "$R4D_TREE" "$R4D_MENU" "$R4D_PAYLOAD"`.
 The verifier decodes both images, checks the original tools and runtime,
 and requires identical addon, trust cache, root policy and Data seed.
 The only accepted boot option differences are epoch and build tag.
-The reference image must have its own R3D tag. Never edit the input receipts.
+The reference image must have its own R4D tag. Never edit the input receipts.
 
-The local comparison uses the original sheng Wi-Fi user service from R3D.
+The local comparison uses the original sheng Wi-Fi user service from R4D.
 The newer Ath12kWifi interface changes the kernel callback structure. A
 fresh service build had the same ten file-backed Mach-O section contents
-as R3D. The full signed files differed. The separately rebuilt Metal plugin
+as R4D. The full signed files differed. The separately rebuilt Metal plugin
 also had different code bytes. The paired image uses all 68 original files.
-The boot record alone cannot distinguish a fresh R3N from a paired R3N.
+The boot record alone cannot distinguish a fresh R4N from a paired R4N.
 Keep the image digest and the verification report with each run.
 
 The prelink verifier and the menu verifier each check the eight arm64e
 station callback targets in order, the unused ninth slot, the new driver
-cache routine and pending request storage. R3D fails the first slot check.
-The fresh R3N build fails the frozen runtime comparison as expected.
+cache routine and pending request storage. R4D fails the first slot check.
+A fresh runtime with changed files must fail the frozen runtime comparison.
 
 ```sh
 python3 scripts/pack-sheng-dual.py --unixnu "$U" --device "$D" --prelink "$OUT/prelink.json" \
@@ -103,9 +109,9 @@ The combined check reads the compact FAT back out of the menu and matches all ei
 
 ## Qualification boundary
 
-The installed reference is [R3](r3-handoff.md). These instructions build [R3N](tablet-network.md#r3n-scan-completion) for host testing. Use [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3) with its own driver checkout for a comparison. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The installed reference is [R4](r3-handoff.md#r4-data-binding). Use the original seed for compilation. Discard all artifacts built against any other Data volume. These instructions build [R4N](tablet-network.md#r4n-scan-completion) for host testing. Use [R4D](https://github.com/Acckion/UniXNU-sheng/tree/96584e8d403d0952df95b3ccd8458d8578d1796a) with its own driver checkout for a comparison. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
-R3N selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
+R4N selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 
 The R3 build passed 52 host checks, nine menu tests with private fixtures and six DarwinBoot host suites. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. On hardware verify the current slot, both OS selections, display and input, network and time, and service behavior separately. A boot image rollback cannot reverse changes already made to Data by the running OS.
 

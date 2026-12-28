@@ -6,7 +6,7 @@ The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a l
 
 ## Scope and source history
 
-This Wi-Fi branch starts from [R3D on ipados27-dual](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3). It combines the shared SM8550 work from [Kerfand/UniXNU-fuxi](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) with the tablet at [698dc1a](https://github.com/UniXNU/UniXNU-sheng/tree/698dc1a5cccd17b966b98baf5c7697938208160d). The last three changes between [5449614 and 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/compare/5449614749f2d9ea230fdf8d51f4c715a8a56bfe...6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) cover the graphics notes, license and port record. Driver pins stayed the same.
+This Wi-Fi branch starts from [R4D on ipados27-dual](https://github.com/Acckion/UniXNU-sheng/tree/96584e8d403d0952df95b3ccd8458d8578d1796a). It combines the shared SM8550 work from [Kerfand/UniXNU-fuxi](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) with the tablet at [698dc1a](https://github.com/UniXNU/UniXNU-sheng/tree/698dc1a5cccd17b966b98baf5c7697938208160d). The last three changes between [5449614 and 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/compare/5449614749f2d9ea230fdf8d51f4c715a8a56bfe...6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) cover the graphics notes, license and port record. Driver pins stayed the same.
 
 [check-fuxi-port.py](../scripts/check-fuxi-port.py) validates the reference tree ID, all **291 paths**, 21 gitlinks, 30 XNU patches and the selected tablet components. It compares the exact patch order, gitlinks, blob identities and clean reverse application of previously integrated changes. File counts include tests and metadata.
 
@@ -26,7 +26,7 @@ This Wi-Fi branch starts from [R3D on ipados27-dual](https://github.com/Acckion/
 | Xiaomi 13 component | Tablet implementation | Host evidence and remaining work |
 | --- | --- | --- |
 | ArmCpu, AppleKeyStoreState, NativeIOA2Audio | Same core revisions | The OS resolves all three. Soft lock and software keys have different guarantees from Apple hardware. Test sound and state after reboot. |
-| Ath12kWifi | [73de387](https://github.com/UniXNU/Ath12kWifi/commit/73de387dd94181a11ce4146f1ae5b6904b4e7580) | [Scan outcome, retry and power transitions](tablet-network.md#r3n-scan-completion). The imported Xiaomi 13 state and protocol headers remain unchanged. |
+| Ath12kWifi | [73de387](https://github.com/UniXNU/Ath12kWifi/commit/73de387dd94181a11ce4146f1ae5b6904b4e7580) | [Scan outcome, retry and power transitions](tablet-network.md#r4n-scan-completion). The imported Xiaomi 13 state and protocol headers remain unchanged. |
 | QcaBluetooth, ShengHidInput, ShengUfs | Same device revisions | [Station and AWDL](tablet-network.md), board input, shared supplies and the independent UFS window have separate tests. |
 | QcomDwc3, QcomIris | Updated to 7a21e1b4 and 3944d594 | USB host guard and role tests passed. See the video fixture note below. Test USB pairing and real video on the tablet. |
 | Adreno740, GopFramebuffer | 9bf91609 and 526b52c1 | Later than fuxi. CPU-table replay already applies. The tablet keeps its dual-panel timing and pixel format. |

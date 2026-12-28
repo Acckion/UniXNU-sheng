@@ -16,12 +16,50 @@ import zlib
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import sheng_addon
+import sheng_data_volume as volume
 
 service = runpy.run_path(str(SCRIPTS / 'check-apple-services.py'))
 pack = runpy.run_path(str(SCRIPTS / 'pack-sheng-dual.py'))
 runtime = runpy.run_path(str(SCRIPTS / 'verify-sheng-runtime.py'))
 sys.path.insert(0, str(SCRIPTS / 'sheng-prelink'))
 import sheng_panic_hook as hook
+
+
+class DataVolume(unittest.TestCase):
+    def setUp(self):
+        self.nx = bytearray(4096)
+        self.nx[32:36] = b'NXSB'
+        self.ap = bytearray(4096)
+        self.ap[32:36] = b'APSB'
+        self.ap[240:256] = bytes(range(16))
+        self.ident = volume.volume_id(215 << 30, [(0, self.nx), (8192, self.ap)])
+        self.cfg = 'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="' + self.ident + '"\n'
+        self.header = '#define XNU_OWNER_DATA_VOLUME_UUID "' + self.ident + '"\n'
+        self.kernel = b'file\0' + self.ident.encode() + b'\0'
+
+    def test_repeated_checkpoint(self):
+        self.assertEqual(self.ident, volume.volume_id(215 << 30, [(0, self.nx + self.ap + self.ap)]))
+        volume.check_binding(self.ident, self.cfg, self.header, self.kernel)
+
+    def test_ambiguous_or_missing_volume(self):
+        other = self.ap.copy()
+        other[240] = 99
+        empty = self.ap.copy()
+        empty[240:256] = bytes(16)
+        for extents in ([], [(0, self.nx)], [(0, self.nx + empty)], [(4096, self.nx + self.ap)],
+                        [(0, self.nx + self.ap + other)], [(0, self.ap)], [(0, self.nx + self.ap[:-1])]):
+            with self.assertRaises(ValueError):
+                volume.volume_id(215 << 30, extents)
+        with self.assertRaises(ValueError):
+            volume.volume_id(214 << 30, [(0, self.nx + self.ap)])
+
+    def test_stale_build_inputs(self):
+        c, h, k = self.cfg, self.header, self.kernel
+        for args in (('', h, k), (c+c, h, k), (c, '', k), (c, h+h, k), (c, h, b'old'),
+                     (c, h, k[:-1]), (c, h, k+k), (c.lower(), h, k)):
+            with self.assertRaises(ValueError) as err:
+                volume.check_binding(self.ident, *args)
+            self.assertNotIn(self.ident, str(err.exception))
 
 
 def field(data):
@@ -156,11 +194,11 @@ class Layout(unittest.TestCase):
 class ControlImage(unittest.TestCase):
     def setUp(self):
         module = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
-        self.check, p = module['compare_r3d'], module['payload']
-        self.before = dict(kernel_args='epoch=2 build-tag=dual-r3d log=1 awdl=0',
+        self.check, p = module['compare_r4d'], module['payload']
+        self.before = dict(kernel_args='epoch=2 build-tag=dual-r4d log=1 awdl=0',
                            firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
                            payload_kernel_sha256='old')
-        self.after = dict(kernel_args='epoch=3 build-tag=dual-r3n log=1 awdl=0',
+        self.after = dict(kernel_args='epoch=3 build-tag=dual-r4n log=1 awdl=0',
                           firmware_files=dict(self.before['firmware_files']), payload_kernel_sha256='new')
         self.fixed = [p.SEED] + [p.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')]
 
@@ -175,11 +213,11 @@ class ControlImage(unittest.TestCase):
                 self.check(self.before, other)
 
     def test_boot_options(self):
-        for args in ('epoch=3 build-tag=dual-r3d log=1 awdl=0',
-                     'epoch=3 build-tag=dual-r3n log=1 awdl=1',
-                     'epoch=3 epoch=4 build-tag=dual-r3n log=1 awdl=0',
-                     'epoch=3 build-tag=dual-r3n build-tag=dual-r3n log=1 awdl=0',
-                     'epoch=x build-tag=dual-r3n log=1 awdl=0'):
+        for args in ('epoch=3 build-tag=dual-r4d log=1 awdl=0',
+                     'epoch=3 build-tag=dual-r4n log=1 awdl=1',
+                     'epoch=3 epoch=4 build-tag=dual-r4n log=1 awdl=0',
+                     'epoch=3 build-tag=dual-r4n build-tag=dual-r4n log=1 awdl=0',
+                     'epoch=x build-tag=dual-r4n log=1 awdl=0'):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.check(self.before, dict(self.after, kernel_args=args))
 

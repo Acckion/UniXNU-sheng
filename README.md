@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-This branch builds [R3N](docs/tablet-network.md#r3n-scan-completion), a Wi-Fi experiment based on [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3). It retains the watchdog binding and service visibility check. Use `dual-r3n` only with this build. The installed R3 still uses `dual-r3`.
+This branch builds [R4N](docs/tablet-network.md#r4n-scan-completion) from [R4D](https://github.com/Acckion/UniXNU-sheng/tree/96584e8d403d0952df95b3ccd8458d8578d1796a). Use the original private Data seed when compiling. The comparison checks the Data binding in both menus and keeps the same 68 runtime files. Test `dual-r4n` separately from the installed [R4](docs/r3-handoff.md#r4-data-binding). Old R3 series images have the wrong Data binding. Keep them for comparison only.
 
 **ipados27-wifi-scan** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
 

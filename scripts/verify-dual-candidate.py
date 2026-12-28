@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import sheng_data_volume
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +28,7 @@ def hashfile(file):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def compare_r3d(before, after):
+def compare_r4d(before, after):
     """Require the original menu's user-space files and radio-independent settings."""
     def settings(meta, tag):
         args = meta['kernel_args'].split()
@@ -37,7 +38,7 @@ def compare_r3d(before, after):
         require(len(epochs) == 1 and epochs[0].isdecimal(), 'unexpected epoch')
         return [v for v in args if not v.startswith(('epoch=', 'build-tag='))]
 
-    require(settings(before, 'dual-r3d') == settings(after, 'dual-r3n'), 'boot options changed')
+    require(settings(before, 'dual-r4d') == settings(after, 'dual-r4n'), 'boot options changed')
     keep = [payload.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')] + [payload.SEED]
     require(all(before['firmware_files'][p] == after['firmware_files'][p] for p in keep),
             'reference runtime, trust, root or seed changed')
@@ -45,7 +46,7 @@ def compare_r3d(before, after):
 
 
 def verify_reference(a, meta, work):
-    tree, image, source = a.reference_r3d
+    tree, image, source = a.reference_r4d
     require(tree != a.tree and image.stat().st_size == menu.SLOT, 'expected independent full reference')
     for name in ('scripts/build-boot-runtime.py', 'drivers/DarwinBoot/Test/packed_ramdisk.py'):
         require(hashfile(tree / name) == hashfile(a.tree / name), 'different runtime verification tools')
@@ -57,7 +58,11 @@ def verify_reference(a, meta, work):
     require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
             and json.loads(reference.report.read_text()) == previous
             and hashfile(image) == receipt['file_sha256'], 'reference verification failed')
-    compare_r3d(previous, meta)
+    # Read the reference from its menu independently of its companion payload.
+    control_files = [subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
+                     for name in (payload.SEED, payload.KERNEL)]
+    sheng_data_volume.verify(tree, *control_files)
+    compare_r4d(previous, meta)
     return tree, dict(image=receipt['file_sha256'], unchanged=['addon', 'trust', 'vroot', 'seed'],
                       boot_options_equal_except=['epoch', 'build-tag'])
 
@@ -69,9 +74,9 @@ def main():
                 'ipsw-cache', 'runtime', 'prelink', 'previous'):
         p.add_argument('--' + arg, type=lambda v: Path(v).resolve(strict=True), required=True)
     p.add_argument('--uefi-fd', type=Path, help='same optional replacement as menu.py')
-    p.add_argument('--reference-r3d', nargs=3, metavar=('TREE', 'IMAGE', 'PAYLOAD'),
+    p.add_argument('--reference-r4d', nargs=3, metavar=('TREE', 'IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
-                   help='check the original R3D runtime against its complete control image')
+                   help='check the original R4D runtime against its complete control image')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
@@ -133,10 +138,12 @@ def main():
         comparison = pack['compare'](old, new)
         require(comparison == meta['adt_comparison'], 'different ADT')
         policy = payload.check_kernel(actual[payload.KERNEL])
+        policy['compiled_data_volume_matches_seed'] = sheng_data_volume.verify(
+            a.tree, actual[payload.SEED], actual[payload.KERNEL])
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime_tree, control = a.tree, None
-        if a.reference_r3d:
+        if a.reference_r4d:
             runtime_tree, control = verify_reference(a, meta, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
             a.runtime, runtime_tree, a.ipsw_cache, seed)
@@ -171,7 +178,7 @@ def main():
                        counts={k: len(v) for k, v in services['checked'].items()},
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
     if control:
-        summary['reference_r3d'] = control
+        summary['reference_r4d'] = control
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

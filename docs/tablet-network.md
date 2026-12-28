@@ -1,11 +1,11 @@
 # Wi-Fi on sheng
 
-## R3N scan completion
+## R4N scan completion
 
 This branch pairs the sheng adapter with [Ath12kWifi 73de387](https://github.com/UniXNU/Ath12kWifi/commit/73de387dd94181a11ce4146f1ae5b6904b4e7580).
 The [driver ABI](https://github.com/UniXNU/Ath12kWifi/blob/73de387dd94181a11ce4146f1ae5b6904b4e7580/include/nw_abi.h#L72-L84)
 now passes an outcome to the scan callback. Update the device repository and
-its submodule together. The original transport on R3D and the pinned Xiaomi 13
+its submodule together. The original transport on R4D and the pinned Xiaomi 13
 reference at aa9a1b0 only supply a completion. Source remains in the upstream
 repository through the gitlink. The station headers retain their
 [original license and provenance](../package/fuxi-wifi/README.md).
@@ -28,7 +28,7 @@ test client. Other OS profiles keep their previous policy.
 The comparison used fresh synthetic BSS entries and injected a failed
 completion. In two OS profiles the next passive disconnected request,
 connected same-channel request and power-save request reached the radio
-model 0 of 6 times on R3D and 6 of 6 times on R3N. The
+model 0 of 6 times on R4D and 6 of 6 times on R4N. The
 [replay](../tests/tablet-network/replay.inc) also checks successful
 cooldowns, maximum power save, synchronous callbacks, cache clear, lost
 acknowledgement and 32 rapid power cycles per profile. Run
@@ -37,7 +37,7 @@ acknowledgement and 32 rapid power cycles per profile. Run
 stack. Run `test-mainline-runtime.py` and `test-cfg80211-control.py`
 with the pinned inputs and an existing `out` directory.
 
-Compare R3N against [R3D](https://github.com/Acckion/UniXNU-sheng/tree/c9bc38aa180d6aef774fe762b943d871d6bc9ac3)
+Compare R4N against [R4D](https://github.com/Acckion/UniXNU-sheng/tree/96584e8d403d0952df95b3ccd8458d8578d1796a)
 only after confirming a stable boot on the same tablet. Check list refresh,
 joining, network change, ordinary sleep, wake and reconnection one at a time.
 Confirm IP addressing, DNS and a page load separately. Neither a failure on
