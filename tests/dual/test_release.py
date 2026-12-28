@@ -195,6 +195,7 @@ class ControlImage(unittest.TestCase):
     def setUp(self):
         module = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
         self.check, p = module['compare_r4'], module['payload']
+        self.display = module['compare_r5']
         self.before = dict(kernel_args='epoch=2 build-tag=dual-r4 log=1 awdl=0',
                            firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
                            payload_kernel_sha256='old')
@@ -211,6 +212,26 @@ class ControlImage(unittest.TestCase):
             other['firmware_files'][f] += 'x'
             with self.subTest(file=f), self.assertRaises(ValueError):
                 self.check(self.before, other)
+
+    def test_two_layers_only(self):
+        before = dict(self.after, kernel_sha256='R5')
+        after = dict(before, kernel_args='epoch=4 build-tag=dual-r6 dpu-layers=2 log=1 awdl=0')
+        self.display(before, after)
+        for replacement in ('', 'dpu-layers=1', 'dpu-layers=2 dpu-layers=2', 'dpu-layers=2 usb=2'):
+            with self.subTest(value=replacement), self.assertRaises(ValueError):
+                self.display(before, dict(after, kernel_args=after['kernel_args'].replace('dpu-layers=2', replacement)))
+        for field in ('kernel_sha256', 'payload_kernel_sha256'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.display(before, dict(after, **{field: 'unknown'}))
+
+    def test_display_rejects_changed_efi(self):
+        before = dict(self.after, kernel_sha256='R5')
+        for path in self.fixed:
+            after = copy.deepcopy(before)
+            after['firmware_files'][path] += 'x'
+            after['kernel_args'] = 'epoch=4 build-tag=dual-r6 dpu-layers=2 log=1 awdl=0'
+            with self.subTest(file=path), self.assertRaises(ValueError):
+                self.display(before, after)
 
     def test_boot_options(self):
         for args in ('epoch=3 build-tag=dual-r4 log=1 awdl=0',

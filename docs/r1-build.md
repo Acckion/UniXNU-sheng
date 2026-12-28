@@ -109,6 +109,51 @@ partitions and both GPT copies matched their previous values. Check the
 menu, lock screen, input, USB, sleep, speaker and microphone separately.
 Do not infer playback from a correct call target.
 
+## R6 display
+
+R5 produced 1,312 CPU copies of half-float frames and no direct flips.
+A single layer excludes that format from direct presentation in the
+legacy backend. The sheng DPU9 backend supports two layers. R6 explicitly
+selects `dpu-layers=2` while retaining the R5 kernel, audio bindings,
+graphics binaries, power policy and the entire R4 user-space archive.
+The only other boot option changes are the epoch and the build label.
+The same K2 button policy, B1 brightness support, data seed, independent
+darwin partition and five-second HyperOS default apply.
+
+The B-slot readback matched 192 MiB. Seven other boot partitions, both
+GPT copies, the root manifest and the data overlay header passed their
+checks. All 323 tagged log rounds parsed without writer errors. The DPU
+reported 11,315 direct flips and latches, zero CPU or GPU copies, zero
+map errors and one blank transition. This includes idle periods and
+boot work. The user observed much smoother swiping, working brightness
+and a successful screenshot. No timed comparison against AS1 was made.
+
+The same run had zero USB power-on calls and interrupts. A reconnect
+changed the cable state, but the last power request returned 8 and the
+Mac saw no iPad interface. The last recorded registry change was a busy
+`defaults` service at ten seconds. The volume slider was unavailable,
+a timer made no sound and the App Switcher gesture still failed.
+Audio counters were disabled in this early-log build. Test playback,
+USB, gestures and wake independently.
+
+### Reproduce the paired check
+
+Use R5 commit `0d7e5c4` to reproduce the intermediate control below.
+Keep that R5 menu with its original payload and adjacent report. Build
+the R6 package from the same prelink and the same private files. In the
+final R6 verification command pass both controls together.
+
+```sh
+--reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
+--reference-r5 "$R5_MENU" "$R5_PAYLOAD"
+```
+
+The verifier reads each packed menu, compares the runtime back to R4
+and checks both R5 kernel hashes plus the six fixed EFI entries. It
+rejects unexpected option changes and duplicate keys. The R6 tag is
+`dual-r6`. The host suite passed 52 commands, 51 dual tests and nine
+menu tests. Compare readback and tagged counters separately.
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
@@ -136,7 +181,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). These instructions build R5. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R6. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

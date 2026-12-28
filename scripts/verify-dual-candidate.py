@@ -45,6 +45,44 @@ def compare_r4(before, after):
     require(before['payload_kernel_sha256'] != after['payload_kernel_sha256'], 'unchanged reference kernel')
 
 
+def compare_r5(before, after):
+    """Only opt into the two-layer path. Verify the same linked and packed kernel."""
+    def args(meta, tag):
+        values = meta['kernel_args'].split()
+        keys = [item.partition('=')[0] for item in values]
+        require(len(set(keys)) == len(keys) and 'build-tag=' + tag in values, 'duplicate option or wrong tag')
+        epoch = [v[6:] for v in values if v.startswith('epoch=')]
+        require(len(epoch) == 1 and epoch[0].isdecimal(), 'bad clock argument')
+        return [v for v in values if not v.startswith(('epoch=', 'build-tag='))]
+
+    first, second = args(before, 'dual-r5'), args(after, 'dual-r6')
+    require(not any(v.split('=')[0] == 'dpu-layers' for v in first) and 'dpu-layers=2' in second,
+            'expected one opt-in to two layers')
+    second.remove('dpu-layers=2')
+    require(first == second, 'unrelated option changed')
+    for field in ('kernel_sha256', 'payload_kernel_sha256'):
+        require(before[field] == after[field], 'R5 kernel changed')
+    for name in payload.FILES - {payload.CONFIG, payload.KERNEL + '.adt'}:
+        require(before['firmware_files'][name] == after['firmware_files'][name],
+                'unexpected change to ' + name)
+
+
+def verify_r5(a, meta, work):
+    image, source = a.reference_r5
+    require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R5 menu required')
+    reference = argparse.Namespace(**vars(a))
+    reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
+    work.mkdir()
+    previous = json.loads(reference.report.read_text())
+    receipt = menu.package(reference, work)
+    require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
+            and hashfile(image) == receipt['file_sha256']
+            and json.loads(reference.report.read_text()) == previous, 'R5 control mismatch')
+    compare_r5(previous, meta)
+    return previous, dict(image=receipt['file_sha256'], kernel_unchanged=True,
+                          fixed_efi_files=6, added=['dpu-layers=2'], metadata=['epoch', 'build-tag'])
+
+
 def verify_reference(a, meta, work):
     tree, image, source = a.reference_r4
     require(tree != a.tree and image.stat().st_size == menu.SLOT, 'expected independent full reference')
@@ -77,6 +115,9 @@ def main():
     p.add_argument('--reference-r4', nargs=3, metavar=('TREE', 'IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='check the original R4 runtime against its complete control image')
+    p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='verify the R5 control built with the original R4 runtime')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
@@ -143,8 +184,10 @@ def main():
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime_tree, control = a.tree, None
+        require(bool(a.reference_r4) == bool(a.reference_r5), 'provide both controls for a paired R6')
         if a.reference_r4:
-            runtime_tree, control = verify_reference(a, meta, w / 'control')
+            intermediate, control5 = verify_r5(a, meta, w / 'control5')
+            runtime_tree, control = verify_reference(a, intermediate, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
             a.runtime, runtime_tree, a.ipsw_cache, seed)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
@@ -178,7 +221,8 @@ def main():
                        counts={k: len(v) for k, v in services['checked'].items()},
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
     if control:
-        summary['reference_r4'] = control
+        summary['reference_r4_to_r5'] = control
+        summary['reference_r5'] = control5
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

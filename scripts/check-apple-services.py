@@ -274,7 +274,7 @@ def check_kernel(image, args):
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
                 'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '0',
-                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'build-tag': 'dual-r5'}
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r6'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
     forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
                  'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag'}

@@ -2,9 +2,11 @@
 
 [English](README.md)
 
+**R6** 开启了[双层显示](docs/r1-build.md#r6-display)。平板已进入 iPadOS，用户确认滑动明显改善、调光有效、可以截图。R5 的 1,312 次非空更新都依赖 CPU 复制。R6 的 11,315 次更新都由显示硬件直接完成，CPU 复制为零。累计次数无法代表滑动帧率。USB 识别、扬声器、音量控制和多任务仍待修复。
+
 **R5** 修正了这台 1 TB 版 sheng 的 [J820AP 音频入口](docs/r1-build.md#r5-audio)。R4 一次到达完整锁屏，另一次停在内核指针认证报错。R4 和 R4D 的音频调用都指向了 IOAVFamily，旧镜像仅供诊断。
 
-[R5 对照构建](docs/r1-build.md#compare-with-installed-r4)保留 R4 的运行文件、信任缓存、根策略和 Data 种子。编译和封包必须使用同一份本机种子。最终菜单中的 197 个虚函数槽位和 46 个音频调用已核验，实机 B 槽 192 MiB 完整读回一致。启动、触控、声音、USB 和熄屏唤醒分别验收。
+[R5 对照构建](docs/r1-build.md#compare-with-installed-r4)保留 R4 的运行文件、信任缓存、根策略和 Data 种子。编译和封包必须使用同一份本机种子。最终菜单中的 197 个虚函数槽位和 46 个音频调用已核验，实机 B 槽 192 MiB 完整读回一致。R5 已到锁屏且能触控。声音、USB 和熄屏唤醒需要分别验收。
 
 本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的小米平板 6S Pro 12.4。B 槽无背景菜单默认等待 5 秒后进入 HyperOS，也可选 iPadOS 27.0.1。[R3 系列旧构建](docs/r3-handoff.md)的数据卷绑定错误，请勿安装。
 
