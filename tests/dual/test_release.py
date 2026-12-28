@@ -97,6 +97,32 @@ class Services(unittest.TestCase):
             service['check_kernel'](b'bad', [])
 
 
+class Layout(unittest.TestCase):
+    def setUp(self):
+        module = runpy.run_path(str(SCRIPTS / 'sheng-prelink' / 'sheng_j820_layout.py'))
+        self.locate = module['prefix_start']
+        self.data = dict(va=0x4830000, fileoff=0x4830000, size=0x35c000, filesize=0x35c000)
+        self.start = self.data['va']
+        self.taken = [(self.start + 0x1e8000, self.start + 0x1ea000)]
+        self.code = self.start - 0x90000
+
+    def test_compact(self):
+        self.assertEqual(self.locate(0, self.data, self.code, self.taken, 0x250000),
+                         self.start - 0x68000)
+        self.assertEqual(self.locate(0, self.data, self.code, self.taken, 0x1dc000), self.start)
+        self.assertEqual(self.locate(0, self.data, self.code, [(self.start + 0x1e8050,
+                         self.start + 0x1ea000)], 0x250000), self.start - 0x68000)
+
+    def test_compact_boundaries(self):
+        for size, base, kept, changes in (
+                (0x27c000, 0, self.taken, {}), (1, 0, self.taken, {}), (0, 0, [], {}),
+                (0x250000, 0x4000, self.taken, {}), (0x250000, 0, self.taken, {'filesize': 0}),
+                (0x250000, 0, [(self.code, self.start)], {}),
+                (0x250000, 0, [(self.start, self.start - 1)], {})):
+            with self.subTest(size=size, kept=kept, changes=changes), self.assertRaises(ValueError):
+                self.locate(base, dict(self.data, **changes), self.code, kept, size)
+
+
 class Images(unittest.TestCase):
     def test_boot_log_is_explicit_and_bounded(self):
         self.assertEqual(pack['log_options'](False), ['log=0'])

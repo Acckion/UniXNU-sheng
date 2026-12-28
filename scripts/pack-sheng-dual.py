@@ -177,7 +177,7 @@ def build(args):
                   (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
     runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r1", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log)} <= set(expected),
           "unexpected hardware profile")
@@ -195,6 +195,14 @@ def build(args):
     payload.begin_build(ctx)
     image = payload.build(ctx, kernel)
     meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line)
+    sys.path[:0] = [str(tree / "kits/XnuPrelink"), str(HERE / "sheng-prelink")]
+    from kc_image import Image
+    from sheng_j820_layout import inspect
+    final = subprocess.check_output(["mtype", "-i", image, "::/" + menu.KERNEL])
+    check(hashlib.sha256(final).hexdigest() == meta["payload_kernel_sha256"],
+          "final kernel changed during verification")
+    layout = inspect(Image(final), load(kernel.with_suffix(".json"))["statistics"], Image)
+    check(layout == proof["layout"], "final kernel no longer has the prelinked data layout")
     payload.finish_build(ctx)
     payload.require_complete(ctx)
     print("Verified the eight EFI files. ADT comparison:", meta["adt_comparison"])

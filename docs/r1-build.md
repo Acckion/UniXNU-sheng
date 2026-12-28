@@ -88,3 +88,15 @@ R1 reached the green loader handoff, then the display went black and the device 
 For R1L, add `--boot-log` to the pack-sheng-dual.py invocation and use a separate empty output directory. The default remains `log=0`. This diagnostic run uses `log=1 diag=0 log-sys=1 log-display=1 log-power=1 log-gpu=1 log-audio=1`. It saves kernel messages and status sections in the reserved darwin ring. It adds no scene capture, file export, erase or automatic restart. Treat raw kernel logs as private.
 
 The tested pair had identical prelinked and final kernel hashes, GPU addon, trust cache, Data seed, root policy and companion metadata. The board trees differed only in per-boot entropy. Only the diagnostic arguments and epoch changed in the EFI configuration. A matching on-disk image establishes installation integrity. Boot and device behavior require their own checks.
+
+## R2 layout comparison
+
+The R1L diagnostic image reached Fastboot again. Its header and first four log slots still belonged to the prior AS1 build. No R1L panic was captured. On the 24A446 headless profile, the normal writer starts after the UFS driver and Data disk. The entry markers in this build are small blue and magenta squares near the bottom right. The green loader mark alone cannot distinguish those stages.
+
+R2 retains the same compiled kernel input, 57-entry dependency closure, runtime files, 13 reviewed bindings, driver settings and menu. The build tag is `dual-r2`. See [the board layout helper](../scripts/sheng-prelink/sheng_j820_layout.py). Only the private copy of the pinned XnuPrelink tool receives this J820AP policy. Use the build and verification commands above with `--boot-log` on the packing step for the diagnostic configuration.
+
+The native data span was 0x250000 bytes. The original collection had only 0x1e8000 free bytes before the first retained kext. The regular emitter placed these data after boot data in a separate mapping. In R2 the code ends 0x90000 bytes below the old data start. The board policy expands the front of the original data mapping by the required 0x68000 bytes and keeps the zero-sized prelink marker at the end of the native data. All retained kext addresses and file ranges are preserved. The standard emitter performs relocation and reconstructs the chains. The helper refuses a layout with insufficient room or incompatible protections.
+
+Two independently emitted candidates had the same digest and map. Before and after EFI packaging, the new layout left 160 KiB before writable data. All 190 retained non-linkedit segments were disjoint from the native data range. The checks found 1,976,448 cleared bytes in common and BSS and walked 241,585 chained fixup sites. The two unresolved data references and six stubs remain.
+
+The installed R2 B-slot image matched a full 192 MiB readback. A short USB read was retried during verification. The other seven checked partitions and both GPT copies matched. R2 also returned to Fastboot. The header and four oldest slot positions still showed AS1. This test did not restore startup and does not establish where the reset occurred.

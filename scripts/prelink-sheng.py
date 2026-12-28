@@ -11,6 +11,8 @@ import tempfile
 
 KERNEL = "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a"
 PROOF = Path(__file__).resolve().parent / "sheng-prelink/fileset-24A446-sheng-symbols.json"
+LAYOUT_SHA = "3cb3a835d28fd2a345d5f5e1e1a60feb6c8cdddf63206690eeb2999b40d41de1"
+EMITTER_SHA = "ee4558109dacd75202a439329514c5aedaacad6dafe25952133a780def34e8c7"
 
 
 def check(condition, message):
@@ -38,6 +40,22 @@ def verify(kit, path):
     return {v["original"]: v["native_symbol"] for v in anchors}
 
 
+def install_layout(tool):
+    """Install only in the temporary, revision-checked tool used for 24A446."""
+    module = tool / "fileset_layout.py"
+    check(hashlib.sha256(module.read_bytes()).hexdigest() == LAYOUT_SHA and
+          hashlib.sha256((tool / "fileset_segmented.py").read_bytes()).hexdigest() == EMITTER_SHA,
+          "review sheng layout with this XnuPrelink revision")
+    text = module.read_text()
+    hook = "        data_deferred = self.place_data()"
+    marker = "                address = self.roots['__DATA']['va']"
+    check(text.count(hook) == text.count(marker) == 1, "unrecognized J820AP layout")
+    text = text.replace(hook, "        from sheng_j820_layout import place\n        data_deferred = place(self)")
+    text = text.replace(marker, "                address = self.end('__DATA')")
+    module.write_text(text)
+    shutil.copyfile(PROOF.parent / "sheng_j820_layout.py", tool / "sheng_j820_layout.py")
+
+
 def main():
     args = sys.argv[1:]
     kit = Path.cwd() / "kits/XnuPrelink"
@@ -49,6 +67,7 @@ def main():
         shutil.copytree(kit.resolve(strict=True), tool,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".DS_Store"))
         shutil.copyfile(PROOF, tool / "fixtures" / PROOF.name)
+        install_layout(tool)
         subprocess.run([sys.executable, "-B", tool / "emit_prelink.py", *args], check=True)
     compiled = json.loads(output.with_suffix(".map.json").read_text())
     for original, symbol in expected.items():

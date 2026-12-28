@@ -51,7 +51,11 @@ def verify(ctx, kernel, directory):
     require(len(symbols) == 13 and all(mapping[item["original"]]["name"] == item["native_symbol"]
                                         for item in symbols), "J820AP binding drift")
     counts = {key: sum(sum(refs.values()) for refs in a[key].values()) for key in ("missing", "stubbed")}
-    return dict(independent_prelink=True, candidate_sha256=a["candidate_sha256"],
+    sys.path[:0] = [str(old_tree / "kits/XnuPrelink"), str(ctx.device / "scripts/sheng-prelink")]
+    from kc_image import Image
+    from sheng_j820_layout import inspect
+    layout = inspect(Image((first / "kernel.macho").read_bytes()), a["statistics"], Image)
+    return dict(independent_prelink=True, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
                 adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols),
                 closure_count=len(a["closure"]), mapping_complete=a["mapping_complete"],
