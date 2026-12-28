@@ -98,6 +98,14 @@ class Services(unittest.TestCase):
 
 
 class Images(unittest.TestCase):
+    def test_boot_log_is_explicit_and_bounded(self):
+        self.assertEqual(pack['log_options'](False), ['log=0'])
+        args = pack['log_options'](True)
+        self.assertEqual(set(args), {'log=1', 'diag=0', 'log-sys=1', 'log-display=1',
+                                     'log-power=1', 'log-gpu=1', 'log-audio=1'})
+        self.assertEqual(len({x.partition('=')[0] for x in args}), len(args))
+        self.assertLessEqual(914 + len(' '.join(args)) - len('log=0'), 1000)
+
     def setUp(self):
         self.chosen = ('device-tree', 'chosen')
         self.before = {self.chosen: {n: b'test' for n in ('unique-chip-id', 'chip-id',

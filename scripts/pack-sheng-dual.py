@@ -115,6 +115,15 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs)
     return meta
 
 
+def log_options(enabled):
+    # A tagged kernel ring in the dedicated tail of darwin. No user-space
+    # export, screen capture, filesystem reset or automatic reboot.
+    if not enabled:
+        return ["log=0"]
+    return ["log=1", "diag=0", "log-sys=1", "log-display=1", "log-power=1",
+            "log-gpu=1", "log-audio=1"]
+
+
 def build(args):
     sys.path.insert(0, str(args.unixnu / "scripts"))
     from unixnu import cli, payload
@@ -138,9 +147,12 @@ def build(args):
     existing = chosen(old)["unique-chip-id"]
     check(len(existing) == 8 and any(existing), "expected same tablet's existing board tree")
     now = int(time.time())
+    extra = [f"epoch={now}", *log_options(args.boot_log)]
     cmd = ["build", "payload", "-D", str(args.device), "--os", "ipados-27",
            "--owner-trust-cache", str(trust), "--data-ramdisk", str(seed), "--gpu-addon", str(addon),
-           "--uefi", str(args.uefi), "--kernel-arg", f"epoch={now}", "--kernel-arg", "log=0"]
+           "--uefi", str(args.uefi)]
+    for value in extra:
+        cmd.extend(["--kernel-arg", value])
     ctx = Context(cli.parser().parse_args(cmd))
     check(ctx.schema_version == 2 and ctx.board["os"]["name"] == "ipados-27.0.1-24A446",
           "unsupported board or OS")
@@ -158,13 +170,17 @@ def build(args):
     policy = Path(spec["root_policies"].format(tree=ctx.tree))
     root_hash = sha(policy)
     check(root_hash == sha(args.previous / "kernel.macho.vroot"), "different root policy bundle")
-    expected = [f"epoch={now}", "log=0"] + [value for value in spec["kernel_args"]
-                                           if value.split("=")[0] not in ("epoch", "log")]
+    keys = {item.split("=")[0] for item in extra}
+    expected = extra + [value for value in spec["kernel_args"] if value.split("=")[0] not in keys]
+    check(not any(v.lstrip("-").split("=")[0] in {"diag-export", "gpu-trace", "phase1-obs",
+                  "live-frame", "autoreset", "data-reset", "ufsbench"} or
+                  (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
     runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
     check({"build-tag=dual-r1", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
-           "gpu-metal=1", "fb-gpu=1", "vsync=120", "log=0"} <= set(expected), "unexpected hardware profile")
+           "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log)} <= set(expected),
+          "unexpected hardware profile")
     ctx.uefi = args.uefi
     check((ctx.uefi / "Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h").is_file(),
           "missing sheng panic font")
@@ -189,6 +205,7 @@ def main():
     for name in ("unixnu", "device", "prelink", "runtime", "runtime-check", "uefi", "previous"):
         p.add_argument("--" + name, type=lambda v: Path(v).resolve(strict=True), required=True)
     p.add_argument("--out", type=lambda v: Path(v).absolute(), required=True)
+    p.add_argument("--boot-log", action="store_true", help="Record kernel diagnostics in the reserved darwin ring")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
           and not args.out.exists(), "use a fresh private output outside the device repo")

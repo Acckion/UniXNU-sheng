@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-**ipados27-dual / R1** targets an existing 1 TB sheng dual installation with HyperOS on the default menu entry and iPadOS 27.0.1 (24A446) on a separate darwin partition. The working branch builds and verifies a private B-slot image. The tablet has not booted this revision yet.
+**ipados27-dual / R1** targets an existing 1 TB sheng dual installation with HyperOS on the default menu entry and iPadOS 27.0.1 (24A446) on a separate darwin partition. The working branch builds and verifies a private B-slot image. The first R1 hardware attempt reached the green handoff bar, went black and returned to Fastboot. See [the boot record](docs/r1-build.md#device-checkpoint).
 
 | Need | Start here |
 | --- | --- |

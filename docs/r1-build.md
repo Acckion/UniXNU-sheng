@@ -78,3 +78,13 @@ The combined check reads the compact FAT back out of the menu and matches all ei
 The candidate has a 57-entry closure and 13 reviewed symbol bindings. Two unresolved references (AppleARMWatchdogTimer and IOHIDFamily) and six stubs remain at the previous mapped sites. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets runtime_qualified and loadable to false and derives mapping_complete from missing references. All three are false here. Do not remove those fields or relax the [prelink policy](../scripts/sheng-prelink/24A446-limits.json) to claim success.
 
 The local build passed the 49-command host set, all seven menu tests and the separate service reducer fixtures. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. Real use starts with the device's partition and recovery state, then a separately authorized temporary boot, display and input, network and time, service checks, and a HyperOS fallback check. A boot image rollback cannot reverse changes already made to Data by the running OS.
+
+## Device checkpoint
+
+On the 1 TB sheng, the two GPT copies, darwin root manifest and SHNGDATA header including the seed matched the recorded installation. Two independent B-slot readbacks matched R1 and then R1L, respectively, in full. The hashes of boot_a, init_boot_b, vendor_boot_b, dtbo_b, vbmeta_b, recovery_a and recovery_b stayed the same.
+
+R1 reached the green loader handoff, then the display went black and the device returned to Fastboot. No iPadOS USB interface appeared. Recovery had no retained panic and the diagnostic ring still identified the previous build. The power controller recorded several resets without enough information to attribute the failure to a particular component. Neither a kernel panic nor a graphics failure is established by this symptom.
+
+For R1L, add `--boot-log` to the pack-sheng-dual.py invocation and use a separate empty output directory. The default remains `log=0`. This diagnostic run uses `log=1 diag=0 log-sys=1 log-display=1 log-power=1 log-gpu=1 log-audio=1`. It saves kernel messages and status sections in the reserved darwin ring. It adds no scene capture, file export, erase or automatic restart. Treat raw kernel logs as private.
+
+The tested pair had identical prelinked and final kernel hashes, GPU addon, trust cache, Data seed, root policy and companion metadata. The board trees differed only in per-boot entropy. Only the diagnostic arguments and epoch changed in the EFI configuration. A matching on-disk image establishes installation integrity. Boot and device behavior require their own checks.
