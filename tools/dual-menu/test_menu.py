@@ -78,6 +78,12 @@ class Policy(unittest.TestCase):
         files = {p: b"fixture" for p in payload.FILES}
         files[payload.CONFIG] = config()
         files[payload.KERNEL] = b"\0".join(payload.MARKERS)
+        policy = payload.check_kernel(files[payload.KERNEL])
+        self.assertEqual(policy, dict(required_partition="darwin", darwin_markers=5,
+                                      legacy_root_markers=0, live_gpt_checked=False))
+        for bad in payload.BAD_MARKERS:
+            with self.assertRaises(ValueError):
+                payload.check_kernel(files[payload.KERNEL] + b"\0" + bad)
         meta = {field: payload.sha(files[key]) for key, field in payload.FIELDS.items()}
         meta["kernel_args"] = ARGS
         self.assertEqual(len(payload.validate_files(files, meta)), 8)

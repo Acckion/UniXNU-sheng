@@ -71,6 +71,8 @@ def main():
         comparison = pack['compare'](old, new)
         require(comparison == meta['adt_comparison'], 'different ADT')
         policy = payload.check_kernel(actual[payload.KERNEL])
+        policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
+                      previous_root_policy_equal=True)
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
             a.runtime, a.tree, a.ipsw_cache, seed)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
@@ -103,7 +105,7 @@ def main():
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
-    print('PASS slot, rollback inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')
+    print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')
     print('Hardware, graphics, networking, authentication and delivery remain unverified.')
 
 

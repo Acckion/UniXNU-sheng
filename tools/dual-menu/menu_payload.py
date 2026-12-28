@@ -65,6 +65,8 @@ def check_kernel(kernel):
     # This is a regression guard, not proof of the mounted device's GPT.
     require(all(s in kernel for s in MARKERS) and not any(s in kernel for s in BAD_MARKERS),
             "missing dedicated darwin UFS markers or legacy userdata root detected")
+    return dict(required_partition="darwin", darwin_markers=len(MARKERS),
+                legacy_root_markers=0, live_gpt_checked=False)
 
 
 def validate_files(files, meta):
