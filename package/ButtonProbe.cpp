@@ -15,6 +15,7 @@
 #include <kern/clock.h>
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
+#include "ShengKeyPath.h"
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/IOService.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
@@ -216,6 +217,9 @@ struct PowerRelease {
         pending = false;
         until = 0;
         if (sameSink()) {
+#if SHENG_TABLET_KEY_PATH
+            sheng_key_path_record(ShengKeySentUp);
+#endif
             owner(context, 0);
             native_buttons_stats[2] = native_buttons_stats[2] + 1;
         }
@@ -234,6 +238,10 @@ struct PowerRelease {
         context = gSinkContext;
         until = minimum && reliable && !last && mask == kReportPower && owner ? mach_absolute_time() + minimum : 0;
         if (owner) {
+#if SHENG_TABLET_KEY_PATH
+            if ((last ^ mask) & kReportPower)
+                sheng_key_path_record((mask & kReportPower) ? ShengKeySentDown : ShengKeySentUp);
+#endif
             owner(context, mask);
             native_buttons_stats[2] = native_buttons_stats[2] + 1;
         }
@@ -288,6 +296,10 @@ void buttonsThread(void *, wait_result_t) {
         }
 #endif
         if (mask != last) {
+#if SHENG_TABLET_KEY_PATH
+            if ((last ^ mask) & kReportPower)
+                sheng_key_path_record((mask & kReportPower) ? ShengKeyDown : ShengKeyUp);
+#endif
             native_buttons_stats[3] = (int32_t)mask;
 #if SHENG_IPADOS27_BUTTONS
             release.report(last, mask, reliable);

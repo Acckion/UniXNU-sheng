@@ -16,6 +16,32 @@ BL_EN defaults remain in effect on all three earlier paths. The bounded
 touch snapshot is shared across targets and preserves the existing
 coordinates for all in-range reports. The USB source is unchanged.
 
+## R8 power reports
+
+On this target the combined touch and Consumer Control device already
+registers a button sink. A second power-key device could later replace
+that sink. Keep the combined owner throughout startup, including after
+the digitizer guard starts. Retain the K2 hold and the B1 brightness
+restore. Earlier deployment targets keep their original owner selection.
+
+The optional boot log includes up to 16 relative millisecond and event
+pairs per snapshot. Reconstruct their positions from the total count
+and the number of pairs, removing overlap between adjacent samples.
+A nonzero lost count or a gap between samples prevents a complete trace.
+
+| Event | Observation |
+| --- | --- |
+| 1 | Primary device started on the combined path |
+| 2, 3 | Physical power press, release |
+| 4, 5 | State delivered to the button sink with power set, cleared |
+| 6, 7 | HID submission succeeded, failed |
+| 8, 9 | First blank, first content validation after a state change |
+
+Other Consumer Control activity can produce 5 and 6. Count physical
+power taps with 2 and 3 only. A successful submission does not prove the
+system acted on it. Validation does not confirm panel light. Compare
+the display, backlight and key records with the physical observation.
+
 ## Runtime behavior
 
 * Keep `buttons=1 offline-hid-input=1 offline-hid-home=1`.

@@ -39,7 +39,7 @@ def make_test_sources(tmp):
 
     buttons = (PACKAGE / "ButtonProbe.cpp").read_text()
     guard = buttons.index("#if defined(XNU_TARGET_OS_IOS)")
-    (tmp / "buttons.inc").write_text(buttons[guard:buttons.index("}  // namespace", guard)])
+    (tmp / "buttons.inc").write_text('#include "ShengKeyPath.h"\n' + buttons[guard:buttons.index("}  // namespace", guard)])
     hid = (ROOT / "drivers/ShengHidInput/NativeHidInput.cpp").read_text()
     state = between(hid, "    uint32_t lastSeq=", "    static void touchNotify")
     report = between(hid, "    void touchSend()", "    // The button driver's thread")

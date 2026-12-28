@@ -12,6 +12,7 @@
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <mach/mach_time.h>
+#include "ShengKeyPath.h"
 #include <kern/clock.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/pwr_mgt/RootDomain.h>
@@ -24,6 +25,19 @@ extern "C" IOService *native_hid_power_key_allocate(void) __attribute__((weak_im
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 extern "C" void sheng_als_hid_static_init(void) __asm__("__GLOBAL__sub_I_ShengAlsHidService.cpp") __attribute__((weak_import));
 extern "C" IOService *sheng_als_hid_allocate(void) __attribute__((weak_import));
+#endif
+#if SHENG_TABLET_KEY_PATH
+namespace {
+ShengKeyHistory keyHistory;
+}
+extern "C" void sheng_key_path_record(unsigned code) {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    keyHistory.record(code, (uint32_t)(ns / 1000000ull));
+}
+extern "C" unsigned sheng_key_path_read(unsigned *out, unsigned cap) {
+    return keyHistory.copy(out, cap);
+}
 #endif
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
@@ -213,6 +227,9 @@ static void hidTickleUserActivity(void) {
 #endif
 void native_hid_input_observed(unsigned event,int result) {
     if(event<8){native_hid_input_events[event]=native_hid_input_events[event]+1;native_hid_input_results[event]=result;}
+#if SHENG_TABLET_KEY_PATH
+    if (event == 4) sheng_key_path_record(result == 0 ? ShengKeyHidOK : ShengKeyHidFailed);
+#endif
     if(event==6 && native_touch_report_ring) {
         const uint32_t n=native_touch_report_count;
         native_touch_report_ring[n&65535]=mach_absolute_time();
@@ -278,7 +295,11 @@ void native_hid_input_probe(void) {
                         thread_t guard=nullptr;
                         if(kernel_thread_start(digitizerPairGuard,device,&guard)==KERN_SUCCESS)thread_deallocate(guard);
                     }
-#if !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
+#if SHENG_TABLET_KEY_PATH
+                    // The primary device already installed the report-2 sink. A second
+                    // consumer device would replace it after startup. Keep the K2 owner.
+                    if (started) sheng_key_path_record(ShengKeyCombined);
+#elif !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
                     unsigned buttons = 0;
                     if (started && native_hid_power_key_allocate &&
                         PE_parse_boot_argn("buttons", &buttons, sizeof buttons) && buttons == 1) {

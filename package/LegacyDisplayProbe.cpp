@@ -4,6 +4,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
+#include "ShengKeyPath.h"
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/c++/OSSerialize.h>
@@ -282,6 +283,15 @@ void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const 
     native_legacy_swap_request=(uintptr_t)request;native_legacy_swap_surface=(uintptr_t)surface;
     native_legacy_swap_validation_checkpoint(accepted,reason,request,surface);
     const enum lid_display_state display=lid_display_from_swap(accepted,reason);
+#if SHENG_TABLET_KEY_PATH
+    if (display != LidDisplaySame) {
+        static unsigned lastDisplay;
+        const unsigned state = display == LidDisplayOn ? ShengKeyVisible : ShengKeyBlank;
+        if (__atomic_load_n(&lastDisplay, __ATOMIC_RELAXED) != state &&
+            __atomic_exchange_n(&lastDisplay, state, __ATOMIC_RELAXED) != state)
+            sheng_key_path_record(state);
+    }
+#endif
     if(display!=LidDisplaySame && sheng_backlight_display)sheng_backlight_display(display==LidDisplayOn);
 }
 // Time of the pixel copy into the scanout buffer (counter ticks): swaps completed, last/maximum/sum, for the banner.

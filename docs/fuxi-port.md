@@ -56,6 +56,14 @@ No phone class addresses, hardware selectors or credentials are provided.
 Registration cleared a busy registry service in the R7 sample. USB and audio still require separate checks.
 See [R7 observations](r1-build.md#r7-platform-service).
 
+R8 adopts the [fuxi audio profile selection](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0d/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml#L74-L79).
+The phone selects 8023. The matching 24A446 J820AP device tree selects
+2029. The tablet image contains more than one VAD graph, so testing
+whether a graph exists alone would not identify the board. Use the
+stock tablet identifier in the generated product audio node. Retain the
+sheng DSP, routing and amplifier protection. The [R8 release check](r1-build.md#r8-audio-and-wake)
+verifies the packed tree before the physical volume and playback tests.
+
 ## Sensors, wake and display
 
 The QSH observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.

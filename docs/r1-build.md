@@ -184,6 +184,25 @@ The last display sample recorded 1,114 direct flips with zero copies.
 Repeated button reports during blanking sometimes preceded no new frames.
 Only a timed test can distinguish key handling from a slow display transition.
 
+## R8 audio and wake
+
+For `dual-r8`, keep the R4, R5 and R6 comparisons above. Add a verified
+R7 control to the final check using its paired menu and EFI payload.
+
+```sh
+--reference-r7 "$R7_MENU" "$R7_PAYLOAD"
+```
+
+The packed device tree selects J820AP acoustic ID 2029 for 24A446.
+Keep the original amplifier limits, the two-layer display, the 68-file
+runtime and the original storage seed. The [combined button path](tablet-input.md#r8-power-reports)
+retains the 175 ms release policy. The diagnostics distinguish physical
+button edges, HID acceptance and display transitions.
+
+Two prelinks matched. The host passed 52 commands, 60 dual tests and
+nine menu tests. The B-slot readback matched all 192 MiB. Seven other
+protected partitions and both partition tables matched the baseline.
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
@@ -211,7 +230,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R7. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R8. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

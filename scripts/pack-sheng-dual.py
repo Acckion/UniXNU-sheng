@@ -78,7 +78,12 @@ def compare(before, after):
     check(a["random-seed"] != b["random-seed"] and len(b["random-seed"]) == 256,
           "missing per-boot entropy")
     # Values never go to the build log, including when a check fails.
-    check(before.keys() == after.keys(), "board node set changed")
+    audio = ("device-tree", "product", "audio")
+    check(set(after) == set(before) | {audio}, "board node set changed")
+    check(after[audio] == {"name": b"audio\0", "acoustic-id": struct.pack("<I", 2029)},
+          "missing or unexpected J820AP audio properties")
+    if audio in before:
+        check(before[audio] == after[audio], "conflicting previous audio node")
     allowed = {(("device-tree", "chosen"), "random-seed"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
@@ -88,8 +93,8 @@ def compare(before, after):
     check(after["device-tree", "defaults"].get("kern.maxvnodes") == struct.pack("<I", 32768)
           and after["device-tree", "product"].get("product-soc-name") == b"Snapdragon 8 Gen 2\0",
           "unexpected tablet product or vnode limit")
-    changes = sorted(k for _, k in delta)
-    return {"nodes": len(after), "changed_properties": changes}
+    changes = sorted([k for _, k in delta] + ([] if audio in before else ["acoustic-id"]))
+    return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
 
 
 def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs):
@@ -183,7 +188,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r7", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r8", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

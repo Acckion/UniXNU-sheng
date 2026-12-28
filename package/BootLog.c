@@ -263,6 +263,7 @@ extern volatile uint64_t native_ufs_block_reads __attribute__((weak_import)), na
     native_ufs_verify_ticks __attribute__((weak_import));
 extern volatile int native_staged_apps_stage __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
+extern unsigned sheng_key_path_read(unsigned *, unsigned) __attribute__((weak_import));
 // Platform sleep: ShengSleep.cpp's counters and ArmCpu's (drivers/ArmCpu/ArmCpuSleep.h layout).
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 struct armcpu_sleep_stats {uint32_t phase, entries, spurious, last_intid, last_reason, cpu_off_failures; uint64_t asleep_ticks;
@@ -986,6 +987,22 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              native_buttons_stats[2], native_buttons_stats[3], native_buttons_stats[4], native_buttons_stats[5], native_buttons_stats[6],
              native_buttons_stats[7], native_buttons_stats[8], native_buttons_stats[9]);
     at = put(out, at, cap, row, sizeof row);
+  }
+  // 24A446. Only relative timing of physical power, report delivery and
+  // blank/content transitions. No typed input, event payloads or screen data.
+  if (sheng_key_path_read) {
+    unsigned pairs[34] = {0};
+    const unsigned items = sheng_key_path_read(pairs, 34);
+    if (items && items <= 16) {
+      char row[360];
+      int pos = snprintf(row, sizeof row, "[key path] owner=combined n=%u lost=%u", pairs[0], pairs[1]);
+      for (unsigned i = 0; i < items && pos > 0 && (size_t)pos < sizeof row; i++) {
+        int used = snprintf(row + pos, sizeof row - (size_t)pos, " %u/%u", pairs[2+2*i], pairs[3+2*i]);
+        if (used <= 0) break;
+        pos += used;
+      }
+      at = put(out, at, cap, row, sizeof row);
+    }
   }
   // Platform sleep (ShengSleep.cpp): the board's stage (2 registered), sleeps prepared, lid and power key wakes, lid reads closed while
   // asleep, registration answer, will-sleep and has-powered-on notifications; then ArmCpu's: the phase reached (1 in the hook, 2 the other

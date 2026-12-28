@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R8** uses the [J820AP audio profile and combined button path](docs/r1-build.md#r8-audio-and-wake). The entire 192 MiB B-slot image matched the readback. Assess volume control, speaker output and short-tap wake separately.
+
 **R7** reached iPadOS after a verified B-slot install. The [registry and audio checks](docs/r1-build.md#r7-platform-service) confirmed a quiet registry and a published speaker. Volume remained unavailable, the Mac saw no iPad interface and wake needed repeated presses.
 
 **R6** enables the [two-layer display path](docs/r1-build.md#r6-display). The tablet reached iPadOS. The user could scroll, change brightness and take screenshots. The display latched 11,315 direct frames with zero CPU copies. R5 had 1,312 CPU copies with no direct frames. These cumulative counts do not measure scrolling frame rate. USB enumeration, speaker output, volume control and the App Switcher are still open.

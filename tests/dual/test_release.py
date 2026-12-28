@@ -197,6 +197,7 @@ class ControlImage(unittest.TestCase):
         self.check, p = module['compare_r4'], module['payload']
         self.display = module['compare_r5']
         self.service = module['compare_r6']
+        self.keys = module['compare_r7']
         self.before = dict(kernel_args='epoch=2 build-tag=dual-r4 log=1 awdl=0',
                            firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
                            payload_kernel_sha256='old')
@@ -231,6 +232,26 @@ class ControlImage(unittest.TestCase):
         for name in ('kernel_sha256', 'payload_kernel_sha256'):
             with self.subTest(digest=name), self.assertRaises(ValueError):
                 self.service(before, dict(after, **{name: before[name]}))
+
+    def test_key_control(self):
+        args = 'epoch=4 build-tag=dual-r7 dpu-layers=2 log=1 log-audio=1 buttons=1 sheng-tap-ms=175 audio=4'
+        old = dict(self.before, kernel_args=args, kernel_sha256='first')
+        updated = args.replace('dual-r7', 'dual-r8').replace('epoch=4', 'epoch=6')
+        new = dict(self.after, kernel_args=updated, kernel_sha256='second')
+        self.keys(old, new)
+        for item in ('buttons=1', 'audio=4', 'log=1', 'log-audio=1', 'dpu-layers=2',
+                     'sheng-tap-ms=175', 'epoch=6', 'build-tag=dual-r8'):
+            for value in ('', item + ' ' + item, item + 'z'):
+                with self.subTest(item=item, value=value), self.assertRaises(ValueError):
+                    self.keys(old, dict(new, kernel_args=updated.replace(item, value)))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] += '-bad'
+            with self.assertRaises(ValueError):
+                self.keys(old, bad)
+        for field in ('kernel_sha256', 'payload_kernel_sha256'):
+            with self.assertRaises(ValueError):
+                self.keys(old, dict(new, **{field: old[field]}))
 
     def test_two_layers_only(self):
         before = dict(self.after, kernel_sha256='R5')
@@ -372,8 +393,39 @@ class Images(unittest.TestCase):
         self.after['device-tree', 'defaults']['kern.maxvnodes'] = struct.pack('<I', 32768)
         self.after['device-tree', 'product']['product-soc-name'] = b'Snapdragon 8 Gen 2\0'
 
+        self.audio = ('device-tree', 'product', 'audio')
+        self.after[self.audio] = {'name': b'audio\0', 'acoustic-id': struct.pack('<I', 2029)}
+
+    def test_audio_selector(self):
+        report = pack['compare'](self.before, self.after)
+        self.assertEqual(report['acoustic_id'], 2029)
+        self.assertIn('acoustic-id', report['changed_properties'])
+        for value in (0, 8023, 2028, 2029 << 8):
+            bad = copy.deepcopy(self.after)
+            bad[self.audio]['acoustic-id'] = struct.pack('<I', value)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                pack['compare'](self.before, bad)
+            with self.assertRaises(ValueError):
+                pack['compare']({**self.before, self.audio: bad[self.audio]}, self.after)
+
+    def test_audio_node_is_exact(self):
+        for change in ('missing', 'extra-key', 'extra-child', 'wrong-parent', 'wrong-width'):
+            bad = copy.deepcopy(self.after)
+            if change == 'missing':
+                del bad[self.audio]
+            elif change == 'extra-key':
+                bad[self.audio]['speaker-trim-gains'] = b'bad'
+            elif change == 'extra-child':
+                bad[(*self.audio, 'test')] = {}
+            elif change == 'wrong-parent':
+                bad['device-tree', 'audio'] = bad.pop(self.audio)
+            else:
+                bad[self.audio]['acoustic-id'] = struct.pack('<Q', 2029)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                pack['compare'](self.before, bad)
+
     def test_private_adt(self):
-        self.assertEqual(pack['compare'](self.before, self.after)['nodes'], 3)
+        self.assertEqual(pack['compare'](self.before, self.after)['nodes'], 4)
         for key in ('root-matching', 'unique-chip-id', 'dram-base', 'random-seed',
                     'unapproved-key', 'kern.maxvnodes', 'product-soc-name'):
             changed = copy.deepcopy(self.after)

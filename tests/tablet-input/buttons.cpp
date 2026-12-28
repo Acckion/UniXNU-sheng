@@ -96,6 +96,12 @@ static void thread_block(void *) {
     throw End{};
 }
 #include "buttons.inc"
+#if SHENG_TABLET_KEY_PATH
+static ShengKeyHistory buttonHistory = {};
+extern "C" void sheng_key_path_record(unsigned code) {
+    buttonHistory.record(code, (unsigned)(mach_absolute_time()/1000));
+}
+#endif
 
 static void run(const std::vector<Event> &events, const char *arg = "175", Mode mode = Normal) {
     inputs = events;
@@ -148,6 +154,30 @@ static void run(const std::vector<Event> &events, const char *arg = "175", Mode 
 }
 
 int main() {
+#if SHENG_TABLET_KEY_PATH
+    static_assert(SHENG_IPADOS27_BUTTONS, "button target mismatch");
+    unsigned tmp[34] = {};
+    ShengKeyHistory history = {};
+    assert(!history.copy(nullptr, 34) && !history.copy(tmp, 33));
+    assert(!history.copy(tmp, 34));
+    for (unsigned i = 0; i < 40; ++i) history.record(ShengKeyHidOK, 100 + i);
+    assert(history.copy(tmp, 34) == 16 && tmp[0] == 40 && tmp[1] == 0);
+    for (unsigned i = 0; i < 16; ++i)
+        assert(tmp[2+2*i] == 124+i && tmp[3+2*i] == ShengKeyHidOK);
+    history.busy = 1;
+    history.record(ShengKeyUp, 999);
+    assert(!history.copy(tmp, 34));
+    history.busy = 0;
+    assert(history.copy(tmp, 34) == 16 && tmp[1] == 1 && tmp[0] == 40);
+    run({{1000, 2}, {41000, 0}});
+    assert(buttonHistory.copy(tmp, 34) == 4);
+    assert(tmp[3] == ShengKeyDown && tmp[5] == ShengKeySentDown);
+    assert(tmp[7] == ShengKeyUp && tmp[9] == ShengKeySentUp);
+    assert(tmp[2] == 1 && tmp[4] == 1 && tmp[6] == 41 && tmp[8] == 176);
+    puts("PASS power-only edge timing, immediate down, K2 release and bounded history");
+#else
+    static_assert(!SHENG_IPADOS27_BUTTONS, "key path not active on iPadOS 27");
+#endif
 #ifdef CHECK_LEGACY
     run({{1000, 2}, {41000, 0}}, "175");
     assert(output.size() == 2 && output[0] == Report(1000, 2));

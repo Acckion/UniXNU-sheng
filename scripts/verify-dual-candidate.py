@@ -88,6 +88,48 @@ def compare_r6(before, after):
                 'runtime changed versus R6 ' + name)
 
 
+def compare_r7(before, after):
+    """Retain R7 engine options, diagnostics, runtime and storage on R8."""
+    def normalized(record, tag):
+        args = record['kernel_args'].split()
+        keys = [arg.partition('=')[0] for arg in args]
+        require(len(keys) == len(set(keys)) and 'build-tag=' + tag in args, 'unexpected key control')
+        epochs = [arg[6:] for arg in args if arg.startswith('epoch=')]
+        require(len(epochs) == 1 and epochs[0].isdecimal(), 'control clock')
+        require({'buttons=1', 'sheng-tap-ms=175', 'dpu-layers=2', 'audio=4',
+                 'log=1', 'log-audio=1'} <= set(args), 'input or audio settings')
+        return [arg for arg in args if not arg.startswith(('epoch=', 'build-tag='))]
+
+    require(normalized(before, 'dual-r7') == normalized(after, 'dual-r8'),
+            'unexpected change in R8 boot arguments')
+    for field in ('kernel_sha256', 'payload_kernel_sha256'):
+        require(before[field] != after[field], 'stale R7 kernel')
+    for name in [payload.SEED] + [payload.KERNEL + suffix for suffix in ('.gpuaddon', '.trustcache', '.vroot')]:
+        require(before['firmware_files'][name] == after['firmware_files'][name],
+                'runtime changed versus R7 ' + name)
+
+
+def verify_r7(a, meta, work, new):
+    image, source = a.reference_r7
+    require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R7 menu required')
+    reference = argparse.Namespace(**vars(a))
+    reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
+    work.mkdir()
+    previous = json.loads(reference.report.read_text())
+    receipt = menu.package(reference, work)
+    require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
+            and hashfile(image) == receipt['file_sha256']
+            and json.loads(reference.report.read_text()) == previous, 'R7 control mismatch')
+    compare_r7(previous, meta)
+    old = pack['read_adt'](subprocess.check_output(
+        ['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL + '.adt']))
+    require(pack['compare'](old, new)['changed_properties'] == ['acoustic-id', 'random-seed'],
+            'different device tree versus R7')
+    return previous, dict(image=receipt['file_sha256'], runtime_unchanged=True, display_layers=2,
+                          diagnostic='log-audio=1', acoustic_id=2029, keys='combined',
+                          metadata=['epoch', 'build-tag'])
+
+
 def verify_r6(a, meta, work):
     image, source = a.reference_r6
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R6 menu required')
@@ -155,6 +197,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r7', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='compare R8 against the installed R7 menu')
     p.add_argument('--reference-r6', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R7 against the installed two-layer R6')
@@ -165,6 +210,11 @@ def main():
     meta = json.loads(a.report.read_text())
     proof = json.loads(a.prelink.read_text())
     require(a.image.stat().st_size == menu.SLOT, 'want a complete B-slot candidate')
+    dt = a.ipsw_cache / 'DeviceTree.j820ap.im4p'
+    vad = a.os_root / 'Library/Audio/Tunings/AID2029/VAD/graph_configurations.plist'
+    require(hashfile(dt) == 'ffdbcd7481ed11069ee6cdb0f8322894c0ec7c49bdedae04b632752047015b90'
+            and hashfile(vad) == 'fb4535df6bbb4ea362b2108d607ecd4c216f6bc7f59c012c9ebd47742361a375',
+            'different J820AP tree or speaker tuning')
     kernel = a.tree.parent / 'kernel/kernel.macho'
     require(proof['independent_prelink'] is True and proof['candidate_sha256'] ==
             meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
@@ -205,6 +255,10 @@ def main():
         checks['strict_profile'](record)
         mapping = json.loads(kernel.with_suffix('.map.json').read_text())
         installed = Image(actual[payload.KERNEL])
+        native = Image(installed.data, installed.entries['com.apple.kernel'][1])
+        names = {name for group in native.symbols().values() for name in group}
+        require({'_sheng_key_path_record', '_sheng_key_path_read', '_native_buttons_set_sink'} <= names,
+                'missing combined key observations')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -227,10 +281,11 @@ def main():
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime_tree, control = a.tree, None
-        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6),
-                'provide all controls for a paired R7')
+        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6) == bool(a.reference_r7),
+                'provide all controls for a paired R8')
         if a.reference_r4:
-            control_meta, control6 = verify_r6(a, meta, w / 'control6')
+            r7_meta, control7 = verify_r7(a, meta, w / 'control7', new)
+            control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
             intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
             runtime_tree, control = verify_reference(a, intermediate, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
@@ -268,7 +323,8 @@ def main():
     if control:
         summary['reference_r4_to_r5'] = control
         summary['reference_r5_to_r6'] = control5
-        summary['reference_r6'] = control6
+        summary['reference_r6_to_r7'] = control6
+        summary['reference_r7'] = control7
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')
