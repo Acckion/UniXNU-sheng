@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import sheng_data_volume
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -90,6 +91,8 @@ def main():
         comparison = pack['compare'](old, new)
         require(comparison == meta['adt_comparison'], 'different ADT')
         policy = payload.check_kernel(actual[payload.KERNEL])
+        policy['compiled_data_volume_matches_seed'] = sheng_data_volume.verify(
+            a.tree, actual[payload.SEED], actual[payload.KERNEL])
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](

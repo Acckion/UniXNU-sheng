@@ -118,7 +118,7 @@ The [service check](../scripts/check-apple-services.py) reads the lower job labe
 
 ### Reading the timeline
 
-Keep using `--tag dual-r3` with the installed R3. The current candidate uses `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
+For historical data, R3 used `--tag dual-r3` and R3D used `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
 
 | Field | What the retained sample supports |
 | --- | --- |
@@ -130,3 +130,43 @@ Keep using `--tag dual-r3` with the installed R3. The current candidate uses `--
 | `usb_published`, `usb_device_role`, `usb_interrupt` | Controller publication, all three role fields at device after a role cycle, and IRQ activity. Confirm the actual host interface and pairing independently. |
 
 For comparison only, four older single-system windows supplied 621 valid rows to the row parser. The dual-system reader rejected all four layouts. Three historical sessions showed frame retirements despite the old stage 4 status 2. The fourth reported all 103 files failed, and lacked observed GPU opens, retirements and USB interrupts even though the controller was published. None of those observations belongs to the current R3 attempt.
+
+## R4 Data binding
+
+The R3 RAM boot reached `native_owner_data_prepare`. The photograph showed
+`offline scratch Data mount failed: 2` at `kern_exec.c` line 9513. The R3 log
+writer recorded 3,487 rounds with zero write errors. It showed no staged
+user-space files. The panic site reports the entire preparation result.
+The return code alone cannot identify the failing substep.
+
+In this kernel the first lookup asks the typed provider to match an IOMedia
+UUID before mounting the volume. The preserved sparse Data seed from the
+actual EFI image matched the earlier working installation. The R3 configuration,
+generated header, native kernel and decoded EFI kernel all used the unrelated
+default volume. The expected identifier was absent. The earlier sheng check
+for this failure reproduced the same mismatch. A matching seed hash alone
+therefore cannot qualify an existing installation.
+
+R4 uses the supported `--data-ramdisk` input at kernel compilation and keeps
+the original Data seed, user-space addon, trust bundle, root policy, loader
+and board profile. Use `dual-r4` for the next log. The build checks the
+configuration and generated header against the APFS volume in the packed
+seed, checks the prelink and EFI kernel, then checks the kernel and seed
+extracted from the compact boot menu. No identifier belongs in a public
+defconfig or report. A stale build must be rebuilt, never corrected by
+formatting the existing volume.
+
+## R4D host candidate
+
+The R4 boot partition was read back in full. All 192 MiB matched the compact
+menu. Both partition tables, seven other boot-related partitions, the root
+manifest and the Data header and seed matched the preflight. These checks
+establish what was installed. A device boot and each service need separate
+verification.
+
+R4D combines the R4 Data binding with the R3D watchdog data import and
+job-visibility check. Use `dual-r4d` only for its own recordings. R3, R3W,
+R3D and the first Wi-Fi experiment R3N all had a stale Data binding. Their
+older test results cover host behavior only. Rebuild from a known original
+seed before testing any derivative. Keep the original Android inputs and
+the separate darwin partition unchanged.

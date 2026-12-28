@@ -10,6 +10,7 @@ import runpy
 import struct
 import subprocess
 import sys
+import sheng_data_volume
 import tempfile
 import time
 import tomllib
@@ -165,6 +166,7 @@ def build(args):
           and proof["mapping_complete"] is True and proof["missing"] == 0 and proof["stubbed"] <= 6,
           "kernel or map not reviewed")
     menu.check_kernel(kernel.read_bytes())
+    sheng_data_volume.verify(ctx.tree, seed.read_bytes(), kernel.read_bytes())
     spec = ctx.board["payload"]
     check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
           and spec["panic_screen"] and spec["adt"].get("persistent_data")
@@ -180,7 +182,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r3d", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r4d", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
@@ -205,6 +207,7 @@ def build(args):
     check(hashlib.sha256(final).hexdigest() == meta["payload_kernel_sha256"],
           "final kernel changed during verification")
     service_checks["check_mount_probe"](final)
+    sheng_data_volume.verify(tree, seed.read_bytes(), final)
     final_image = Image(final)
     record = load(kernel.with_suffix(".json"))
     layout = inspect(final_image, record["statistics"], Image)

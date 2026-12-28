@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-The current candidate is [R3D](docs/r3-handoff.md#r3d-host-candidate). It preserves the watchdog fix and checks the job the tablet actually ships. The test tablet still has R3. Select `dual-r3` for its logs, `dual-r3w` for the previous host build and `dual-r3d` for the current one.
+[R4](docs/r3-handoff.md#r4-data-binding) is the installed test branch. This branch builds **R4D** with the same Data binding check, both reviewed data imports and the sheng startup job check. Keep the existing private Data seed for the kernel build, EFI package and final menu check. The earlier R3, R3W, R3D and R3N images used a different volume identity. Keep them for comparison only. Read `dual-r4` and `dual-r4d` logs separately.
 
 **ipados27-dual** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
 
