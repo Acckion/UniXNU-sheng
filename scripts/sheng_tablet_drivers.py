@@ -9,7 +9,10 @@ import tempfile
 BASE = Path(__file__).resolve().parents[1]
 DISPLAY = "NativeLegacyDisplay.cpp"
 AUDIO = "src/NativeIOA2Audio.cpp"
+AWDL = "src/nw_awdl_proto.c"
 PROFILES = {
+    AWDL: ("094bd6cccfee915d433c26cf99c5cbd5d43b3c13f4e25835e2ab3a4462c20631",
+           "tablet-awdl/cn-discovery.patch"),
     DISPLAY: ("0b68e10cb4eafb8ab71b130fcefe479017b37faea72118f8edab29f410c6b1a7",
               "tablet-display/logical-blank.patch"),
     AUDIO: ("4bad3f1513225d8a2a294a08df2d7a0534801eb398503b64705f699cf1e88729",

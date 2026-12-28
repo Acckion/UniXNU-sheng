@@ -320,6 +320,7 @@ extern volatile uint32_t native_bluetooth_boot_state[12] __attribute__((weak_imp
 extern volatile uint32_t native_bluetooth_processes[4] __attribute__((weak_import));
 extern volatile uint64_t native_bluetooth_ibs[8] __attribute__((weak_import));
 extern volatile uint32_t native_bluetooth_discovery[18] __attribute__((weak_import));
+extern _Bool sheng_bt_discovery_snapshot(uint32_t *, unsigned) __attribute__((weak_import));
 extern size_t sheng_bluetooth_hci_dump(char *, size_t, uint64_t *) __attribute__((weak_import));
 extern char *volatile native_bluetooth_boot_text __attribute__((weak_import));
 extern volatile uint32_t native_bluetooth_boot_text_length __attribute__((weak_import));
@@ -3118,6 +3119,22 @@ static size_t log_groups_filter(char *text, size_t length) {
   return out;
 }
 
+// Preserve all previous rows and their terminating NUL. Use the same group
+// as [bluetooth scan] and the same 24-word order as ShengDiscovery v1.
+static __attribute__((noinline)) size_t append_bt_discovery(char *out, size_t at, size_t cap) {
+  if (!(log_group_on & (1u << LogSys)) || !sheng_bt_discovery_snapshot || at >= cap) return at;
+  uint32_t d[24];
+  if (!sheng_bt_discovery_snapshot(d, 24) || d[0] != 1u) return at;
+  static const char fmt[] __attribute__((section("__DATA_CONST,__const"))) =
+    "[bluetooth discovery] %u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u";
+  char row[sizeof("[bluetooth discovery] ") + 24 * 11];
+  const int n = snprintf(row, sizeof row, fmt,
+      d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[8],d[9],d[10],d[11],
+      d[12],d[13],d[14],d[15],d[16],d[17],d[18],d[19],d[20],d[21],d[22],d[23]);
+  if (n <= 0 || (size_t)n >= sizeof row || (size_t)n + 2u > cap - at) return at;
+  return put(out, at, cap, row, sizeof row);
+}
+
 // diag=1: the kernel messages a latency analysis needs (bl_latency_message) are copied into the slot of the round that saw them,
 // under "[diag msgs]". The message area keeps only the newest 128 KiB of the stream (a run fills it: run61 to run68), while the
 // slot ring holds slot_count rounds, longer than a run, so these lines survive a full message area. Taken from the stream ring
@@ -3363,6 +3380,7 @@ static void writer(void *arg, wait_result_t result) {
         text = put((char *)boot_log_buffer, text, LogSlotBlocks * LogBlock, row, sizeof row);
       }
     }
+    text = append_bt_discovery((char *)boot_log_buffer, text, LogSlotBlocks * LogBlock);
     LOG_AT("ufs slot write");
     if (writer_lock) IOLockLock(writer_lock);
     // The used blocks and the one holding the terminating NUL; the slot's later blocks keep an older text behind that NUL.

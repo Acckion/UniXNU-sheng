@@ -31,21 +31,21 @@ def main():
     p.add_argument('--probe', type=Path, help='Optional separate WifiProbe.o for incremental builds')
     p.add_argument('--kernel', type=Path, help='Matching unstripped sheng kernel')
     p.add_argument('--payload-report', type=Path, help='Build report with kernel_args')
-    p.add_argument('--expect-payload', choices=('0', '1'), default='0')
+    p.add_argument('--expect-payload', choices=('0', '1'), default='1')
     options = p.parse_args()
     profile = tomllib.loads(options.board.read_text())
     target = profile['os_overrides']['ipados-27.0.1-24A446']['payload']
     current = suffixes(target.get('kernel_args', profile['payload']['kernel_args']))
     desktop = suffixes(profile['os_overrides']['macos-27.3-26C5035r']['payload']['kernel_args'])
-    if current != ['0'] or desktop != ['1']:
-        raise SystemExit('Expected exactly one default-off tablet argument and unchanged desktop setting')
+    if current != ['1'] or desktop != ['1']:
+        raise SystemExit('Expected one enabled tablet argument and unchanged desktop setting')
     effective = None
     if options.payload_report:
         effective = suffixes(json.loads(options.payload_report.read_text())['kernel_args'])
-        if effective != [options.expect_payload]:
+        if effective != current or effective != [options.expect_payload]:
             raise SystemExit('Missing, duplicate or unexpected payload setting')
-    elif options.expect_payload == '1':
-        raise SystemExit('An explicit opt-in check requires a serialized payload report')
+    elif options.expect_payload != current[0]:
+        raise SystemExit('Profile and requested AWDL setting differ')
 
     probe = symbols(options.probe or options.objects / 'WifiProbe.o', '-uj')
     net = options.objects / 'WifiNet.late.o'
@@ -57,12 +57,13 @@ def main():
     if '_sheng_wifi_awdl_start' in probe:
         raise SystemExit('Check for multiple AWDL startup paths')
     verify('Station', {'_nw_wifi_set_events', '_sheng_wifi_awdl_start', '_sheng_wifi_awdl_radio_power',
-                       '_sheng_wifi_awdl_interface_power', '_kauth_cred_issuser', '_kauth_cred_get',
+                       '_sheng_wifi_awdl_interface_power', '_sheng_wifi_awdl_platform_power',
+                       '_kauth_cred_issuser', '_kauth_cred_get',
                        '__ZN12IOUserClient18clientHasPrivilegeEPvPKc'}, netuses)
     bridge = {'_sheng_ethernet_awdl_' + s for s in ('attach', 'link', 'ifnet', 'post_event')}
     verify('Network exports', bridge | {'_sheng_wifi_net_start', '__GLOBAL__sub_I_WifiNet.cpp',
            '__ZN19IO80211P2PInterface10gMetaClassE', '__ZN20IO80211APIUserClient10gMetaClassE'}, netdefs)
-    verify('Glue', {'_sheng_wifi_awdl_' + s for s in ('start', 'radio_power', 'panel_power',
+    verify('Glue', {'_sheng_wifi_awdl_' + s for s in ('start', 'radio_power', 'panel_power', 'platform_power',
            'sleep_quiesce', 'interface_power')}, gluedefs)
     bridge |= {'_nw_wifi_awdl_' + s for s in ('set_events', 'configure', 'set_chanseq',
                'status_get', 'set_service_tlvs', 'sleep_quiesce', 'tx', 'tx_action')}

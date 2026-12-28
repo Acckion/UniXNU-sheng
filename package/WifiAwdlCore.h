@@ -206,6 +206,27 @@ struct sheng_awdl_act_frm_hdr {
   int32_t  chain_rssi;          /* +0x44: per-chain RSSI (0 when absent) */
 };
 
+#if defined(SHENG_TABLET_AWDL_27) && SHENG_TABLET_AWDL_27
+/* Availability payload and CN slot alignment adapted from Mrioosts/UniXNU-fuxi
+ * 6e245120f90bed401f227e66363beb33864ff981, package/WifiAwdlCore.h.
+ * Copyright (c) 2026, UniXNU contributors. BSD-2-Clause-Patent, see LICENSE. */
+#define SHENG_AWDL_DRIVER_AVAILABLE_BYTES 248u
+#define SHENG_A80211_DRIVER_AVAIL_FLAG_FW_LOADED 0x20u
+/* Exact 0xf8-byte struct apple80211_driver_available_data (event 55 / 0x37) verified
+ * against iOS 27 (24A446) CoreWiFi -[CWFDriverAvailabilityMessage initWithDriverAvailabiltyData:]. */
+struct sheng_a80211_driver_available_data {
+  uint32_t version;             /* +0x00: 1 (APPLE80211_VERSION) */
+  uint32_t flags;               /* +0x04: bit0=Retry..bit5(0x20)=FwLoaded */
+  uint32_t available;           /* +0x08: 0 or 1 */
+  uint32_t event_id;            /* +0x0c: 0 */
+  int32_t  reason;              /* +0x10: 0 */
+  uint32_t sub_reason;          /* +0x14: 0 */
+  uint32_t minor_reason;        /* +0x18: 0 */
+  char     reason_string[216];  /* +0x1c..+0xf3 (0xd8 B, NUL-terminated UTF-8) */
+  uint32_t trap_info_seq_num;   /* +0xf4: 0 */
+};
+#endif
+
 /* Bounded membership check on small __DATA_CONST tables (avoids sparse jump tables in __TEXT). */
 static inline SHENG_AWDL_NOINLINE int sheng_awdl_in_u16_list(int32_t v, const uint16_t *arr, size_t n) {
   if (v < 0 || v > 65535) return 0;
@@ -403,7 +424,13 @@ static inline SHENG_AWDL_NOINLINE void sheng_awdl_country_defaults(const char cc
   if (sheng_awdl_cc_is_alpha2(cc) && cc[0] == 'C' && cc[1] == 'N') {
     m = 149u;
     s = 6u;
+#if defined(SHENG_TABLET_AWDL_27) && SHENG_TABLET_AWDL_27
+    /* Discovery slots 0 and 8 overlap on ch 6. Keep the driver default
+     * schedule in sync without overriding its live regulatory updates. */
+    seq[0] = 6u;
+#else
     seq[0] = 149u;
+#endif
     seq[2] = 149u;
     seq[8] = 6u;
     seq[10] = 149u;
@@ -1174,6 +1201,22 @@ static inline SHENG_AWDL_NOINLINE void sheng_awdl_refresh_country(struct sheng_a
   }
 }
 
+static inline SHENG_AWDL_NOINLINE void sheng_awdl_post_driver_available(
+    const struct sheng_awdl_ops *ops, int available) {
+  if (!ops || !ops->post_event) return;
+#if defined(SHENG_TABLET_AWDL_27) && SHENG_TABLET_AWDL_27
+  struct sheng_a80211_driver_available_data ev;
+  memset(&ev, 0, sizeof(ev));
+  ev.version = 1u;
+  ev.flags = available ? SHENG_A80211_DRIVER_AVAIL_FLAG_FW_LOADED : 0u;
+  ev.available = available ? 1u : 0u;
+  ops->post_event(ops->ctx, SHENG_A80211_EV_DRIVER_AVAILABLE, &ev, sizeof(ev));
+#else
+  uint32_t avail = available ? 1u : 0u;
+  ops->post_event(ops->ctx, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof(avail));
+#endif
+}
+
 /* Immediate synchronous sleep quiesce (< 1 ms): tears down AWDL schedule/ROC,
  * clears traffic/service/advertiser state, drops link, and posts
  * kEvPowerChanged + APPLE80211_M_DRIVER_AVAILABLE. */
@@ -1194,9 +1237,8 @@ static inline SHENG_AWDL_NOINLINE void sheng_awdl_handle_sleep(struct sheng_awdl
   if (ops->wake_worker) ops->wake_worker(ops->ctx);
   if (ops->set_link) ops->set_link(ops->ctx, 0);
   if (ops->post_event) {
-    uint32_t avail = 0u;
     ops->post_event(ops->ctx, SHENG_A80211_EV_POWER_CHANGED, NULL, 0u);
-    ops->post_event(ops->ctx, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof(avail));
+    sheng_awdl_post_driver_available(ops, 0);
   }
 }
 
@@ -1225,6 +1267,11 @@ static inline SHENG_AWDL_NOINLINE void sheng_awdl_sync_hardware(struct sheng_awd
     if (want && ops->wake_worker) ops->wake_worker(ops->ctx);
     return;
   }
+#if defined(SHENG_TABLET_AWDL_27) && SHENG_TABLET_AWDL_27
+  /* Only explicit user requests may program a custom schedule. A call to
+   * nw_wifi_awdl_set_chanseq for a default would pin the regulatory domain. */
+  if (want) sheng_awdl_refresh_country(st, ops, NULL);
+#endif
   st->sync_enabled = (uint8_t)want;
   /* Ath12kWifi nw_awdl_proto_set_enabled treats driver oper_mode 0 as OFF and
    * non-zero (NW_AWDL_OPER_MODE_AUTO = 1) as ON; keep Apple80211's wire enum
@@ -1250,8 +1297,7 @@ static inline void sheng_awdl_handle_wake(struct sheng_awdl_ioctl_state *st,
     st->power_on = 1u;
   }
   if (ops->post_event) {
-    uint32_t avail = 1u;
-    ops->post_event(ops->ctx, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof(avail));
+    sheng_awdl_post_driver_available(ops, 1);
   }
   sheng_awdl_sync_hardware(st, ops);
 }
@@ -1269,9 +1315,8 @@ static inline void sheng_awdl_handle_radio_power(struct sheng_awdl_ioctl_state *
   st->power_on = 1u;
   st->power_before_sleep = 1u;
   if (ops->post_event) {
-    uint32_t avail = 1u;
     ops->post_event(ops->ctx, SHENG_A80211_EV_POWER_CHANGED, NULL, 0u);
-    ops->post_event(ops->ctx, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof(avail));
+    sheng_awdl_post_driver_available(ops, 1);
   }
   sheng_awdl_sync_hardware(st, ops);
 }

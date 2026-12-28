@@ -9,6 +9,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+// On 24A446, leave BLE scan windows to bluetoothd and the chip's own
+// coexistence controller. Only explicit diagnostics request the software
+// clamp, which injects an extra LE scan command on AWDL transitions.
+static inline bool sheng_bt_manual_awdl_coex(uint32_t policy, uint32_t active) {
+    return policy == 1u && active != 0;
+}
+
 enum { ShengBtScanWords = 24 };
 struct sheng_bt_scan {
     uint64_t start, expires;

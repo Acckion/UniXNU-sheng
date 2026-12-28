@@ -18,6 +18,7 @@ import tablet_runtime as tablet
 
 GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
+    'nearby': 'wifip2pd bluetoothd BlueTool sharingd sharing.airdropui rapportd nearbyd devicesharingd',
     'account': 'appleidsetupd accountsd appleaccountd akd adid securityd mobileactivationd',
     'store': 'appstored itunesstored appstorecomponentsd jetpackassetd amsaccountsd '
              'amsengagementd storekitd mobile.installd mobileassetd containermanagerd',
@@ -30,6 +31,8 @@ GROUPS = {
 # In 24A446 endpoints are not always named after their executable.
 # Some stock services share endpoints under different session conditions.
 ENDPOINTS = {
+    'wifip2pd': 'wifip2pd', 'sharingd': 'sharing.airdrop.service',
+    'sharing.airdropui': 'sharing.airdropui.services',
     'nehelper': 'networkd_privileged', 'networkserviceproxy': 'networkserviceproxy',
     'timed': 'timed.xpc', 'mobileactivationd': 'mobileactivationd',
     'akd': 'ak.auth.xpc ak.anisette.xpc ak.aps', 'adid': 'adid',
@@ -274,13 +277,13 @@ def check_kernel(image, args):
         selected[key] = value
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
-                'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '0',
-                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r13',
-                'als': '2', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
+                'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '1',
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r14',
+                'als': '1', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
     forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
                  'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag', 'armcpu-spi-ipi',
-                 'armcpu-self-ipi', 'platform-sleep-psci', 'platform-sleep-wake-after', 'dp-uor', 'qsh-ro'}
+                 'armcpu-self-ipi', 'platform-sleep-psci', 'platform-sleep-wake-after', 'dp-uor', 'qsh-ro', 'bt-awdl-coex', 'bt-pace'}
     require(not forbidden.intersection(selected), 'unexpected boot override')
     return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected, job_visibility_probe=tablet.LABEL,
                 unavailable_media_job='com.apple.fairplayd.A2',

@@ -154,6 +154,20 @@ def compare_r12(before, after):
     compare_usb_control(before, dict(after, kernel_args=' '.join(args)), 'dual-r12', 'dual-r13')
 
 
+def compare_r13(before, after):
+    """Enable AWDL and stop board ALS writes. Preserve the remaining arguments."""
+    args = after['kernel_args'].split()
+    require(len(after['kernel_args'].encode('ascii')) <= 1000, 'R14 command line overflow')
+    require({'als=1', 'dp=1', 'platform-sleep=1', 'adsp=2'} <= set(args), 'R14 board profile')
+    require([a for a in args if a.partition('=')[0] == 'awdl'] == ['awdl=1'], 'R14 AWDL setting')
+    require(not any(a.partition('=')[0] in ('platform-sleep-psci', 'platform-sleep-wake-after',
+                                            'dp-uor', 'qsh-ro', 'bt-awdl-coex', 'bt-pace')
+                    for a in args), 'R14 board override')
+    args[args.index('awdl=1')] = 'awdl=0'
+    args[args.index('als=1')] = 'als=2'
+    compare_usb_control(before, dict(after, kernel_args=' '.join(args)), 'dual-r13', 'dual-r14')
+
+
 def compare_usb_control(before, after, prior, current):
     compare_tablet(before, after, prior, current, (
         'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
@@ -187,7 +201,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12") else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -205,7 +219,13 @@ def verify_usb_control(a, meta, work, new, addon, inputs, label, compare):
     require(receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
             label + ' menu mismatch')
     compare(previous, meta)
-    require(pack['compare'](old, new)['changed_properties'] == ['random-seed'],
+    expected = ['random-seed']
+    sku = None
+    if label == 'R13':
+        sku = meta.get('tablet_model')
+        require(sku == pack['TABLET_MODEL'], 'missing tablet model')
+        expected = sorted(expected + pack['TABLET_DELTA'])
+    require(pack['compare'](old, new, sku)['changed_properties'] == expected,
             'different device tree versus ' + label)
     name = payload.KERNEL + '.gpuaddon'
     control = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
@@ -331,6 +351,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r13', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='compare the AWDL transport and board changes against R13')
     p.add_argument('--reference-r12', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare tablet sensors, display link and suspend against R12')
@@ -430,6 +453,13 @@ def main():
                      b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ',
                      b' platform-sleep-psci=0 platform-sleep-wake-after=15 ')),
                 'missing R13 sensor, discovery or PM policy')
+        require({'__ZTV18ShengAlsHidService', '_native_als_hid_stats', '_sheng_tablet_als_reading',
+                 '_sheng_tablet_als_prepare', '_sheng_tablet_als_changed', '_sheng_bt_discovery_snapshot',
+                 '_sheng_wifi_awdl_platform_power'} <= names, 'missing native ALS, radio or sleep integration')
+        require(b'[bluetooth discovery]' in actual[payload.KERNEL], 'missing radio snapshot')
+        require(b'ShengSleepHistory\0' in actual[payload.KERNEL], 'missing per-cycle PM record')
+        require(not {'_sheng_backlight_set_als', '_sheng_als_now_ms', '_sheng_backlight_cancel_als'} & names,
+                'iPadOS driver must not own automatic brightness')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -444,7 +474,8 @@ def main():
                 and manifest[payload.SEED] == hashfile(seed), 'Data or verified root policy changed')
         old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())
         new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
-        comparison = pack['compare'](old, new)
+        require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
+        comparison = pack['compare'](old, new, meta['tablet_model'])
         require(comparison == meta['adt_comparison'], 'different ADT')
         policy = payload.check_kernel(actual[payload.KERNEL])
         policy['compiled_data_volume_matches_seed'] = sheng_data_volume.verify(
@@ -455,11 +486,21 @@ def main():
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
                 == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
                 == bool(a.reference_r10) == bool(a.reference_r11)
-                == bool(a.reference_r12), 'provide all controls for a paired R13')
+                == bool(a.reference_r12)
+                == bool(a.reference_r13), 'provide all controls for a paired R14')
         if a.reference_r4:
             addon = actual[payload.KERNEL + '.gpuaddon']
+            r13_meta, r13_tree, control13 = verify_usb_control(
+                a, meta, w / 'control13', new, addon, a.reference_r13, 'R13', compare_r13)
+            r13_kernel = subprocess.check_output(
+                ['mtype', '-i', w / 'control13/verify.fat', '::/' + payload.KERNEL])
+            require(hashlib.sha256(r13_kernel).hexdigest() == r13_meta['firmware_files'][payload.KERNEL],
+                    'R13 control kernel mismatch')
+            control13.update(awdl='enabled', als='system-only', services_changed=[],
+                             tablet_model=meta['tablet_model'], display_name=pack['TABLET_NAME'], peer_discovery='untested',
+                             data_transfer='untested')
             r12_meta, r12_tree, control12 = verify_usb_control(
-                a, meta, w / 'control12', new, addon, a.reference_r12, 'R12', compare_r12)
+                a, r13_meta, w / 'control12', r13_tree, addon, a.reference_r12, 'R12', compare_r12)
             r12_kernel = subprocess.check_output(
                 ['mtype', '-i', w / 'control12/verify.fat', '::/' + payload.KERNEL])
             require(hashlib.sha256(r12_kernel).hexdigest() == r12_meta['firmware_files'][payload.KERNEL],
@@ -473,6 +514,8 @@ def main():
             require(hashlib.sha256(prior_kernel).hexdigest() == r11_meta['firmware_files'][payload.KERNEL],
                     'R11 control kernel mismatch')
             check_usb_exclusions(prior_kernel, r12_kernel)
+            check_usb_exclusions(prior_kernel, r13_kernel)
+            del r13_kernel
             check_usb_exclusions(prior_kernel, actual[payload.KERNEL])
             del r12_kernel
             del prior_kernel
@@ -499,7 +542,7 @@ def main():
                         '--out', saved], check=True)
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
-        require(len(indexed) == 50 and services['final_jobs'] == 717
+        require(len(indexed) == 58 and len(services['checked']['nearby']) == 8 and services['final_jobs'] == 717
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')
         radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'verify-awdl-transport.py',
@@ -515,6 +558,7 @@ def main():
                        job_visibility_probe=services['job_visibility_probe'],
                        checked_jobs=len(indexed), checked_endpoints=sum(len(j['checked_endpoints']) for j in indexed),
                        counts={k: len(v) for k, v in services['checked'].items()},
+                       airdrop='needs-device', ambient_brightness='needs-device',
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
     if control:
         summary['reference_r4_to_r5'] = control
@@ -526,6 +570,7 @@ def main():
         summary['reference_r10'] = control10
         summary['reference_r11'] = control11
         summary['reference_r12'] = control12
+        summary['reference_r13'] = control13
         summary['new_unavailable_jobs'] = []
         summary['retained_board_exclusions_since_r12'] = ['com.apple.fairplayd.A2']
     with a.out.open('x') as dst:

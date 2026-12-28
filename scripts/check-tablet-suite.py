@@ -32,6 +32,7 @@ def main():
     tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
     tests += [
         ('tests/tablet-bluetooth/replay.py',),
+        ('tests/tablet-bluetooth/bootlog.py',),
         ('tests/tablet-usb/replay.py',),
         ('tests/brightness/test_restore.py',),
         ('tests/tablet-display/replay.py', a.tree),

@@ -71,7 +71,42 @@ def chosen(tree):
     return matches[0]
 
 
-def compare(before, after):
+# Public marketing profile only. Never synthesize per-unit fields.
+TABLET_MODEL = "A3360"
+TABLET_NAME = "iPad Pro 13-inch (M5)"
+TABLET_SOC = "Apple M5"
+TABLET_DELTA = ["model", "model-number", "product-name", "product-soc-name", "regulatory-model-number"]
+
+
+def check_tablet_model(adt):
+    root = adt["root"]["string"]
+    product = adt["product"]["string"]
+    check(root.get("model") == "iPad17,3" and root.get("compatible") == "J820AP" and
+          product.get("model") == "J820AP" and product.get("product-name") == TABLET_NAME and
+          product.get("product-soc-name") == TABLET_SOC, "wrong 24A446 display profile")
+    check(all(root.get(k) == TABLET_MODEL for k in ("model-number", "regulatory-model-number")),
+          "wrong public model number")
+
+
+def check_model_delta(before, after, sku):
+    check(sku == TABLET_MODEL, "unexpected display profile")
+    root = ("device-tree",)
+    product = ("device-tree", "product")
+    check(after[root].get("compatible") == b"J820AP\0xiaomi,sheng\0qcom,sm8550\0" and
+          after[root].get("model") == b"iPad17,3\0", "different compatibility board")
+    check(before[product].get("model") in (b"J120AP\0", b"J820AP\0"), "unexpected previous board")
+    code = sku.encode("ascii") + b"\0"
+    fields = {(root, "model-number"): code, (root, "regulatory-model-number"): code,
+              (product, "model"): b"J820AP\0", (product, "product-soc-name"): TABLET_SOC.encode("ascii") + b"\0",
+              (product, "product-name"): TABLET_NAME.encode("ascii") + b"\0"}
+    for (path, key), value in fields.items():
+        check(after[path].get(key) == value, "incorrect public model field: " + key)
+        if key not in ("model", "product-soc-name"):
+            check(before[path].get(key, value) == value, "conflicting previous model field: " + key)
+    return set(fields)
+
+
+def compare(before, after, tablet_model=None):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -87,17 +122,20 @@ def compare(before, after):
     allowed = {(("device-tree", "chosen"), "random-seed"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
+    if tablet_model is not None:
+        allowed.update(check_model_delta(before, after, tablet_model))
     delta = {(path, k) for path in before for k in before[path].keys() | after[path].keys()
              if before[path].get(k) != after[path].get(k)}
     check(delta <= allowed, "unexpected changes to board properties")
+    soc = TABLET_SOC if tablet_model is not None else "Snapdragon 8 Gen 2"
     check(after["device-tree", "defaults"].get("kern.maxvnodes") == struct.pack("<I", 32768)
-          and after["device-tree", "product"].get("product-soc-name") == b"Snapdragon 8 Gen 2\0",
+          and after["device-tree", "product"].get("product-soc-name") == soc.encode("ascii") + b"\0",
           "unexpected tablet product or vnode limit")
     changes = sorted([k for _, k in delta] + ([] if audio in before else ["acoustic-id"]))
     return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
 
 
-def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs):
+def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs, tablet_model):
     menu.fsck(image)
     meta = load(image.with_suffix(".json"))
     check(sha(image) == meta["payload_sha256"] and meta["payload_bytes"] == image.stat().st_size,
@@ -115,7 +153,8 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs)
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]))
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model)
+    meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
     return meta
@@ -163,6 +202,7 @@ def build(args):
     ctx = Context(cli.parser().parse_args(cmd))
     check(ctx.schema_version == 2 and ctx.board["os"]["name"] == "ipados-27.0.1-24A446",
           "unsupported board or OS")
+    check_tablet_model(ctx.board["adt"])
     kernel = ctx.work / "kernel/kernel.macho"
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
@@ -188,7 +228,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r13", "als=2", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r14", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
@@ -205,7 +245,7 @@ def build(args):
     ctx.logs.mkdir()
     payload.begin_build(ctx)
     image = payload.build(ctx, kernel)
-    meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line)
+    meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line, TABLET_MODEL)
     sys.path[:0] = [str(tree / "kits/XnuPrelink"), str(HERE / "sheng-prelink")]
     from kc_image import Image
     from sheng_j820_layout import inspect

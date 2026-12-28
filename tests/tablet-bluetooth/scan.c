@@ -40,6 +40,21 @@ static void outgoing(struct qbt *q,const uint8_t *bytes,unsigned len,int offset,
 #define PACE(a,k) outgoing(&q,a,sizeof(a),k,80)
 int main(void) {
     struct qbt q; setup(&q);
+    // Apple's background extended-scan command: 30 ms in a 300 ms interval.
+    static const uint8_t background[]={1,0x41,0x20,8,1,0,1,1,0xe0,1,48,0};
+    KEEP(background);
+    for (unsigned mode=0;mode<=2;mode+=2) {
+        for (unsigned i=0;i<64;i++) {
+            qbt_set_wifi_coex(&q,sheng_bt_manual_awdl_coex(mode,i&1u));
+            assert(!q.wifi_coex && !q.coex_pending_len && !q.command_length);
+            KEEP(background);
+        }
+    }
+    qbt_set_wifi_coex(&q,sheng_bt_manual_awdl_coex(1,1));
+    assert(q.wifi_coex && q.coex_pending_len==sizeof background && q.coex_pending[10]==16);
+    qbt_set_wifi_coex(&q,sheng_bt_manual_awdl_coex(1,0));
+    assert(!q.wifi_coex && !memcmp(q.coex_pending,background,sizeof background));
+    setup(&q);
     KEEP(ext); KEEP(inquiry); KEEP(ext); RX(failure); KEEP(ext);
     KEEP(inquiry); RX(success); PACE(ext,8); PACE(legacy,5); KEEP(multi); KEEP(acl);
     assert(!memcmp(q.coex_saved_cmd,multi,sizeof multi));

@@ -52,6 +52,25 @@ volatile uint64_t native_bluetooth_ibs[8];
 /* Per HCI discovery command: sent, completed, status; then received report counts. */
 volatile uint32_t native_bluetooth_discovery[18];
 }
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+// One writer, the existing Bluetooth health tick. BootLog copies counters
+// only. Never wake the controller, wait on the radio or read the HCI stream.
+static uint32_t scanSequence;
+static uint32_t scanCounters[ShengBtScanWords];
+static void publishScanCounters(const uint32_t *row) {
+    __atomic_fetch_add(&scanSequence,1u,__ATOMIC_ACQ_REL);
+    for (unsigned i=0;i<ShengBtScanWords;++i) __atomic_store_n(scanCounters+i,row[i],__ATOMIC_RELAXED);
+    __atomic_fetch_add(&scanSequence,1u,__ATOMIC_RELEASE);
+}
+extern "C" bool sheng_bt_discovery_snapshot(uint32_t *out,unsigned count) {
+    if (!out || count!=ShengBtScanWords) return false;
+    const uint32_t before=__atomic_load_n(&scanSequence,__ATOMIC_ACQUIRE);
+    if (!before || (before&1u)) return false;
+    for (unsigned i=0;i<count;++i) out[i]=__atomic_load_n(scanCounters+i,__ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return before==__atomic_load_n(&scanSequence,__ATOMIC_RELAXED);
+}
+#endif
 namespace {
 struct bt_hci_trace *hci_trace;
 void traceHci(void *, bool tx, uint8_t type, const uint8_t *data, size_t length) {
@@ -405,7 +424,9 @@ int powerOn() {
     e=qbt_boot(bt.core,3200000,bt.address);bt.initializing=false;
 #if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
     // qbt_boot clears per-controller state on each power cycle.
-    unsigned pace=1;
+    // R13 did not demonstrate a discovery gain. Keep the controller's scan
+    // parameters intact unless explicitly running the A/B experiment.
+    unsigned pace=0;
     PE_parse_boot_argn("bt-pace", &pace, sizeof pace);
     if (!e) sheng_bt_scan_enable(bt.core, pace == 1);
 #endif
@@ -504,6 +525,10 @@ void worker(void *,wait_result_t) {
     int e=qbt_transport_init(&transport);if(e){native_bluetooth_stats[0]=3;return;}
     while(native_gpu_addon_stage<1)waitUntil(nullptr,nowNs(nullptr)+10000000ULL);
     /* Wi-Fi settles WLAN_EN and the shared supplies first; its failure stage is negative. */
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+    unsigned manualCoex=0;
+    PE_parse_boot_argn("bt-awdl-coex",&manualCoex,sizeof manualCoex);
+#endif
     unsigned wifi=0;PE_parse_boot_argn("wifi",&wifi,sizeof(wifi));
     if(wifi>=2) {
         uint64_t end=nowNs(nullptr)+15000000000ULL;
@@ -515,7 +540,8 @@ void worker(void *,wait_result_t) {
     }
     e=powerOn();if(e)(void)powerOff();powerResult(true,e);
 #if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
-    // Numeric counters only. One snapshot on the registered radio, never an address or payload.
+    // Diagnostics by name can return either the ADT entry or the service.
+    // Mirror only the fixed numeric record, with no addresses or payloads.
     uint32_t lastDiscovery[ShengBtScanWords]={};
 #endif
     uint64_t health=nowNs(nullptr)+1000000000ULL,closeAt=0;
@@ -537,6 +563,9 @@ void worker(void *,wait_result_t) {
             pump(nullptr);bool active=qbt_transport_active();
             if(active!=bt.service){qbt_set_service(bt.core,active);bt.service=active;closeAt=active?0:nowNs(nullptr)+500000000ULL;}
             uint32_t wantCoex=__atomic_load_n(&bt.awdl_coex_want,__ATOMIC_ACQUIRE);
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+            wantCoex=sheng_bt_manual_awdl_coex(manualCoex,wantCoex);
+#endif
             if(wantCoex!=bt.awdl_coex_applied){bt.awdl_coex_applied=wantCoex;qbt_set_wifi_coex(bt.core,wantCoex!=0);}
             uint8_t tx[2048];size_t room=qbt_transmit_capacity(bt.core);
             if(room>sizeof(tx))room=sizeof(tx);
@@ -575,9 +604,14 @@ void worker(void *,wait_result_t) {
 #if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
             uint32_t row[ShengBtScanWords];
             sheng_bt_scan_snapshot(bt.core,row);
-            if (bt.radio && memcmp(row,lastDiscovery,sizeof row) != 0 &&
-                bt.radio->setProperty("ShengDiscovery",row,sizeof row))
-                memcpy(lastDiscovery,row,sizeof row);
+            publishScanCounters(row);
+            if (bt.radio && memcmp(row,lastDiscovery,sizeof row) != 0) {
+                const bool published = bt.radio->setProperty("ShengDiscovery",row,sizeof row);
+                IORegistryEntry *dt = IORegistryEntry::fromPath("/arm-io/bluetooth",gIODTPlane);
+                const bool mirrored = dt && dt->setProperty("ShengDiscovery",row,sizeof row);
+                if (dt) dt->release();
+                if (published && mirrored) memcpy(lastDiscovery,row,sizeof row);
+            }
 #endif
             health=t+1000000000ULL;
         }

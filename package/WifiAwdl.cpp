@@ -77,13 +77,21 @@ struct apple80211req_awdl {
 };
 static_assert(sizeof(apple80211req_awdl) == 40 && __builtin_offsetof(apple80211req_awdl, req_data) == 32,
               "apple80211req layout");
+#if SHENG_TABLET_AWDL_27
+static_assert(sizeof(sheng_a80211_driver_available_data) == SHENG_AWDL_DRIVER_AVAILABLE_BYTES &&
+                  __builtin_offsetof(sheng_a80211_driver_available_data, flags) == 0x04 &&
+                  __builtin_offsetof(sheng_a80211_driver_available_data, available) == 0x08 &&
+                  __builtin_offsetof(sheng_a80211_driver_available_data, reason_string) == 0x1c &&
+                  __builtin_offsetof(sheng_a80211_driver_available_data, trap_info_seq_num) == 0xf4,
+              "apple80211_driver_available_data layout");
+#endif
 
 IOLock *gAwdlLock;
 bool gAwdlStarted;
 #if SHENG_TABLET_AWDL_27
 // These power gates have different owners. Panel wake cannot re-enable a radio
 // turned off in Settings, and IFF_UP cannot undo a platform sleep transition.
-enum : uint32_t { kRadioOff = 1u, kPanelOff = 2u, kInterfaceOff = 4u };
+enum : uint32_t { kRadioOff = 1u, kPanelOff = 2u, kInterfaceOff = 4u, kPlatformOff = 8u };
 uint32_t gAwdlBlocks;
 bool tabletAwdlBlocked() { return __atomic_load_n(&gAwdlBlocks, __ATOMIC_ACQUIRE) != 0; }
 #endif
@@ -158,6 +166,11 @@ void opsStatusGet(void *, struct nw_wifi_awdl_status *out) {
   nw_wifi_awdl_status_get(out);
 }
 void opsCountryGet(void *, char cc[3]) {
+#if SHENG_TABLET_AWDL_27
+  // Keep the adapter aligned with the regulatory country used by Ath12kWifi.
+  // A neighbouring AP must not override the driver's country.
+  nw_wifi_country_get(cc);
+#else
   // Match WifiNet.cpp country(): inspect cached AP beacons' 802.11d Country IE (id 7)
   // first so CN social channels (ch 6 + ch 149) take effect immediately on boot even
   // before firmware regulatory convergence, falling back to nw_wifi_country_get().
@@ -187,6 +200,7 @@ void opsCountryGet(void *, char cc[3]) {
       cc[1] = fw[1];
     }
   }
+#endif
 }
 void opsSleepQuiesce(void *) {
   nw_wifi_awdl_sleep_quiesce();
@@ -599,6 +613,7 @@ extern "C" void sheng_wifi_awdl_radio_power(int on) {
 
 #if SHENG_TABLET_AWDL_27
 extern "C" void sheng_wifi_awdl_panel_power(int on) { tabletAwdlPower(kPanelOff, on); }
+extern "C" void sheng_wifi_awdl_platform_power(int on) { tabletAwdlPower(kPlatformOff, on); }
 extern "C" void sheng_wifi_awdl_radio_power(int on) { tabletAwdlPower(kRadioOff, on); }
 extern "C" void sheng_wifi_awdl_interface_power(int on) { tabletAwdlPower(kInterfaceOff, on); }
 #else
@@ -660,18 +675,21 @@ extern "C" void sheng_wifi_awdl_start(const uint8_t primary_mac[6]) {
   // Do not expose callbacks before the whole secondary interface can be used.
   nw_wifi_awdl_set_events(&kAwdlDriverEvents);
   __atomic_store_n(&gAwdlStarted, true, __ATOMIC_RELEASE);
-  tabletAwdlPower(0u, 1);
+  // Apply a pre-existing block before the first availability indication.
+  IOLockLock(gAwdlLock);
+  if (tabletAwdlBlocked()) {
+    if (!gAwdlState->sleeping) sheng_awdl_handle_radio_power(gAwdlState, &kAwdlOps, 0);
+  } else {
+    sheng_awdl_post_driver_available(&kAwdlOps, 1);
+  }
+  IOLockUnlock(gAwdlLock);
 #else
   gAwdlStarted = true;
   if (IOService::getPMRootDomain()) {
     (void)registerSleepWakeInterest(awdlSleepInterest, nullptr, nullptr);
   }
+  sheng_awdl_post_driver_available(&kAwdlOps, 1);
 #endif
-  uint32_t avail = 1u;
-#if SHENG_TABLET_AWDL_27
-  if (tabletAwdlBlocked()) avail = 0u;
-#endif
-  postAwdlEvent(nullptr, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof avail);
 #if SHENG_TABLET_AWDL_27
   awdlLog(6, "wifi-awdl: started awdl0 on iPadOS");
 #else

@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**R14** 统一为 [13 英寸 iPad Pro（M5）Wi-Fi 版的显示信息](docs/r1-build.md#r14-tablet-integration)，接入系统环境光传感器并启用 AWDL。驱动只上报照度，由 iPadOS 决定亮度。菜单仍在 5 秒后进入 iPadOS。系统自动亮度、蓝牙搜索和隔空投送需分别实测。
+
 **R13** 加入[蓝牙并行搜索调度、环境光调光、USB-C 显示器检测和带唤醒保护的待机](docs/r1-build.md#r13-hardware-checks)。此版尚不输出外屏画面，休眠时启动核心保持供电。倒计时 5 秒后仍进 iPadOS。
 
 **R12** 已实测 USB 识别和沿用原信任重连，AirPods 在配对模式下可连接。通过 USB 请求重启时曾卡住一次。[服务策略](docs/r1-build.md#r12-usb-comparison) 继续停用当前不支持的 A2 服务。在菜单按音量加再短按电源可进 Android。

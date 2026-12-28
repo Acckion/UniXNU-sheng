@@ -118,8 +118,10 @@ constexpr uint32_t kStepMs = 16, kPollMs = 1, kStepDeadlineMs = 25, kAttachMs = 
     defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_SYSTEM_BRIGHTNESS_ONLY 1
 constexpr bool kPairedPolling = true;
 #else
+#define SHENG_SYSTEM_BRIGHTNESS_ONLY 0
 constexpr bool kPairedPolling = false;
 #endif
 
@@ -129,14 +131,6 @@ volatile uint32_t gIrqStatus[2];
 IOInterruptEventSource *volatile gInbox;
 // The newest brightness asked for: goal << 16 | fade milliseconds, with bit 63 set while the work loop has not taken it.
 volatile uint64_t gRequest;
-// On iPadOS 27 the engines use paired polling. Their unused IRQ attach timer
-// carries only QSH samples. Never replace a pending B1 request in gRequest.
-// The ADSP thread can submit without waiting on IOKit or taking the state lock.
-uint64_t gAlsSample;  // generation | signed 16.16 nits
-uint32_t gAlsGeneration = 1, gAlsScheduled;
-void invalidateAls() {
-    if (kPairedPolling) __atomic_add_fetch(&gAlsGeneration, 1u, __ATOMIC_ACQ_REL);
-}
 // 1 while the keyboard cover's lid is closed (sheng_backlight_lid): the level written to the panel is none (LidClamshell.h).
 volatile uint32_t gLidClosed;
 // The lid timer of the running service, armed by sheng_backlight_lid to apply the lid on the work loop.
@@ -186,7 +180,6 @@ void scheduleLidTimer() {
     scheduleLidTimerLocked();
 }
 void notifyAlsDisplayLocked(int active) {
-    invalidateAls();  // neither a queued target nor its fade survives an off/wake boundary
     if (&sheng_als_notify_display) sheng_als_notify_display(active);
 }
 void armWakeForGenLocked(uint32_t wakeGen) {
@@ -281,11 +274,6 @@ class ShengBacklight : public IOService {
     uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0;
     uint64_t start = 0, period = 0;
     bool irqMode = false, published = false, blEnGate = true;
-    // Owned by the backlight work loop. The anchor tracks ambient light,
-    // independently of the user's chosen level at that illumination.
-    uint32_t alsGeneration = 0, alsAnchor = 0;
-    uint64_t alsHoldUntil = 0;
-    bool alsFading = false;
     IOTimerEventSource *alsInfo = nullptr;
     bool alsInfoScheduled = false, alsInfoPublished = false;
     int32_t alsInfoLast[20] = {};
@@ -513,20 +501,7 @@ class ShengBacklight : public IOService {
         if (!self) return;
         native_backlight_request[2] = native_backlight_request[2] + 1;
         const uint64_t request = __atomic_exchange_n(&gRequest, 0ull, __ATOMIC_ACQUIRE);
-        if (!(request >> 63)) return;
-        native_backlight_request[3] = native_backlight_request[3] + 1;
-        const uint32_t goal = (uint32_t)(request >> 16) & 0xffff;
-        const uint32_t ms = (uint32_t)request & 0xffff;
-        if (kPairedPolling) {
-            // Backboardd also sends positive ramps at startup and wake. Wait
-            // for those to settle without treating them as a five-minute bias.
-            const uint32_t old = __atomic_fetch_add(&gAlsGeneration, 1u, __ATOMIC_ACQ_REL);
-            if (old != self->alsGeneration || !goal) self->alsAnchor = 0;
-            self->alsGeneration = old + 1u;
-            self->alsFading = false;
-            self->alsHoldUntil = after(ms + (self->alsAnchor ? 12000u : 1500u));
-        }
-        self->beginFade(goal, ms);
+        if (request >> 63) {native_backlight_request[3] = native_backlight_request[3] + 1; self->beginFade((uint32_t)(request >> 16) & 0xffff, (uint32_t)request & 0xffff);}
     }
     static void tickFired(OSObject *owner, IOTimerEventSource *) {
         if (ShengBacklight *self = static_cast<ShengBacklight *>(owner)) {
@@ -670,7 +645,8 @@ class ShengBacklight : public IOService {
             {"Mode", s[0]}, {"Stage", stage > 0 ? stage : 0}, {"StageError", stage < 0 ? -stage : 0},
             {"Samples", s[6]}, {"MilliLux", mlux}, {"TargetNits", s[10]}, {"Updates", s[11]},
             {"Suppressed", s[12]}, {"ManualSets", s[13]}, {"DisplayOn", on},
-            {"Hold", on && now() < self->alsHoldUntil}, {"Fading", self->alsFading},
+            // Preserve the R13 numeric schema. Only the system sets brightness.
+            {"Hold", 0}, {"Fading", 0},
             {"GoalDBV", (int32_t)self->to}, {"LastDBV", b[2]}, {"A", pair[0]}, {"B", pair[1]},
             {"WriteFailures", pair[3]}, {"IOErrors", b[5]}, {"RxErrors", s[5]}, {"TxErrors", s[15]}
         };
@@ -696,61 +672,10 @@ class ShengBacklight : public IOService {
         self->alsInfoPublished = true;
     }
 
-    // Linear interpolation between DBV points of the KTZ8866 response
-    // 1.003040572^level. B1 keeps its original proportional slider.
-    static uint32_t alsLevel(uint32_t fixed) {
-        static const struct {uint16_t nits, level;} points[] = {
-            {15, 892}, {30, 1120}, {50, 1288}, {80, 1443}, {140, 1627}, {240, 1805}, {300, 1878}
-        };
-        if (fixed <= (15u << 16)) return 892;
-        for (unsigned i = 1; i < sizeof points / sizeof points[0]; ++i) {
-            const auto lo = points[i-1], hi = points[i];
-            if (fixed <= ((uint32_t)hi.nits << 16))
-                return lo.level + (uint32_t)(((uint64_t)(fixed - ((uint32_t)lo.nits << 16)) *
-                    (hi.level - lo.level)) / ((uint32_t)(hi.nits - lo.nits) << 16));
-        }
-        return 1878;
-    }
-    static void armAls(IOTimerEventSource *timer, uint32_t ms) {
-        // One outstanding timer, even when QSH sends a burst. Never push an
-        // already scheduled deadline out with each successive indication.
-        if (!__atomic_exchange_n(&gAlsScheduled, 1u, __ATOMIC_ACQ_REL)) timer->setTimeoutMS(ms);
-    }
-    bool alsEligible(uint32_t generation) const {
-        return generation == __atomic_load_n(&gAlsGeneration, __ATOMIC_ACQUIRE) &&
-               !__atomic_load_n(&gRequest, __ATOMIC_ACQUIRE) && published && native_backlight_stats[0] == 4 &&
-               level && to && alsDisplayActive() && isDisplayMmioReady();
-    }
-    void alsFired(IOTimerEventSource *sender) {
-        __atomic_store_n(&gAlsScheduled, 0u, __ATOMIC_RELEASE);
-        const uint64_t sample = __atomic_load_n(&gAlsSample, __ATOMIC_ACQUIRE);
-        const uint32_t generation = (uint32_t)(sample >> 32);
-        BacklightStateGuard guard;
-        if (!alsEligible(generation) || (int32_t)sample <= 0) return;
-        const uint32_t goal = alsLevel((uint32_t)sample);
-        if (generation != alsGeneration) alsAnchor = 0;
-        if (alsAnchor && goal + 40u > alsAnchor && alsAnchor + 40u > goal) return;
-        if (now() < alsHoldUntil) {
-            // A single on-change report during the hold is enough. A newer
-            // manual request, display transition or lost link invalidates it.
-            armAls(sender, 500);
-            return;
-        }
-        alsGeneration = generation;
-        alsAnchor = goal;
-        if (goal == to && goal == level) return;
-        const uint32_t ms = goal > level ? 450 : 950;
-        alsFading = true;
-        if (&native_als_stats) native_als_stats[11] = native_als_stats[11] + 1;
-        native_backlight_request[0] = (int32_t)goal;
-        native_backlight_request[1] = (int32_t)ms;
-        beginFade(goal, ms);
-    }
     // Attaching the two lines, retried while the GIC driver is not up yet; the engines keep working by polling meanwhile.
     static void attachFired(OSObject *owner, IOTimerEventSource *sender) {
         ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
         if (!self || self->irqMode) return;
-        if (kPairedPolling) {self->alsFired(sender); return;}
         if (!armcpu_spi_attach) {native_backlight_stats[12] = -1; return;}
         native_backlight_stats[14] = (int32_t)++self->attachTries;
         int rc = armcpu_spi_attach(32 + kSpi[0], false, seIrq, (void *)(uintptr_t)0, nullptr, nullptr);
@@ -814,18 +739,12 @@ class ShengBacklight : public IOService {
     static void fadeStep(OSObject *owner, IOTimerEventSource *sender) {
         ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
         if (!self) return;
-        if (kPairedPolling && self->alsFading && !self->alsEligible(self->alsGeneration)) {
-            self->alsFading = false;
-            self->to = self->level;
-            return;
-        }
         const uint64_t elapsed = now() - self->start;
         uint32_t next = self->to;
         if (elapsed < self->period)
             next = (uint32_t)((int64_t)self->from + ((int64_t)self->to - (int64_t)self->from) * (int64_t)elapsed / (int64_t)self->period);
         if (next != self->level) {self->setLevel(next, true); self->level = next;}
         if (next != self->to) sender->setTimeoutMS(kStepMs);
-        else if (kPairedPolling) self->alsFading = false;
     }
     // On the work loop: a fade from the level now shown to goal.
     void beginFade(uint32_t goal, uint32_t milliseconds) {
@@ -1204,15 +1123,9 @@ public:
         }
         return kIOReturnSuccess;
     }
+#if !SHENG_SYSTEM_BRIGHTNESS_ONLY
     static void applyAls(int32_t nits_16_16) {
         ShengBacklight *self = __atomic_load_n(&gBacklightInstance, __ATOMIC_ACQUIRE);
-        if (kPairedPolling) {
-            if (!self || !self->attachTimer || nits_16_16 <= 0) return;
-            const uint64_t generation = __atomic_load_n(&gAlsGeneration, __ATOMIC_ACQUIRE);
-            __atomic_store_n(&gAlsSample, (generation << 32) | (uint32_t)nits_16_16, __ATOMIC_RELEASE);
-            armAls(self->attachTimer, 350);
-            return;
-        }
         if (!self || !self->published || !self->request || nits_16_16 <= 0) return;
         const uint32_t goal = levelForNits(nits_16_16);
         const uint64_t fadeMs = 300;
@@ -1222,6 +1135,7 @@ public:
         self->request->setTimeoutUS(1);
         self->publish(goal);
     }
+#endif
     int hub2Xfer(uint8_t addr, uint8_t reg, uint8_t *val, bool isWrite) {
         if (!loop || !val) return -19;
         for (unsigned tries = 0; tries < 25; ++tries) {
@@ -1250,10 +1164,7 @@ OSDefineDefaultStructors(ShengBacklight, IOService)
 OSDefineMetaClassAndStructors(ShengBacklight, IOService)
 #endif
 
-extern "C" void sheng_backlight_cancel_als(void) {
-    invalidateAls();
-}
-
+#if !SHENG_SYSTEM_BRIGHTNESS_ONLY
 extern "C" void sheng_backlight_set_als(int32_t nits_16_16) {
     ShengBacklight::applyAls(nits_16_16);
 }
@@ -1263,6 +1174,7 @@ extern "C" uint64_t sheng_als_now_ms(void) {
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     return ns / NSEC_PER_MSEC;
 }
+#endif
 
 extern "C" int sheng_i2c_hub2_xfer(uint8_t addr, uint8_t reg, uint8_t *val, int is_write) {
     ShengBacklight *self = __atomic_load_n(&gBacklightInstance, __ATOMIC_ACQUIRE);

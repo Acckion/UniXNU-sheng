@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import sheng_tablet_drivers as drivers
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -29,6 +31,13 @@ def main():
             exe = stage / src.stem
             subprocess.run(flags + ["-I", str(stage), str(src), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=30)
+        module = ROOT / "drivers/Ath12kWifi"
+        proto = drivers.stage(module, drivers.AWDL, stage / "sheng")
+        exe = stage / "awdl-country"
+        subprocess.run(["cc", "-std=gnu11", *flags[2:], str(proto),
+                        str(module / "src/nw_p2p_awdl.c"), str(ROOT / "tests/tablet-network/awdl-country.c"),
+                        "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True, timeout=30)
 
 
 if __name__ == "__main__":

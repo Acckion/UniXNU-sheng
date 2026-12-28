@@ -407,7 +407,7 @@ static void errors(void)
     start(0, 0, 0, 0);
     start(3, 0, 0, 0);
     start(1, 0, 1, 1);
-    start(2, 0, 2, 1);
+    start(2, 0, 1, 1);
     start(2, 1, 0, 0);
     start(1, 1, 0, 0);
     start(3, 1, 0, 0);
@@ -519,16 +519,66 @@ static void links(void)
          "truncated reports");
 }
 
-static void automatic(void)
+#if XNU_TARGET_OS_IOS && !XNU_TARGET_OS_OSX && __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+extern uint32_t sheng_tablet_als_reading(void);
+static unsigned tabletSignals;
+void sheng_tablet_als_changed(void) { ++tabletSignals; }
+
+static void native_samples(void)
+{
+    start(1, 0, 1, 1);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    result(5, 16, "ambient_light", lux);
+    unsigned initial = tabletSignals;
+    sample(5, 16, other, f32_bits(999.0f), 0);
+    sample(5, 16, lux, 0x7fc00000u, 1);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial);
+    sample(5, 16, lux, f32_bits(0.0f), 0);
+    CHECK(sheng_tablet_als_reading() == 1 && tabletSignals == initial + 1);
+    sample(5, 16, lux, f32_bits(271.125f), 1);
+    CHECK(sheng_tablet_als_reading() == 271126 && tabletSignals == initial + 2);
+    sample(5, 16, lux, f32_bits(-1.0f), 0);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 3);
+    sample(5, 16, lux, f32_bits(200.0f), 1);
+    sheng_als_notify_display(0);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 5);
+    sample(5, 16, lux, f32_bits(8800.0f), 1);
+    sheng_als_notify_display(1);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 5);
+    sample(5, 16, lux, f32_bits(1024.0f), 1);
+    CHECK(sheng_tablet_als_reading() == 1024001);
+    response(2, 1, 48, 7);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 7);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    result(5, 16, "ambient_light", other);
+    sample(5, 16, other, f32_bits(50.0f), 0);
+    CHECK(sheng_tablet_als_reading() == 50001);
+    chan.state(ctx, 0);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 9);
+    CHECK(!hid && !backlight && !lastTarget && !cancelled && !native_als_stats[11]);
+
+    start(0, 1, 3, 0);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    result(5, 16, "ambient_light", lux);
+    sample(5, 16, lux, f32_bits(270.0f), 1);
+    CHECK(!sheng_tablet_als_reading() && tabletSignals == initial + 9 && !backlight);
+    puts("PASS tablet HID gate, real zero, no stale light across errors, display off and link reset");
+}
+#else
+static void native_samples(void) {}
+#endif
+
+static void system_brightness_only(void)
 {
     start(1, 0, 1, 1);
     ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
     result(5, 16, "ambient_light", lux);
     sample(5, 16, lux, f32_bits(150.0f), 1);
-    CHECK(native_als_stats[1] == 6 && native_als_stats[10] == 140 && !backlight && !hid);
+    CHECK(native_als_stats[1] == 6 && native_als_stats[8] == 150000 && !native_als_stats[10] && !backlight && !hid);
     CHECK(!native_als_pkt_log[0] && !native_als_stats[11]);
 
-    start(2, 0, 2, 1);
+    start(2, 0, 1, 1);
     CHECK(!backlight && native_als_stats[8] == -1);
     ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
     ctrl(QCOM_QRTR_NEW_SERVER, 5, 22);
@@ -553,33 +603,34 @@ static void automatic(void)
     feed_ind_pb(5, 16, payload, n);
     CHECK(!native_als_stats[6] && !backlight && native_als_stats[8] == -1);
     sample(5, 16, lux, f32_bits(0.0f), 0);
-    CHECK(backlight == 1 && lastTarget == (15 << 16));
+    CHECK(!backlight && !lastTarget && native_als_stats[8] == 0);
     sample(5, 16, lux, f32_bits(100000.0f), 1);
-    CHECK(backlight == 2 && lastTarget == (300 << 16));
+    CHECK(!backlight && !lastTarget && native_als_stats[8] == 100000000);
     sheng_als_notify_display(0);
     sample(5, 16, lux, f32_bits(50.0f), 0);
-    CHECK(backlight == 2 && native_als_stats[12] == 1);
+    CHECK(!backlight && native_als_stats[12] == 1);
     sheng_als_notify_display(1);
-    CHECK(backlight == 2);
+    CHECK(!backlight);
     sample(5, 16, lux, f32_bits(50.0f), 1);
-    CHECK(backlight == 3 && lastTarget == (80 << 16) && !native_als_stats[11]);
+    CHECK(!backlight && native_als_stats[8] == 50000 && !native_als_stats[11]);
     chan.state(ctx, 0);
-    CHECK(cancelled == 1 && native_als_stats[1] == 1 && native_als_stats[8] == -1 && !native_als_stats[10]);
+    CHECK(!cancelled && native_als_stats[1] == 1 && native_als_stats[8] == -1 && !native_als_stats[10]);
     chan.state(ctx, 1);
     ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
     sample(5, 16, lux, f32_bits(500.0f), 0);
-    CHECK(backlight == 3 && alsTx == 3);
+    CHECK(!backlight && alsTx == 3);
     result(5, 16, "ambient_light", other);
     response(2, 1, 47, 7); /* previous session */
     CHECK(native_als_stats[1] == 5);
     response(4, 1, 48, 7);
     sample(5, 16, other, f32_bits(500.0f), 1);
-    CHECK(native_als_stats[1] == -6 && backlight == 3);
+    CHECK(native_als_stats[1] == -6 && !backlight);
     ctrl(QCOM_QRTR_NEW_SERVER, 5, 16); /* fresh advertisement after failure */
     result(5, 16, "ambient_light", other);
     sample(5, 16, other, f32_bits(500.0f), 0);
-    CHECK(backlight == 4 && lastTarget == (240 << 16) && !hid && !native_als_pkt_log[0]);
-    puts("PASS tablet service discovery and reconnect, bounded sensor targets, rejected data and read-only modes");
+    CHECK(!backlight && !lastTarget && native_als_stats[8] == 500000 && !hid && !native_als_pkt_log[0]);
+    CHECK(!cancelled && !native_als_stats[9] && !native_als_stats[10] && !native_als_stats[11]);
+    puts("PASS tablet sensors observe only, including old als=2, wake, invalid data and reconnect");
 }
 
 int main(int argc, char **argv)
@@ -597,7 +648,8 @@ int main(int argc, char **argv)
     live();
     errors();
     links();
-    automatic();
+    system_brightness_only();
+    native_samples();
     printf("PASS tablet sensor replay (%u checks)\n", gChecks);
     return 0;
 }

@@ -49,6 +49,9 @@ for line in (module / 'tools/sources.txt').read_text().splitlines():
         src = module / 'out' / name
     else:
         src = module / name
+    if name == 'src/nw_awdl_proto.c' and '--tablet-awdl' in sys.argv[3:]:
+        # The 24A446 board adapter validates the pinned source and patch.
+        src = out / 'sheng' / 'nw_awdl_proto.c'
     obj = out / (('w7_' if '/wifi7/' in str(src) else tree + '_' if tree else '') + src.stem + '.o')
     extra = trees.get(tree, trees['ath12k'] if name.startswith('src/') else [])
     if name.startswith('src/nw_cfg80211_') or name == 'src/nw_awdl_bridge.c': extra = trees['cfg80211']

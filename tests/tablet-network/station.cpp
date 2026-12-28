@@ -67,8 +67,14 @@ static void log(int, const char *, ...) {}
 static void IOSleep(unsigned ms) {assert(ms == 10);}
 static void sheng_wifi_wake() {}
 static void (*sheng_wifi_awdl_radio_power)(int) = nullptr;
+static bool awdlPlatformOn=true;
+static void sheng_wifi_awdl_platform_power(int on) {
+    assert(!on || m3 == NW_M3_AWAKE);
+    awdlPlatformOn = on != 0;
+}
 static bool wifiM3Available() {return true;}
 extern "C" void nw_wifi_power(int enabled) {
+    assert(!awdlPlatformOn);
     if (enabled) {assert(m3 == NW_M3_AWAKE); ++powerOn;} else ++powerOff;
 }
 extern "C" void nw_wifi_disconnect() {radio.state = NW_STA_IDLE;}
@@ -104,17 +110,18 @@ static void testSleep() {
     on_connect_done(NW_RES_OK);
     assert(linkUps == 1 && station.running && wirelessEvents == 3);
     sheng_wifi_sleep_radio(1);
+    assert(!awdlPlatformOn);
     sheng_wifi_sleep_radio(0);
-    assert(!powerOn && !powerOff && station.running && !linkDowns);
+    assert(awdlPlatformOn && !powerOn && !powerOff && station.running && !linkDowns);
     for (unsigned mode : {1u, 2u}) {
         sheng_wifi_sleep_off_enabled = mode;
         sheng_wifi_sleep_radio(1);
         sheng_wifi_sleep_radio(1);
-        assert(powerOff == mode && gPower && !station.running && linkDowns == mode);
+        assert(!awdlPlatformOn && powerOff == mode && gPower && !station.running && linkDowns == mode);
         assert(m3 == (mode == 2 ? NW_M3_SUSPENDED : NW_M3_AWAKE));
         sheng_wifi_sleep_radio(0);
         sheng_wifi_sleep_radio(0);
-        assert(powerOn == mode && !station.running && m3 == NW_M3_AWAKE);
+        assert(awdlPlatformOn && powerOn == mode && !station.running && m3 == NW_M3_AWAKE);
         on_connect_done(NW_RES_OK);
         assert(!station.running); // Stale completion during explicit teardown.
         pending = 1;
@@ -132,7 +139,7 @@ static void testSleep() {
     gPower = false;
     sheng_wifi_sleep_radio(1);
     sheng_wifi_sleep_radio(0);
-    assert(powerOn == 2 && powerOff == 2 && calls == initialCalls && station.mtu == 1400);
+    assert(!gPower && awdlPlatformOn && powerOn == 2 && powerOff == 2 && calls == initialCalls && station.mtu == 1400);
     assert(!other.running && other.mtu == 1500);
 }
 #endif

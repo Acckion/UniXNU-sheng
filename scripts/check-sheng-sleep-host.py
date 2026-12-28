@@ -108,6 +108,16 @@ class IOService;
 class IONotifier {};
 class IOPMrootDomain {
 public:
+    std::vector<uint32_t> sleepHistory;
+    unsigned publishes = 0;
+    bool canPublish = true;
+    bool setProperty(const char *name, void *bytes, unsigned length) {
+        if (!canPublish || strcmp(name, "ShengSleepHistory") || length != 98 * sizeof(uint32_t)) return false;
+        sleepHistory.resize(98);
+        memcpy(sleepHistory.data(), bytes, length);
+        ++publishes;
+        return true;
+    }
     std::vector<std::string> userActiveReasons;
     std::vector<std::string> wakeEventReasons;
     void requestUserActive(void *, const char *reason) {
@@ -184,6 +194,8 @@ int armcpu_sleep_psci_control(int set, uint32_t value) {
 #if SHENG_TABLET_SLEEP
 bool (*volatile sheng_tablet_sleep_ready)(void);
 volatile uint32_t native_legacy_panel_off = 1;
+volatile uint32_t native_legacy_swapstat[16], native_backlight_bl_en[6];
+volatile int32_t native_backlight_pair[4];
 volatile uint32_t native_usb_stats[54];
 bool qcom_ucsi_connection(uint32_t *generation, uint32_t *status) {
     *generation = 3; *status = mockUsbStatus; return mockUcsiValid;
@@ -254,6 +266,7 @@ int main() {
     sleepThread(nullptr, 0);
     CHECK(sheng_sleep_stats[0] == 2 && sheng_tablet_sleep_ready && mockPriority && mockInterest == sleepWake);
     CHECK(!deepRegistrations && !psciWrites && registeredBoard->tick_s == 10);
+    CHECK(root.publishes == 1 && root.sleepHistory.size() == 98 && root.sleepHistory[0] == 1 && !root.sleepHistory[1]);
     registeredBoard->tick();
     CHECK(watchdogPing == 1);
     native_buttons_stats[0] = -9;
@@ -408,6 +421,10 @@ int main() {
 
 #if SHENG_TABLET_SLEEP
     CHECK(audioStop == audioStart && btStop == btStart && wifiOff == wifiOn && wifiOff == 7);
+    CHECK(root.publishes == 1 && !root.sleepHistory[1]);  // aborted transitions do not count
+    native_legacy_swapstat[8] = 3;
+    native_backlight_pair[0] = 0; native_backlight_pair[1] = -1;
+    native_backlight_pair[3] = 2;
     root.userActiveReasons.clear();
     root.wakeEventReasons.clear();
     mockInterest(nullptr, nullptr, kIOMessageSystemWillSleep, nullptr, nullptr, 0);
@@ -415,13 +432,26 @@ int main() {
     gPowerKeyPressed = 1;
     CHECK(registeredBoard->should_wake(SHENG_SLEEP_POWER_INTID));
     registeredBoard->restore();
+    native_backlight_pair[1] = 0;
     armcpu_sleep_stats.entries = 1;
+    armcpu_sleep_stats.phase = 5;
+    armcpu_sleep_stats.last_intid = SHENG_SLEEP_POWER_INTID;
+    armcpu_sleep_stats.asleep_ticks = 57600000;
+    armcpu_sleep_stats.spurious = 1;
     armcpu_sleep_stats.last_reason = SHENG_SLEEP_ARMCPU_SOURCE;
     mockInterest(nullptr, nullptr, kIOMessageSystemWillPowerOn, nullptr, nullptr, 0);
     mockInterest(nullptr, nullptr, kIOMessageSystemHasPoweredOn, nullptr, nullptr, 0);
     mockInterest(nullptr, nullptr, kIOMessageSystemHasPoweredOn, nullptr, nullptr, 0);
     CHECK(root.wakeEventReasons.size() == 1 && root.userActiveReasons.size() == 1);
     CHECK(sheng_tablet_sleep_ready() && !sheng_system_sleeping);
+    CHECK(root.publishes == 2 && root.sleepHistory[1] == 1);
+    auto rec = [&root](unsigned index) { return root.sleepHistory.data() + 2 + index * 24; };
+    CHECK(rec(0)[0] == 1 && rec(0)[1] == 5 && rec(0)[2] == 1 && rec(0)[3] == 513 && rec(0)[4] == ShengWakePower);
+    CHECK(rec(0)[5] == 3000 && rec(0)[6] == 0 && rec(0)[7] == 1 && !rec(0)[8] && !rec(0)[9]);
+    CHECK(rec(0)[10] == 1 && rec(0)[11] == 3 && rec(0)[12] == 0 && rec(0)[13] == ~0u &&
+          !rec(0)[14] && rec(0)[15] == ~0u && rec(0)[16] == 2 && rec(0)[20] == 0);
+    native_backlight_bl_en[0] = 1; native_backlight_bl_en[5] = 0;
+    native_legacy_swapstat[8] = 4;
     gPowerKeyPressed = 0;
     root.userActiveReasons.clear();
     root.wakeEventReasons.clear();
@@ -429,10 +459,18 @@ int main() {
     registeredBoard->prepare();
     registeredBoard->restore();
     armcpu_sleep_stats.entries = 2;
+    armcpu_sleep_stats.last_intid = 27;
+    armcpu_sleep_stats.asleep_ticks = 288025948;
+    armcpu_sleep_stats.ticks = 1;
+    native_backlight_bl_en[5] = 3;
     armcpu_sleep_stats.last_reason = SHENG_SLEEP_ARMCPU_TIMER;
     mockInterest(nullptr, nullptr, kIOMessageSystemWillPowerOn, nullptr, nullptr, 0);
     mockInterest(nullptr, nullptr, kIOMessageSystemHasPoweredOn, nullptr, nullptr, 0);
     CHECK(!sheng_tablet_sleep_ready() && sheng_tablet_sleep_block == SleepWakeFault);
+    CHECK(root.publishes == 3 && root.sleepHistory[1] == 2 && rec(1)[0] == 1 && rec(1)[3] == 513);
+    CHECK(rec(0)[0] == 2 && rec(0)[2] == 2 && rec(0)[3] == 27 && rec(0)[4] == ShengWakeNone);
+    CHECK(rec(0)[5] == 15001 && rec(0)[6] == 1 && rec(0)[7] == 0);
+    CHECK(rec(0)[11] == 4 && rec(0)[14] == 1 && rec(0)[15] == 0 && rec(0)[21] == 1 && rec(0)[22] == 3);
     CHECK(root.userActiveReasons.empty() && root.wakeEventReasons.empty() && !sheng_system_sleeping);
     CHECK(audioStop == audioStart && btStop == btStart && wifiOff == wifiOn && wifiOff == 9);
     armcpu_sleep_stats.last_reason = SHENG_SLEEP_ARMCPU_STORM;
@@ -447,6 +485,19 @@ int main() {
     armcpu_sleep_stats.masked = 1;
     CHECK(!sheng_tablet_sleep_ready());
     CHECK(!deepRegistrations && !psciWrites);
+    // Isolated history replay. A failed property copy leaves the prior snapshot unchanged.
+    const auto saved = root.sleepHistory;
+    root.canPublish = false;
+    armcpu_sleep_stats.entries = 3;
+    recordSleep(&root);
+    CHECK(root.sleepHistory == saved);
+    root.canPublish = true;
+    armcpu_sleep_stats.entries = 4;
+    recordSleep(&root);
+    CHECK(root.sleepHistory[1] == 4 && rec(1)[0] == 3 && rec(3)[0] == 1);
+    armcpu_sleep_stats.entries = 5;
+    recordSleep(&root);
+    CHECK(root.sleepHistory[1] == 4 && rec(0)[0] == 5 && rec(3)[0] == 2);
 #endif
     printf("sheng sleep integration (%s): %u checks PASS\n", SHENG_TABLET_SLEEP ? "24A446" : "macOS", gChecks);
     return 0;

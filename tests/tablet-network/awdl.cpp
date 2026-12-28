@@ -8,12 +8,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "WifiAwdlCore.h"
 
 #define XNU_TARGET_OS_IOS 1
 #undef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
 #define __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ 270000
 #include "target.inc"
+#include "WifiAwdlCore.h"
 static_assert(SHENG_TABLET_AWDL_27 == 1);
 #define SHENG_TABLET_WIFI_27 1
 #define SIOCSA80211 0x802869c8UL
@@ -50,6 +50,8 @@ static Failure fail;
 static int option=-1, locks, dataBlocks, objects, refs, registrations, allocated, asyncReleased, sends;
 static int inputPackets, outputPackets, tapsIn, tapsOut, coex, quiesces, configurations;
 static bool admin, enabled;
+static unsigned availability, lastAvailable, customSchedules;
+static const char *region = "CN";
 static const nw_wifi_awdl_events *callbacks;
 static uint8_t gMac[6]={2,0,0,0,0,1}, secondary[6];
 static bool PE_parse_boot_argn(const char *key, unsigned *v, size_t n) {
@@ -76,14 +78,17 @@ int nw_wifi_awdl_configure(int active,uint32_t,const uint8_t *mac) {
   assert(!memcmp(secondary,mac,6)); enabled=active; ++configurations; return 0;
 }
 void nw_wifi_awdl_status_get(nw_wifi_awdl_status *st) { *st={}; st->enabled=enabled; }
-void nw_wifi_awdl_sleep_quiesce() { enabled=false; ++quiesces; }
-int nw_wifi_awdl_set_chanseq(const uint16_t *,size_t) { return 0; }
+void nw_wifi_awdl_sleep_quiesce() {
+  enabled=false; ++quiesces;
+  if (callbacks) callbacks->bt_coex_changed(0);
+}
+int nw_wifi_awdl_set_chanseq(const uint16_t *,size_t) { ++customSchedules; return 0; }
 int nw_wifi_awdl_set_service_tlvs(const uint8_t *,size_t) { return 0; }
 int nw_wifi_awdl_tx_action(const uint8_t *,uint32_t,const uint8_t *,size_t) { return 0; }
 int nw_wifi_awdl_tx(const uint8_t *,size_t n) { assert(enabled && n>=14 && n<=1514); ++outputPackets; return 0; }
 int nw_wifi_bss_count() { return 0; }
 int nw_wifi_bss_get(int,nw_bss_info *) { return -1; }
-void nw_wifi_country_get(char cc[3]) { memcpy(cc,"XX",3); }
+void nw_wifi_country_get(char cc[3]) { memcpy(cc,region,3); }
 
 #define OSDeclareDefaultStructors(T)
 #define OSDefineMetaClassAndStructors(T,B)
@@ -152,7 +157,21 @@ struct ifreq { int ifr_mtu; };
 struct net_event_data { int if_family,if_unit; char if_name[16]; };
 struct kev_msg { uint32_t vendor_code,kev_class,kev_subclass,event_code; struct {size_t data_length; void *data_ptr;} dv[2]; };
 static int sheng_kev_post(kev_msg *m) { assert(m->kev_class==KEV_NETWORK_CLASS); return 0; }
-static int sheng_awdl_kev_post(kev_msg *m) { assert(m->kev_class==6); return 0; }
+static void checkAvailability(const void *data, size_t length, uint32_t active) {
+  assert(data && length==248 && active<=1);
+  uint32_t expected[62]={1u,active ? 0x20u : 0u,active};
+  assert(!memcmp(data,expected,sizeof expected));
+}
+static int sheng_awdl_kev_post(kev_msg *m) {
+  assert(m->kev_class==6);
+  if (m->event_code==55u) {
+    assert(m->dv[1].data_length==248 && m->dv[1].data_ptr);
+    memcpy(&lastAvailable,static_cast<const uint8_t *>(m->dv[1].data_ptr)+8,4);
+    checkAvailability(m->dv[1].data_ptr,m->dv[1].data_length,lastAvailable);
+    ++availability;
+  }
+  return 0;
+}
 struct sockaddr_dl { uint8_t sdl_len,sdl_family,sdl_type,sdl_alen; uint16_t sdl_index; uint8_t addr[6]; };
 #define LLADDR(p) ((p)->addr)
 struct sockaddr;
@@ -272,6 +291,7 @@ int main() {
     assert(registrations==1 && tabletAwdlReady() && gAwdlStarted && !gAwdlLink && !checkCaps());
     assert(gAwdlIf && gAwdlIf!=gIf && callbacks && !enabled && !configurations);
     assert(gAwdlIf->priv==0x3e0000 && !memcmp(secondary,gAwdlState->mac,6));
+    assert(availability==1 && !lastAvailable);
     auto *p2p=static_cast<IO80211P2PInterface *>(published);
     IOUserClient *raw=nullptr;
     assert(p2p->newUserClient(nullptr,&admin,0,nullptr,&raw)==kIOReturnNotPrivileged && !raw);
@@ -281,7 +301,7 @@ int main() {
     sheng_wifi_awdl_panel_power(0); sheng_wifi_awdl_panel_power(1);
     assert(syncRequest(1)==ENETDOWN && !enabled);
     sheng_wifi_awdl_radio_power(1);
-    assert(!enabled && !configurations);
+    assert(!enabled && !configurations && availability==2 && lastAvailable);
     assert(p2p->newUserClient(nullptr,&admin,1,nullptr,&raw)==kIOReturnUnsupported && !raw);
     assert(!p2p->newUserClient(nullptr,&admin,0,nullptr,&raw) && raw);
     auto *uc=static_cast<IO80211APIUserClient *>(raw);
@@ -310,6 +330,29 @@ int main() {
     sheng_ethernet_awdl_post_event(19,nullptr,0);
     const auto *event=static_cast<sheng_awdl_iouc_event_meta *>(ring->getBytesNoCopy());
     assert(cursor->write_offset==sizeof(*event) && sends==1 && event->event_code==19 && !strcmp(event->ifname,"awdl0"));
+    // A platform sleep with the station left powered must still suspend AWDL.
+    auto checkTransition=[&](unsigned on) {
+      uint32_t offset=cursor->write_offset;
+      unsigned before=availability;
+      sheng_wifi_awdl_platform_power(on);
+      sheng_wifi_awdl_platform_power(on);
+      assert(availability==before+1 && lastAvailable==on);
+      auto *base=static_cast<const uint8_t *>(ring->getBytesNoCopy());
+      unsigned seen=0;
+      while (offset<cursor->write_offset) {
+        sheng_awdl_iouc_event_meta meta;
+        memcpy(&meta,base+offset,sizeof meta);
+        offset+=sizeof meta;
+        if (meta.event_code==55u) {
+          assert(!strcmp(meta.ifname,"awdl0") && meta.padding==0);
+          checkAvailability(base+offset,meta.payload_length,on);
+          ++seen;
+        }
+        offset+=meta.payload_length+meta.padding;
+      }
+      assert(seen==1 && offset==cursor->write_offset);
+    };
+    checkTransition(0); checkTransition(1);
     std::vector<uint8_t> input(0x3c30);
     args.structureInput=input.data(); args.structureInputSize=input.size();
     auto set=[&](size_t pos,uint32_t val){memcpy(input.data()+pos,&val,4);};
@@ -317,6 +360,11 @@ int main() {
     assert(method(0)==kIOReturnBadArgument && !enabled);
     set(4,12); set(16,1);
     assert(!method(0) && enabled && gAwdlLink && configurations==1 && sends>1);
+    assert(!customSchedules && gAwdlState->chanseq[0]==6 && gAwdlState->chanseq[8]==6);
+    assert(gAwdlState->chanseq[2]==149 && gAwdlState->chanseq[10]==149);
+    region="DE";
+    sheng_awdl_refresh_country(gAwdlState,&kAwdlOps,nullptr);
+    assert(!customSchedules && gAwdlState->chanseq[0]==44 && gAwdlState->chanseq[10]==44);
     uint32_t role=0; args.structureOutput=&role; args.structureOutputSize=4;
     set(0,SIOCGA80211); set(4,0); set(0x3c08+16,SHENG_A80211_VIRTUAL_IF_ROLE); set(0x3c08+24,0);
     assert(!method(0) && role==SHENG_AWDL_VIRT_ROLE_AWDL);
@@ -344,18 +392,27 @@ int main() {
     assert(inputPackets==1 && tapsIn==1);
     callbacks->bt_coex_changed(1); assert(coex==1);
     callbacks->bt_coex_changed(0); assert(coex==0);
-    for(unsigned i=0;i<8;++i) {
+    callbacks->bt_coex_changed(1); assert(coex==1);
+    sheng_wifi_awdl_platform_power(0);
+    assert(!enabled && !coex && !gAwdlLink && !lastAvailable);
+    sheng_wifi_awdl_platform_power(1);
+    assert(!enabled && !coex && !gAwdlLink && lastAvailable);
+    region="CN";
+    for(unsigned i=0;i<16;++i) {
+      sheng_wifi_awdl_platform_power(!(i&8));
       sheng_wifi_awdl_radio_power(!(i&1));
       sheng_wifi_awdl_panel_power(!(i&2));
       ifnet_set_flags(gAwdlIf,(i&4)?0:IFF_UP,IFF_UP);
       assert(!params.ioctl(gAwdlIf,SIOCSIFFLAGS,nullptr));
       assert(syncRequest(1)==(i?ENETDOWN:0));
-      assert(enabled==!i && gAwdlLink==!i);
+      assert(enabled==!i && gAwdlLink==!i && lastAvailable==!i);
+      if (!i) assert(!customSchedules && gAwdlState->chanseq[0]==6);
       assert(gIf==&station && station.mtu==1500 && !station.priv);
     }
     callbacks->rx(frame,sizeof frame); callbacks->bt_coex_changed(1);
     assert(!coex && inputPackets==1 && tapsIn==1);
     assert(quiesces>0 && params.output(gAwdlIf,new Frame)==ENOBUFS);
+    sheng_wifi_awdl_platform_power(1);
     sheng_wifi_awdl_radio_power(1); sheng_wifi_awdl_panel_power(1);
     ifnet_set_flags(gAwdlIf,IFF_UP,IFF_UP);
     assert(!params.ioctl(gAwdlIf,SIOCSIFFLAGS,nullptr));
@@ -366,5 +423,5 @@ int main() {
     IOLockFree(gAwdlEventPipeLock); IOLockFree(gAwdlNodeLock); IOLockFree(gAwdlLock);
   }
   assert(!objects && !refs && !locks && !dataBlocks && !allocated);
-  puts("PASS tablet AWDL: opt-in, rollback, caller restrictions, event pipe, TX/RX, coexistence, power gates, station isolation");
+  puts("PASS tablet AWDL: opt-in, rollback, caller restrictions, 248-byte event 55 in KEV and IOUC, TX/RX, coexistence, 16 power states, station isolation");
 }

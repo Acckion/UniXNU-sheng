@@ -555,10 +555,12 @@ compile_cpp(hid_probe, OUT / 'HidInputProbe.o')
 input_objects = [hid_late, keyboard_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
     [SRC / (stem + '.o') for stem in ('TouchProbe', 'ButtonProbe', 'GeniSpi', 'NvtProtocol', 'NvtTouchCore', 'NvtFirmware')]
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
-# macOS native ALS IOHIDEventService (ShengAlsHidService.cpp): compiled with the same pinned public IOHIDFamily
-# headers as NativeHidInput/KeyboardCover and PAC-verified against scripts/hid-event-service-<BUILD>.json.
+# Native ALS IOHIDEventService (ShengAlsHidService.cpp): compiled with the same pinned public IOHIDFamily
+# headers as NativeHidInput/KeyboardCover. Verify against the exact target collection.
 ALS_HID_ABI_PATH = Path(__file__).resolve().with_name(f'hid-event-service-{BUILD}.json')
-HAS_ALS_HID = MACOS and ALS_HID_ABI_PATH.is_file()
+if not MACOS:
+    ALS_HID_ABI_PATH = Path(__file__).resolve().with_name('sheng_als_abi.py')
+HAS_ALS_HID = not MACOS or ALS_HID_ABI_PATH.is_file()
 if HAS_ALS_HID:
     ALS_HID_DIR = OUT / 'als-hid'
     ALS_HID_DIR.mkdir(exist_ok=True)
@@ -596,7 +598,14 @@ if HAS_ALS_HID:
         '};\n'
         '#endif\n'
     )
-    als_hid_abi = json.loads(ALS_HID_ABI_PATH.read_text())
+    if MACOS:
+        als_hid_abi = json.loads(ALS_HID_ABI_PATH.read_text())
+    else:
+        from kc_image import Image
+        import sheng_als_abi
+        donor = os.environ.get('UNIXNU_KERNELCACHE_DECOMPRESSED') or os.environ.get('UNIXNU_KERNELCACHE')
+        require(donor, 'set UNIXNU_KERNELCACHE_DECOMPRESSED to the J820AP kernelcache')
+        als_hid_abi = sheng_als_abi.fixture(Path(donor), Image)
     require(als_hid_abi['kernelcache_sha256'] == abi['kernelcache_sha256'], 'ALS HIDEventService fixture of the same collection')
     als_hid_slots = [(int(t, 16), int(d, 16)) for t, d in als_hid_abi['slots']]
     als_hid_pure = {i for i, (t, _) in enumerate(als_hid_slots) if t == PURE_TARGET}
@@ -612,6 +621,8 @@ if HAS_ALS_HID:
             als_hid_command.append(value)
         i += 1
     als_hid_command += ['-Oz', '-I', str(ROOT / 'kits/sheng'), '-I', str(ALS_HID_DIR / 'include')]
+    if not MACOS:
+        als_hid_command.append('-DSHENG_ALS_24A446=1')
     run(als_hid_command, cwd=r['directory'])
     als_hid_raw = (ALS_HID_DIR / 'ShengAlsHidService.o').read_bytes()
     als_hid_found = object_symbols(als_hid_raw)
@@ -774,8 +785,14 @@ board_objects.append(board_dir / 'Wn8030Firmware.o')
 # The audio DSP's firmware file reader goes through the VFS: BSD flags.
 compile_c(KITS / 'AdspFirmware.c', board_dir / 'AdspFirmware.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
 board_objects.append(board_dir / 'AdspFirmware.o')
-board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-ath12k-wifi.py', WIFI, board_dir / 'ath12k-wifi'],
-                                                                    text=True).splitlines() if line.startswith('OBJ ')]
+wifi_builder = ROOT / 'scripts/build-ath12k-wifi.py'
+wifi_out = board_dir / 'ath12k-wifi'
+wifi_cmd = ['python3', wifi_builder, WIFI, wifi_out]
+if tablet_discovery:
+    proto = drivers['stage'](WIFI, drivers['AWDL'], wifi_out / 'sheng')
+    tablet_sources += [wifi_builder, WIFI / drivers['AWDL'], proto, DEVICE / 'patches/tablet-awdl/cn-discovery.patch']
+    wifi_cmd.append('--tablet-awdl')
+board_objects += [Path(line.split(' ', 1)[1]) for line in run(wifi_cmd, text=True).splitlines() if line.startswith('OBJ ')]
 board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-qca-bluetooth.py', BLUETOOTH,
     board_dir / 'qca-bluetooth', '--tree', ROOT] + (['--tablet-discovery'] if tablet_discovery else []), text=True).splitlines() if line.startswith('OBJ ')]
 input_objects += board_objects
@@ -1280,8 +1297,8 @@ if MACOS:
                 KITS / 'SoftwareAesProbe.cpp', KITS / 'FairPlayIdentity.cpp', KITS / 'FairPlayIdentity.h',
                 KITS / 'ShengExternalDisplay.cpp',
                 Path(__file__).resolve().with_name(f'software-aes-{BUILD}.json')]
-    if HAS_ALS_HID:
-        sources += [KITS / 'ShengAlsHidCore.h', KITS / 'ShengAlsHidService.cpp', ALS_HID_ABI_PATH]
+if HAS_ALS_HID:
+    sources += [KITS / 'ShengAlsHidCore.h', KITS / 'ShengAlsHidService.cpp', ALS_HID_ABI_PATH]
 if keyboard_firmware is not None:
     sources += [keyboard_firmware]
 sources += [DEVICE / 'scripts' / name for name in ('prepare-sheng-stock-audio.py', 'sheng_stock_audio.py', 'sheng_cs35_firmware.py')]

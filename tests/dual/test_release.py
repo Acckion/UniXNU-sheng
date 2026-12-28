@@ -134,6 +134,9 @@ class Services(unittest.TestCase):
         self.assertLessEqual(set('adid akd jetpackassetd appstored appstorecomponentsd '
                                  'itunesstored mobile.installd securityd bird cloudd apsd'.split()), names)
         self.assertIn('networkd_privileged', service['ENDPOINTS']['nehelper'])
+        self.assertTrue({'bluetoothd', 'sharingd', 'sharing.airdropui', 'nearbyd', 'wifip2pd'} <= names)
+        self.assertIn('sharing.airdrop.service', service['ENDPOINTS']['sharingd'])
+        self.assertIn('sharing.airdropui.services', service['ENDPOINTS']['sharing.airdropui'])
 
     def test_incomplete_kernel(self):
         with self.assertRaisesRegex(ValueError, 'missing tablet policy'):
@@ -335,6 +338,32 @@ class ControlImage(unittest.TestCase):
                 compare(old, dict(new, kernel_args=now + ' ' + extra))
         with self.assertRaises(ValueError):
             compare(old, dict(new, kernel_args=now + ' ' * 1000))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] += '-bad'
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                compare(old, bad)
+
+    def test_r14_enables_awdl_and_preserves_board_controls(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_r13']
+        args = ('build-tag=dual-r13 epoch=8 buttons=1 sheng-tap-ms=175 log=1 '
+                'dpu-layers=2 audio=4 log-audio=1 usb=1 backlight=1 touch=4 '
+                'smp=1 als=2 dp=1 platform-sleep=1 adsp=2 '
+                'log-power=1 log-display=1 lite=0 gpu-addon=1 fb-half=2 dpu-ubwc=2 dpu-vblank=1 '
+                'awdl=0 board-clock=8 diag=0 log-sys=1')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r13')
+        now = args.replace('dual-r13', 'dual-r14').replace('awdl=0', 'awdl=1').replace('als=2', 'als=1')
+        new = dict(self.after, kernel_args=now, kernel_sha256='r14')
+        compare(old, new)
+        for anchor in ('awdl=1', 'als=1', 'adsp=2', 'dp=1', 'platform-sleep=1', 'usb=1'):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=now.replace(anchor, anchor[:-1] + '0')))
+        with self.assertRaises(ValueError):
+            compare(old, dict(new, kernel_args=now.replace('als=1', 'als=2')))
+        for extra in ('awdl=0', 'awdl=1', 'bt-awdl-coex=1', 'bt-pace=1', 'platform-sleep-psci=1',
+                      'qsh-ro=1', 'dp-uor=1', 'data-reset=2', ' ' * 1000):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=now + ' ' + extra))
         for name in self.fixed:
             bad = copy.deepcopy(new)
             bad['firmware_files'][name] += '-bad'
@@ -549,6 +578,45 @@ class Images(unittest.TestCase):
                 bad[self.audio]['acoustic-id'] = struct.pack('<Q', 2029)
             with self.subTest(change=change), self.assertRaises(ValueError):
                 pack['compare'](self.before, bad)
+
+    def test_tablet_product_is_non_unique_and_board_specific(self):
+        root, product = ('device-tree',), ('device-tree', 'product')
+        old = copy.deepcopy(self.after)
+        old[root] = {'model': b'iPad17,3\0', 'compatible': b'J820AP\0xiaomi,sheng\0qcom,sm8550\0'}
+        old[product]['model'] = b'J120AP\0'
+        sku = 'A3360'
+        new = copy.deepcopy(old)
+        new[self.chosen]['random-seed'] = bytes([0x69]) * 256
+        new[root].update({'model-number': sku.encode() + b'\0',
+                          'regulatory-model-number': sku.encode() + b'\0'})
+        new[product].update({'product-name': b'iPad Pro 13-inch (M5)\0', 'product-soc-name': b'Apple M5\0',
+                             'model': b'J820AP\0'})
+        summary = pack['compare'](old, new, sku)
+        self.assertEqual(summary['changed_properties'], sorted(pack['TABLET_DELTA'] + ['random-seed']))
+        for path, name in ((root, 'region-info'), (root, 'serial-number'), (root, 'model-number'),
+                           (root, 'regulatory-model-number'), (root, 'compatible'), (root, 'model'),
+                           (product, 'model'), (product, 'product-soc-name'), (product, 'product-name'), (self.chosen, 'unique-chip-id')):
+            bad = copy.deepcopy(new)
+            bad[path][name] = b'wrong\0'
+            with self.subTest(path=path, name=name), self.assertRaises(ValueError):
+                pack['compare'](old, bad, sku)
+        with self.assertRaises(ValueError):
+            pack['compare'](old, new)
+        with self.assertRaises(ValueError):
+            pack['compare'](old, new, 'not-a-model')
+
+    def test_pack_requires_public_m5_display_profile(self):
+        raw = {'root': {'string': {'model': 'iPad17,3', 'compatible': 'J820AP', 'model-number': 'A3360',
+                                    'regulatory-model-number': 'A3360'}},
+               'product': {'string': {'model': 'J820AP', 'product-name': 'iPad Pro 13-inch (M5)',
+                                      'product-soc-name': 'Apple M5'}}}
+        pack['check_tablet_model'](raw)
+        for node, values in raw.items():
+            for key in values['string']:
+                bad = copy.deepcopy(raw)
+                bad[node]['string'][key] = 'different'
+                with self.subTest(node=node, key=key), self.assertRaises(ValueError):
+                    pack['check_tablet_model'](bad)
 
     def test_private_adt(self):
         self.assertEqual(pack['compare'](self.before, self.after)['nodes'], 4)

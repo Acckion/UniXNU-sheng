@@ -1,0 +1,15 @@
+--- a/src/nw_awdl_proto.c
++++ b/src/nw_awdl_proto.c
+@@ -153,4 +153,5 @@
+   if (is_country_cn(proto->country_code)) {
+-    /* China (CN): idle 4 槽省电（6/149）；active 填满 15 个 5 GHz 槽 + slot 8 = ch 6。 */
+-    proto->idle_chanseq[0] = 149u;
++    /* 24A446 CN peers overlap on ch 6 at slots 0 and 8. Keep these
++     * schedules as regulatory defaults, not a custom channel sequence. */
++    proto->idle_chanseq[0] = 6u;
+     proto->idle_chanseq[2] = 149u;
+@@ -160,3 +161,3 @@
+     for (size_t i = 0u; i < NW_AWDL_CHANSEQ_LEN; ++i) {
+-      proto->active_chanseq[i] = (i == 8u) ? 6u : 149u;
++      proto->active_chanseq[i] = (i == 0u || i == 8u) ? 6u : 149u;
+     }

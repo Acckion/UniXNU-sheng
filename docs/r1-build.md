@@ -340,15 +340,76 @@ Include all nine historical controls in the final verification command.
 --reference-r9i "$R9I_MENU" "$R9_PAYLOAD" \
 --reference-r10 "$R10_MENU" "$R10_PAYLOAD" \
 --reference-r11 "$R11_MENU" "$R11_PAYLOAD" \
---reference-r12 "$R12_MENU" "$R12_PAYLOAD"
+--reference-r12 "$R12_MENU" "$R12_PAYLOAD" \
+--reference-r13 "$R13_MENU" "$R13_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11, R12 and R13.
+All 68 entries must match across R10, R11, R12, R13 and R14.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
-audio and USB paths. Keep the installed R12 readback locally for recovery.
+audio and USB paths. Keep the verified R13 readback locally for recovery.
+
+## R14 tablet integration
+
+### Model and installation
+
+The system and boot target stay on the original 24A446 iPad17,3 / J820AP profile.
+The 13-inch Wi-Fi model uses [A3360](https://support.apple.com/en-us/108043).
+The product name and chip label are `iPad Pro 13-inch (M5)` and `Apple M5`.
+These labels have no effect on CPU instructions, the SM8550 board, the GPU,
+the accessory descriptors or the physical SoC. The profile leaves per-device
+values, the region, keys, pairing, the data volume and the Android entry alone.
+A saved user-assigned device name is separate from a model name.
+
+Compare against the R13 menu and matching EFI payload. The expected ADT changes
+are the random seed and five public properties. The verifier checks every
+value, including the old product node's J120AP to J820AP correction. All 68
+runtime entries and both the OS and owner launch policy must match R13.
+
+### Ambient light and sleep
+
+R13 responded to shading, but the independent brightness loop could replace a
+manual setting. R14 removes that loop from the iPadOS 27 build. `als=1`
+publishes real QSH readings through an IOHIDEventService after the first valid
+sample. The system owns brightness. A missing client leaves manual controls
+available. The adapter uses the J820AP 24A446 collection, verifies the 219
+service slots and derives its bindings only for the pinned image.
+Check for ShengAlsHidService, new event counts, a CoreBrightness client and
+the Accessibility switch separately. Compare the slider and both channels
+with automatic brightness off and on, then lock and wake.
+
+R13 recorded two platform waits. The last one ended with the 15-second
+guard timer. The first cause cannot be reconstructed from the final row.
+R14 preserves the boot CPU WFI policy and exposes the last four waits in
+`IOPMrootDomain.ShengSleepHistory`. The history stores integer counts and
+timings. A blank screen alone does not demonstrate suspend.
+
+### Bluetooth and AirDrop
+
+R13 logged 45 inquiry commands with 45 replies and three result reports.
+The first result of the second search appeared about 26 seconds after its
+start. The ring could not establish whether the experimental scan limit
+engaged. R14 keeps the native scan timing and records the 24 discovery
+counters on both radio nodes and at the end of an existing system log sample
+when space permits. Reports can repeat. No peer names or addresses are added.
+
+`awdl=1` uses one station startup path. The 248-byte availability event for
+24A446 follows the [fuxi event layout](https://github.com/Mrioosts/UniXNU-fuxi/blob/6e24512/package/WifiAwdlCore.h#L209-L224)
+and [native BLE timing policy](https://github.com/Mrioosts/UniXNU-fuxi/blob/6e24512/package/BluetoothProbe.cpp#L472-L476)
+from Mrioosts/UniXNU-fuxi at 6e24512. The event code and sheng adapter retain
+BSD-2-Clause-Patent notices. The staged
+[Ath12kWifi aa9a1b0](https://github.com/UniXNU/Ath12kWifi/blob/aa9a1b0/src/nw_awdl_proto.c)
+update aligns the CN discovery slots while preserving country changes and
+explicit schedules. The existing transport mode remains selected. Platform
+sleep, station power, display and interface state have independent gates.
+
+The check includes the stock sharingd, AirDrop UI, wifip2pd, bluetoothd,
+BlueTool, nearbyd, devicesharingd and rapportd jobs. The system controls
+visibility and consent. Keep both endpoints awake for the first test.
+Check Wi-Fi, Bluetooth, awdl0, discovery, accepted transfer and Wi-Fi recovery
+individually. Successful linking alone cannot verify transfer.
 
 ## R13 hardware checks
 
@@ -456,7 +517,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R13 with a dual-r13 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R14 with a dual-r14 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

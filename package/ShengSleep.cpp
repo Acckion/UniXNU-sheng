@@ -86,6 +86,9 @@ volatile int32_t sheng_sleep_stats[8];
 // Published by the ipados27-dual root-domain patch. No board registration means no sleep.
 extern bool (*volatile sheng_tablet_sleep_ready)(void);
 extern volatile uint32_t native_legacy_panel_off;
+extern volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
+extern volatile int32_t native_backlight_pair[4] __attribute__((weak_import));
+extern volatile uint32_t native_backlight_bl_en[6] __attribute__((weak_import));
 extern volatile uint32_t native_usb_stats[54];
 bool qcom_ucsi_connection(uint32_t *, uint32_t *);
 bool sheng_buttons_sleep_ready(void);
@@ -158,6 +161,41 @@ volatile uint32_t *reg(uint32_t gpio, uint32_t offset) {
 void barrier() {__asm__ volatile("dsb sy" ::: "memory");}
 int lidClosed() {return !sheng_sleep_lid_wakes(*reg(SHENG_SLEEP_LID_GPIO, kIo));}
 
+#if SHENG_TABLET_SLEEP
+// ShengSleepHistory on IOPMrootDomain. Little-endian words, newest completed wait first.
+// Published only from thread context. No key timings, device identifiers or framebuffer data.
+struct SleepPanel {
+    uint32_t logicalOff, blankSubmissions;
+    int32_t dbvA, dbvB;  // -1 while unknown or in flight
+    uint32_t enableGate, enabledMask;  // a disabled gate cannot report a physical mask
+    int32_t writeFailures;
+};
+struct SleepRecord {
+    uint32_t entry, phase, reason, intid, accepted, milliseconds, ticks, spurious, masked, offFailures;
+    SleepPanel before, after;
+};
+struct SleepHistory {
+    uint32_t version, count;
+    SleepRecord records[4];
+};
+static_assert(sizeof(SleepHistory) == (2 + 4 * 24) * sizeof(uint32_t), "ShengSleepHistory layout");
+SleepHistory gHistory = {1, 0, {}};
+SleepPanel gBeforeWait;
+uint32_t gStartTicks, gStartSpurious, gStartMasked, gStartOffFailures;
+
+// Inspect only existing counters. The driver counts completed blank submissions at [8],
+// which does not prove that the DPU latched black or the panel stopped emitting light.
+SleepPanel panelSnapshot() {
+    const uint32_t gate = &native_backlight_bl_en ? native_backlight_bl_en[0] : ~0u;
+    return {__atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE),
+            &native_legacy_swapstat ? native_legacy_swapstat[8] : ~0u,
+            &native_backlight_pair ? native_backlight_pair[0] : -1,
+            &native_backlight_pair ? native_backlight_pair[1] : -1,
+            gate, gate == 1 ? native_backlight_bl_en[5] : ~0u,
+            &native_backlight_pair ? native_backlight_pair[3] : -1};
+}
+#endif
+
 void prepare() {
     gSource = ShengWakeNone;
     for (uint32_t i = 0; i < SHENG_SLEEP_GPIO_COUNT; ++i) gSaved[i] = sheng_sleep_pin_usable(i) ? *reg(i, kIntrCfg) : 0;
@@ -182,6 +220,14 @@ void prepare() {
     // otherwise clear latched edge status so only motion while asleep raises the summary.
     if (!pendingOpenWake && sheng_sleep_clear_lid_status(curLidClosed)) *reg(SHENG_SLEEP_LID_GPIO, kIntrStatus) = 0;
     barrier();
+#if SHENG_TABLET_SLEEP
+    // Last core, interrupts masked, before WFI. No IOKit, locks or new MMIO here.
+    gBeforeWait = panelSnapshot();
+    gStartTicks = armcpu_sleep_stats.ticks;
+    gStartSpurious = armcpu_sleep_stats.spurious;
+    gStartMasked = armcpu_sleep_stats.masked;
+    gStartOffFailures = armcpu_sleep_stats.cpu_off_failures;
+#endif
     sheng_sleep_stats[1] = sheng_sleep_stats[1] + 1;
 }
 
@@ -268,6 +314,23 @@ uint64_t counterMs(uint64_t ticks) {
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
     return hz >= 1000 ? ticks / (hz / 1000) : 0;
 }
+
+#if SHENG_TABLET_SLEEP
+void publishSleepHistory(IOPMrootDomain *root) {
+    // setProperty copies the record into OSData. Retain history if a publication fails.
+    if (root && !root->setProperty("ShengSleepHistory", &gHistory, sizeof gHistory))
+        IOLog("sheng sleep: history publication failed\n");
+}
+void recordSleep(IOPMrootDomain *root) {
+    const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
+    for (unsigned i = 3; i; --i) gHistory.records[i] = gHistory.records[i - 1];
+    gHistory.records[0] = {st.entries, st.phase, st.last_reason, st.last_intid, (uint32_t)gSource,
+                           (uint32_t)counterMs(st.asleep_ticks), st.ticks - gStartTicks, st.spurious - gStartSpurious,
+                           st.masked - gStartMasked, st.cpu_off_failures - gStartOffFailures, gBeforeWait, panelSnapshot()};
+    if (gHistory.count < 4) ++gHistory.count;
+    publishSleepHistory(root);
+}
+#endif
 
 IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_size_t) {
     IOPMrootDomain *root = IOService::getPMRootDomain();
@@ -375,6 +438,8 @@ IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_si
             IOLog("sheng sleep: resumed before CPU wait, sleeps %u, unarmed %u\n", st.entries, st.unarmed);
             break;
         }
+        // Resume workers were notified. A later post-wake frame may still be pending.
+        recordSleep(root);
 #endif
         // asleep_ticks are counter ticks (CNTFRQ), not the Mach timebase.
         IOLog("sheng sleep: woke by %s (intid %u) after %llu ms; sleeps %u, spurious %u, masked %u, ticks %u, unarmed %u, cpu_off failures "
@@ -437,6 +502,7 @@ void sleepThread(void *, wait_result_t) {
 #endif
     sheng_sleep_stats[0] = 2;
 #if SHENG_TABLET_SLEEP
+    publishSleepHistory(IOService::getPMRootDomain());
     __atomic_store_n(&sheng_tablet_sleep_ready, &tabletSleepReady, __ATOMIC_RELEASE);
     IOLog("sheng sleep: tablet WFI, timer %us, watchdog %us\n", deadline, gBoard.tick_s);
 #endif

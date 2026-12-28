@@ -2,10 +2,9 @@
 /* Opt-in SM8550 ADSP QSH Ambient Light Sensor (ALS) auto-brightness client over QRTR.
  * Controlled by boot-arg als=0|1|2 (default 0, completely disabled):
  *   als=0  disabled (zero QRTR port registration, zero ADSP traffic, servloc unchanged)
- *   als=1  observe-only (subscribes to ambient_light, logs lux & target nits, never writes backlight)
- *   als=2  closed-loop (drives AppleARMBacklight via sheng_backlight_set_als)
- * iPadOS 27 uses the board work loop for hysteresis, timed fades and user priority.
- * QSH reports on change, so convergence cannot depend on future indications.
+ *   als=1  observe ambient_light and report valid readings to the system on iPadOS 27
+ *   als=2  closed loop on legacy targets only. iPadOS 27 treats it as als=1.
+ * On iPadOS 27 only system brightness requests may control the display.
  *
  * iPadOS 27 only: qsh-ro=1 with als absent or zero subscribes to ambient_light
  * only when the existing DSP advertises svc 400. No sensor registry, FastRPC,
@@ -31,17 +30,15 @@
 /* [0] mode (0 off, 1 observe, 2 active, 3 QRTR-only diagnostic), [1] stage (0 idle, 1 hooked, 2 svc400 seen, 3 suid req sent,
  *     4 suid found, 5 enabled, 6 streaming, <0 error), [2] remote node, [3] remote port,
  * [4] rx indications, [5] parse errors, [6] samples accepted, [7] tx requests,
- * [8] last millilux, [9] filtered millinits (tablet: bounded target), [10] target nits, [11] accepted fades,
- * [12] suppressed samples (display off), [13] manual overrides, [14] display active, [15] tx errors. */
+ * [8] last millilux, [9..11] reserved on iPadOS 27 (legacy: filtered millinits, target nits and fades),
+ * [12] suppressed samples (display off), [13] positive system requests, [14] display active, [15] tx errors. */
 volatile int32_t native_als_stats[16];
 /* [0] qmi resp count, [1] last qmi resp (result<<16|error), [2] als_suid.low lo32,
  * [3] als_suid.high lo32, [4] last ind src_suid.low lo32, [5] suid mismatch count,
  * [6] total sub-events seen, [7] last error event code, [8..15] ring of last 8 msg_ids. */
 volatile uint32_t native_als_ev_stats[16];
 char native_als_pkt_log[640];
-#if SHENG_TABLET_ALS
-extern void sheng_backlight_cancel_als(void) __attribute__((weak_import));
-#else
+#if !SHENG_TABLET_ALS
 static uint32_t gAlsPktPos;
 static uint32_t gAlsPktCount;
 #endif
@@ -50,8 +47,10 @@ extern int PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_arg
 extern int sheng_qrtr_register_port(uint32_t service, uint32_t instance, uint32_t port, QcomQrtrReceive receive, void *context);
 extern int sheng_qrtr_send_data(uint32_t from_port, uint32_t node, uint32_t port, const uint8_t *data, uint32_t length);
 extern void sheng_qrtr_set_service_hook(QcomQrtrServiceEvent hook, void *context);
+#if !SHENG_TABLET_ALS
 extern void sheng_backlight_set_als(int32_t nits_16_16) __attribute__((weak_import));
 extern uint64_t sheng_als_now_ms(void) __attribute__((weak_import));
+#endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 extern int sheng_als_hid_active(void) __attribute__((weak_import));
 extern void sheng_als_hid_report_lux(uint32_t mlux) __attribute__((weak_import));
@@ -84,11 +83,28 @@ static ShengAlsState gAls;
 #if SHENG_TABLET_ALS
 enum { kQrtrOnly = 3 }; /* internal only, never accepted through als= */
 static uint32_t gAlsInstance;
+/* Upper word invalidates in-flight reports across screen/link transitions.
+ * Low word is millilux + 1. A real zero must not mean "sensor missing". */
+static uint64_t gAlsReading;
+extern void sheng_tablet_als_changed(void);
+uint32_t sheng_tablet_als_reading(void);
+uint32_t sheng_tablet_als_reading(void)
+{
+    return (uint32_t)__atomic_load_n(&gAlsReading, __ATOMIC_ACQUIRE);
+}
+
+static void clear_reading(void)
+{
+    uint64_t old = __atomic_load_n(&gAlsReading, __ATOMIC_ACQUIRE);
+    while (!__atomic_compare_exchange_n(&gAlsReading, &old, (old | 0xffffffffull) + 1ull,
+                                         0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    if ((uint32_t)old) sheng_tablet_als_changed();
+}
 void sheng_als_link_down(void);
 void sheng_als_link_down(void)
 {
     if (!gAls.mode || !gAls.svc_up) return;
-    if (gAls.mode == 2u && &sheng_backlight_cancel_als) sheng_backlight_cancel_als();
+    clear_reading();
     gAls.svc_up = gAls.suid_req_sent = gAls.has_suid = gAls.sensor_enabled = 0u;
     gAls.als_suid = (QshSuid){0};
     native_als_stats[1] = 1;
@@ -234,6 +250,7 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
     (void)from_port;
     if (!gAls.mode || !data || !length) return;
 #if SHENG_TABLET_ALS
+    uint64_t reading = __atomic_load_n(&gAlsReading, __ATOMIC_ACQUIRE);
     if (!gAls.svc_up || !gAls.suid_req_sent ||
         port != SHENG_ALS_CLIENT_PORT || node != gAls.remote_node || from_port != gAls.remote_port ||
         length < 7u || length != 7u + (uint32_t)qsh_rd16(data + 5) ||
@@ -247,7 +264,7 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
             native_als_ev_stats[1] = res_err;
 #if SHENG_TABLET_ALS
             if (res_err) {
-                if (gAls.mode == 2u && &sheng_backlight_cancel_als) sheng_backlight_cancel_als();
+                clear_reading();
                 gAls.suid_req_sent = gAls.sensor_enabled = 0u;
                 native_als_stats[1] = -6;
                 native_als_stats[8] = -1;
@@ -331,6 +348,7 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
          * Positive IEEE-754 values sort in unsigned order (100000.f below). */
         if (gAls.mode != kQrtrOnly && (!ev.accuracy || ev.data_bits[0] > 0x47c35000u)) {
             native_als_stats[5]++;
+            clear_reading();
             return;
         }
 #endif
@@ -343,16 +361,10 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         native_als_stats[6]++;
         native_als_stats[8] = (int32_t)mlux;
 #if SHENG_TABLET_ALS
-        if (gAls.mode == kQrtrOnly) return;
-        /* Keep a shaded panel readable, and reserve peak output for the
-         * manual slider. On this path only the work loop counts new fades. */
-        uint32_t mnits = sheng_als_curve_mnits(mlux);
-        if (mnits < 15000u) mnits = 15000u;
-        if (mnits > 300000u) mnits = 300000u;
-        native_als_stats[9] = (int32_t)mnits;
-        native_als_stats[10] = (int32_t)(mnits / 1000u);
-        if (gAls.mode == 2u && &sheng_backlight_set_als)
-            sheng_backlight_set_als((int32_t)(((uint64_t)mnits << 16) / 1000u));
+        const uint64_t next = (reading & 0xffffffff00000000ull) | (mlux + 1u);
+        if (gAls.mode == 1u && __atomic_compare_exchange_n(&gAlsReading, &reading, next,
+                0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) sheng_tablet_als_changed();
+        return; /* System policy owns brightness, even if no HID client is present. */
 #else
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (&sheng_als_hid_report_lux) sheng_als_hid_report_lux(mlux);
@@ -447,6 +459,9 @@ void sheng_als_notify_display(int active)
     if (!__atomic_load_n(&gAls.mode, __ATOMIC_ACQUIRE)) return;
     const uint32_t next = active ? 1u : 0u;
     __atomic_store_n(&gAls.display_active, next, __ATOMIC_RELEASE);
+#if SHENG_TABLET_ALS
+    if (!next) clear_reading();
+#endif
     native_als_stats[14] = (int32_t)next;
 }
 
@@ -460,9 +475,12 @@ void sheng_als_attach(void)
     if (observe) {
         /* A conflicting or invalid request must not select a DMA-backed mode. */
         mode = observe == 1u && !mode ? kQrtrOnly : 0u;
+    } else if (mode == 2u) {
+        mode = 1u; /* Older loader arguments cannot restore the panel writer. */
     } else if (mode > 2u) {
         mode = 0u;
     }
+    clear_reading();
 #else
     if (mode > 2u) mode = 0u;
 #endif

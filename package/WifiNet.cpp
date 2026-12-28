@@ -78,6 +78,7 @@ extern "C" void sheng_wifi_awdl_radio_power(int on) __attribute__((weak_import))
 #if SHENG_TABLET_WIFI_27
 extern "C" void sheng_wifi_awdl_start(const uint8_t mac[6]);
 extern "C" void sheng_wifi_awdl_interface_power(int on);
+extern "C" void sheng_wifi_awdl_platform_power(int on);
 #endif
 extern "C" void native_wifi_logf(int level, const char *fmt, ...);
 extern "C" int sheng_wifi_file(const char *name, const uint8_t **data, size_t *size);
@@ -1144,7 +1145,7 @@ volatile uint32_t sheng_wifi_sleep_stats[6];
 }
 static bool gSleepRadioOff;
 static bool gSleepM3;
-extern "C" void sheng_wifi_sleep_radio(int sleeping) {
+static void wifiSleepRadio(int sleeping) {
 #if SHENG_TABLET_WIFI_27
   if (!tabletStateLock) return;
   tabletDisplayPower(!sleeping);
@@ -1201,6 +1202,17 @@ extern "C" void sheng_wifi_sleep_radio(int sleeping) {
   if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(1);
   sheng_wifi_wake();
   sheng_wifi_sleep_stats[1] = sheng_wifi_sleep_stats[1] + 1;
+}
+extern "C" void sheng_wifi_sleep_radio(int sleeping) {
+#if SHENG_TABLET_WIFI_27
+  // Quiesce AWDL even when station power is retained across sleep.
+  if (sleeping) sheng_wifi_awdl_platform_power(0);
+#endif
+  wifiSleepRadio(sleeping);
+#if SHENG_TABLET_WIFI_27
+  // Both a cancelled sleep and a wake release only the platform gate.
+  if (!sleeping) sheng_wifi_awdl_platform_power(1);
+#endif
 }
 #if !SHENG_WIFI_ETHERNET
 

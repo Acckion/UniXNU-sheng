@@ -148,122 +148,27 @@ int main() {
     done(0); done(0); done(1); done(1);
     CHECK(native_backlight_stats[2] == 1330 && a.written == b.written);
 
-    // Active ALS uses the paired engines and their idle IRQ attach timer.
-    // Drive the production callbacks instead of guessing brightness from a
-    // request count. Complete every real two-byte transfer on both buses.
-    gBacklightInstance = &bl;
-    auto drain = [&](int32_t expected) {
-        for (unsigned i = 0; i < 2; ++i) {
-            auto &e = bl.engine[i];
-            if (geni_i2c_busy(&e.bus)) {done(i); done(i);}
-            CHECK(e.written == expected && !geni_i2c_busy(&e.bus));
-        }
-        CHECK(native_backlight_stats[2] == expected);
-    };
-    auto fire = [&](uint32_t ms) {
-        CHECK(gAlsScheduled == 1);
-        gMockNowMs += ms;
-        ShengBacklight::attachFired(&bl, &attach);
-        CHECK(!bl.irqMode && !gMockLockDepth);
-    };
-    auto step = [&](uint32_t ms) {
-        gMockNowMs += ms;
-        ShengBacklight::fadeStep(&bl, &fade);
-    };
-    auto manual = [&](uint32_t level) {
-        gRequest = (1ull << 63) | ((uint64_t)level << 16);
-        ShengBacklight::requestFired(&bl, nullptr);
-        drain((int32_t)level);
-    };
-    for (uint32_t nits = 1, prev = 0; nits <= 500; ++nits) {
-        const uint32_t level = ShengBacklight::alsLevel(nits << 16);
-        CHECK(level >= 892 && level <= 1878 && level >= prev);
-        prev = level;
+    // Even with live light reports and a pending B1 request the only timer
+    // scheduled by the observer is its read-only diagnostic publication.
+    IOTimerEventSource info{};
+    bl.alsInfo = &info;
+    const auto writes = a.bus.writes_started + b.bus.writes_started;
+    const auto fades = fade.msCalls;
+    gRequest = (1ull << 63) | (1330ull << 16);
+    native_als_stats[0] = 1;
+    native_als_stats[1] = 6;
+    for (int32_t mlux : {0, 271000, 29000, 271000, 3872000, 270000}) {
+        native_als_stats[8] = mlux;
+        ShengBacklight::alsInfoFired(&bl, &info);
+        CHECK(gRequest == ((1ull << 63) | (1330ull << 16)));
+        CHECK(bl.to == 1330 && bl.level == 1330 && bl.target == 1330);
+        CHECK(!attach.msCalls && fade.msCalls == fades && info.lastMs == 1000);
+        CHECK(a.bus.writes_started + b.bus.writes_started == writes);
     }
-    sheng_backlight_set_als(0);
-    sheng_backlight_set_als(-1);
-    CHECK(!gAlsScheduled);
-    sheng_backlight_set_als(15 << 16);
-    sheng_backlight_set_als(140 << 16);
-    CHECK(attach.msCalls == 1 && attach.lastMs == 350 && !gRequest && !native_als_stats[11]);
-    fire(350);
-    CHECK(bl.to == 1627 && bl.level == 1330 && native_als_stats[11] == 1);
-    step(225);
-    CHECK(bl.level > 1330 && bl.level < 1627);
-    drain((int32_t)bl.level);
-    step(225);
-    drain(1627);
-    sheng_backlight_set_als(142 << 16);
-    fire(350);
-    CHECK(native_als_stats[11] == 1 && !gAlsScheduled);
-    sheng_backlight_set_als(15 << 16);
-    fire(350);
-    CHECK(bl.to == 892 && native_backlight_request[1] == 950);
-    step(950);
-    drain(892);
-
-    // A queued manual request wins both orders. Continuing ambient jitter
-    // must not reset a manual level, even after the pause has expired.
-    sheng_backlight_set_als(300 << 16);
-    gRequest = (1ull << 63) | (1200ull << 16);
-    fire(350);
-    CHECK(bl.to == 892 && gRequest == ((1ull << 63) | (1200ull << 16)));
     ShengBacklight::requestFired(&bl, nullptr);
-    drain(1200);
-    sheng_backlight_set_als(15 << 16);
-    fire(15000);
-    CHECK(bl.to == 1200 && !gAlsScheduled);
-    sheng_backlight_set_als(300 << 16);
-    manual(1288);
-    fire(350);
-    CHECK(bl.to == 1288 && !gAlsScheduled);
-    sheng_backlight_set_als(240 << 16);
-    fire(350);
-    CHECK(bl.to == 1288 && gAlsScheduled && attach.lastMs == 500);
-    fire(12000);
-    CHECK(bl.to == 1805 && native_als_stats[11] == 3);
-    step(450);
-    drain(1805);
-
-    // Do not turn on at zero brightness, on a stale sample after link
-    // loss, during a blank frame, or before the new frame is confirmed.
-    manual(0);
-    sheng_backlight_set_als(80 << 16);
-    fire(13000);
-    CHECK(bl.to == 0 && !bl.target);
-    manual(1120);
-    sheng_backlight_set_als(80 << 16);
-    sheng_backlight_cancel_als();
-    fire(2000);
-    CHECK(bl.to == 1120);
-    sheng_backlight_set_als(300 << 16);
-    fire(350);
-    step(225);
-    const auto mid = bl.level;
-    CHECK(mid > 1120 && mid < 1878);
-    drain((int32_t)mid);
-    sheng_backlight_display(false);
-    ShengBacklight::lidFired(&bl, &lid);
-    drain(0);
-    step(225);
-    CHECK(bl.level == mid && bl.to == mid && !bl.target);
-    sheng_backlight_set_als(15 << 16);
-    fire(350);
-    sheng_backlight_display(true);
-    sheng_backlight_set_als(300 << 16);
-    fire(350);
-    CHECK(gWaitingForFrame && !bl.target && bl.level == mid);
-    gMockNowMs += 251;
-    ShengBacklight::wakeFired(&bl, &wake);
-    drain((int32_t)mid);
-    sheng_backlight_set_als(300 << 16);
-    fire(350);
-    step(450);
-    drain(1878);
-    CHECK(native_als_stats[11] == 5 && !gAlsScheduled);
-    manual(1330);
-    gBacklightInstance = nullptr;
-    puts("PASS automatic DBV bounds, B1 priority, single-report convergence, blank/wake and link loss");
+    CHECK(!gRequest && bl.level == 1330 && !native_als_stats[11]);
+    bl.alsInfo = nullptr;
+    puts("PASS tablet ALS diagnostics cannot replace B1 requests or start fades");
 
     // Force a failing optional BL_EN post-write. Each retry completes both
     // brightness bytes, so resetting the budget at MSB would loop forever.

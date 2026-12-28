@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R14** uses the [13-inch M5 Wi-Fi display profile, system light sensor and AWDL](docs/r1-build.md#r14-tablet-integration). The driver reports light samples and leaves brightness to iPadOS. The boot menu still defaults to iPadOS after five seconds. Check automatic brightness, Bluetooth discovery and AirDrop separately on hardware.
+
 **R13** adds [Bluetooth discovery pacing, ambient brightness, USB-C display detection and guarded suspend](docs/r1-build.md#r13-hardware-checks). Display output and boot-core power collapse are outside this build. The menu still defaults to iPadOS after five seconds.
 
 **R12** restored USB enumeration and trusted reconnection in device testing. AirPods paired in pairing mode. One USB reboot stalled. [Board service policy](docs/r1-build.md#r12-usb-comparison) keeps A2 unavailable. Select Android with volume up and power.

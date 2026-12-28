@@ -28,6 +28,9 @@ extern "C" IOService *native_hid_power_key_allocate(void) __attribute__((weak_im
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 extern "C" void sheng_als_hid_static_init(void) __asm__("__GLOBAL__sub_I_ShengAlsHidService.cpp") __attribute__((weak_import));
 extern "C" IOService *sheng_als_hid_allocate(void) __attribute__((weak_import));
+#elif SHENG_TABLET_KEY_PATH
+extern "C" void sheng_als_hid_static_init(void) __asm__("__GLOBAL__sub_I_ShengAlsHidService.cpp");
+extern "C" void sheng_tablet_als_prepare(IOService *);
 #endif
 #if SHENG_TABLET_KEY_PATH
 namespace {
@@ -345,6 +348,18 @@ void native_hid_input_probe(void) {
                         OSSafeReleaseNULL(als);
                     }
                 }
+            }
+        }
+#elif SHENG_TABLET_KEY_PATH
+        // Register the class with the existing input stack. An actual QSH
+        // sample gates the service itself. No virtual ALS or extra button HID.
+        unsigned alsMode = 0, qrtrOnly = 0;
+        PE_parse_boot_argn("qsh-ro", &qrtrOnly, sizeof qrtrOnly);
+        if (resource && native_hid_class_sizes[2] == 200 && !qrtrOnly &&
+            PE_parse_boot_argn("als", &alsMode, sizeof alsMode) && alsMode == 1) {
+            if (void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name)) {
+                sheng_als_hid_static_init();
+                if (!OSMetaClass::postModLoad(handle)) sheng_tablet_als_prepare(resource);
             }
         }
 #endif
