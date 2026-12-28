@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <mach/mach_time.h>
 #include <os/log.h>
+#include <notify.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,6 +24,30 @@ static bool denied, badMagic, fakePage;
 static unsigned reads, opens, closes, probes, sleepCalls, metalCalls, reports, bootRecords;
 static unsigned checkedPaths;
 static bool incomplete;
+static char usb[112];
+static bool failState, ready;
+static unsigned registered, cancelled;
+static uint32_t mockRegister(const char *name, int *token) {
+    assert(!strcmp(name, "com.apple.mobile.lockdown") && *token == -1);
+    if (denied) return 1;
+    ++registered;
+    *token = 7;
+    return NOTIFY_STATUS_OK;
+}
+static uint32_t mockGetState(int token, uint64_t *value) {
+    assert(token == 7);
+    if (failState) return 1;
+    *value = ready ? 42 : 0;
+    return NOTIFY_STATUS_OK;
+}
+static uint32_t mockCancel(int token) {
+    assert(token == 7);
+    ++cancelled;
+    return NOTIFY_STATUS_OK;
+}
+#define notify_register_check mockRegister
+#define notify_get_state mockGetState
+#define notify_cancel mockCancel
 static char layout[192];
 static int mockStat(const char *path, struct stat *s) {
     assert(checkedPaths < 8);
@@ -39,6 +64,7 @@ static int mockStat(const char *path, struct stat *s) {
 }
 static void mockRecord(const char *text) {
     ++bootRecords;
+    if (!strncmp(text,"usb-discovery-v1",16)) snprintf(usb,sizeof(usb),"%s",text);
     if (!strncmp(text, "layout-v1", 9)) snprintf(layout, sizeof(layout), "%s", text);
 }
 static int mockOpen(const char *file, int flags) {
@@ -125,7 +151,8 @@ static int invoke(int argc, char *argv[]) {
     reads = opens = closes = probes = sleepCalls = metalCalls = reports = bootRecords = 0;
     gPass = gSkip = gFail = 0;
     checkedPaths = 0;
-    layout[0] = 0;
+    layout[0] = usb[0] = 0;
+    registered = cancelled = 0;
     return selfcheckMain(argc, argv);
 }
 
@@ -133,17 +160,25 @@ int main(void) {
     char *boot[] = {"sheng-selfcheck", "--boot", "--benchmark"};
     char *manual[] = {"sheng-selfcheck", "--benchmark"};
     assert(invoke(2, boot) == 0 && !gFail && !gSkip);
-    assert(gPass == 12 && probes == 7 && reports == 2 && sleepCalls == 1 && !metalCalls);
-    assert(bootRecords == 14 && opens == 1 && closes == 1 && reads == 1);
+    assert(gPass == 12 && probes == 9 && reports == 2 && sleepCalls == 1 && !metalCalls);
+    assert(bootRecords == 15 && opens == 1 && closes == 1 && reads == 1);
     assert(checkedPaths == 8 && !strcmp(layout, "layout-v1 visible=ff missing=00 denied=00 other=00"));
+    assert(registered == 1 && cancelled == 1 && !strcmp(usb, "usb-discovery-v1 ready=no family=1 board=1"));
+    ready = true;
     incomplete = true;
     assert(invoke(2, boot) == 0 && gPass == 12 && !gFail);
     assert(checkedPaths == 8 && !strcmp(layout, "layout-v1 visible=74 missing=01 denied=08 other=82"));
+    assert(registered == 1 && cancelled == 1 && !strcmp(usb, "usb-discovery-v1 ready=yes family=1 board=1"));
+    failState = true;
+    assert(invoke(2, boot) == 0 && registered == 1 && cancelled == 1);
+    assert(!strcmp(usb, "usb-discovery-v1 ready=unknown family=1 board=1"));
+    failState = false;
     incomplete = false;
     denied = true;
     assert(invoke(2, boot) == 0 && gPass == 1 && gSkip == 11 && !gFail);
     assert(checkedPaths == 8 && !strcmp(layout, "layout-v1 visible=00 missing=00 denied=ff other=00"));
     assert(opens == 2 && !reads && !closes && !metalCalls);
+    assert(!registered && !cancelled && !strcmp(usb, "usb-discovery-v1 ready=unknown family=0 board=0"));
     denied = false;
     badMagic = true;
     assert(invoke(2, boot) == 1 && gFail == 1 && reads == 2 && closes == 2);
@@ -154,6 +189,7 @@ int main(void) {
     assert(invoke(3, boot) == 64 && !opens && !probes && !metalCalls);
     assert(invoke(1, manual) == 0 && !sleepCalls && !bootRecords && !metalCalls);
     assert(invoke(2, manual) == 0 && !sleepCalls && !bootRecords && metalCalls == 1);
+    assert(!registered && !cancelled && !usb[0]);
     uint8_t header[16] = "NMAIRPK1";
     assert(!hasPackHeader(header, 4096));
     header[8] = 1;

@@ -205,6 +205,16 @@ for i in range(BASE, len(slots)):
 header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance_size"]},"Actual original instance extent");\n'
 (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
+DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or (ROOT / 'kits/sheng').resolve().parent)
+tablet_sources = []
+if not MACOS and BUILD == '24A446':
+    import runpy
+    from kernel_target import check_object
+    adapter = DEVICE / 'scripts/sheng_tablet_drivers.py'
+    drivers = runpy.run_path(str(adapter))
+    display_copy = drivers['recompile_display'](ROOT, OUT, check_object)
+    tablet_sources += [adapter, display_copy, DEVICE / 'patches/tablet-display/logical-blank.patch']
+
 
 
 
@@ -432,7 +442,6 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
      gop / 'NativeGOPPresenter.o', gop_late])
 # Keyboard, buttons and touch, the iPadOS 17 drivers: their source-API objects (public IOHIDFamily headers, so every IOHIDDevice
 # virtual keeps its real name and pointer-authentication discriminator), linked against the original IOHIDDevice of this fileset.
-DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or (ROOT / 'kits/sheng').resolve().parent)
 # The UniXNU checkout's copy: it reads the OS profile next to it.
 # The HID source is the tree's refer link (a clean pinned clone of the feed), not a hand-placed copy.
 print(run(['python3', ROOT / 'scripts/build-sheng-source-drivers.py', '--tree', ROOT, '--device', DEVICE], text=True), end='')
@@ -699,7 +708,10 @@ if USE_NATIVE_IOA2_AUDIO:
     IOA2_OUT = board_dir / 'native-ioa2-audio'
     IOA2_OUT.mkdir(parents=True, exist_ok=True)
     compile_c(IOA2 / 'src/NativeIOA2Core.c', IOA2_OUT / 'NativeIOA2Core.o', extra=('-Oz', '-I', str(IOA2 / 'include')))
-    compile_cpp_asm(IOA2 / 'src/NativeIOA2Audio.cpp', IOA2_OUT / 'NativeIOA2Audio.raw.s', ('-Oz', '-I', str(IOA2 / 'include')))
+    audio_copy = drivers['stage'](IOA2, drivers['AUDIO'], IOA2_OUT / 'sheng')
+    tablet_sources += [audio_copy, DEVICE / 'patches/tablet-audio/mono-route.patch']
+    compile_cpp_asm(audio_copy, IOA2_OUT / 'NativeIOA2Audio.raw.s',
+                    ('-Oz', '-I', str(IOA2 / 'include'), '-iquote', str(IOA2 / 'src')))
     patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py',
                  '--in', IOA2_OUT / 'NativeIOA2Audio.raw.s', '--out', IOA2_OUT / 'NativeIOA2Audio.s']
     import sheng_ioa2
@@ -1200,7 +1212,7 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o', OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
      OUT / 'KeyStoreProbe.o', keyevents_late, *input_objects])
-sources = [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
+sources = tablet_sources + [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
            ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
            ROOT / 'drivers/GopFramebuffer/NativeDpuBackend.h',
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ROOT / 'drivers/GopFramebuffer/NativeLatchSchedule.h',

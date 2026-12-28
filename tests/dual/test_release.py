@@ -271,6 +271,40 @@ class ControlImage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(old, bad)
 
+    def test_r10_control(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_r9i']
+        args = ('build-tag=dual-r9 epoch=8 buttons=1 sheng-tap-ms=175 log=1 '
+                'dpu-layers=2 audio=4 log-audio=1 usb=1 backlight=1 touch=4 '
+                'log-power=1 log-display=1 lite=0 gpu-addon=1 fb-half=2 dpu-ubwc=2 dpu-vblank=1')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r9')
+        new = dict(self.after, kernel_args=args.replace('dual-r9', 'dual-r10'), kernel_sha256='r10')
+        for name in self.fixed[1:3]:
+            new['firmware_files'][name] += 'probe'
+        compare(old, new)
+        for opt in args.split()[1:]:
+            with self.subTest(opt=opt), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'].replace(opt, '')))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] = old['firmware_files'][name] if name in self.fixed[1:3] else 'drift'
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                compare(old, bad)
+
+    def test_only_selfcheck_changes(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_probe']
+        probe = 'wifi-bin/sheng-selfcheck'
+        original = {str(i): (0o644, b'asset') for i in range(67)}
+        original[probe] = (0o755, b'original')
+        new = dict(original)
+        new[probe] = (0o755, b'usb-discovery-v1 ready=%s')
+        self.assertEqual(compare(original, new), probe)
+        for changes in ({probe: (0o644, new[probe][1])}, {probe: (0o755, b'not probe')},
+                        {'1': (0o755, b'asset')}, {'2': (0o644, b'new')}, {'extra': (0o644, b'')}):
+            with self.assertRaises(ValueError):
+                compare(original, new | changes)
+        with self.assertRaises(ValueError):
+            compare(new, original)
+
     def test_usb_role_source_guard(self):
         adapt = runpy.run_path(str(SCRIPTS / 'sheng_usb_ready.py'))['adapt']
         mock = ('#include "OriginalUsbXdciABI.h"\nvoid roleThread(void *, wait_result_t) {\n'

@@ -62,7 +62,7 @@ python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --i
 ```sh
 python3 scripts/pack-sheng-dual.py --unixnu "$U" --device "$D" --prelink "$OUT/prelink.json" \
   --runtime "$OUT/runtime" --runtime-check "$OUT/runtime-check.json" --uefi "$UEFI" \
-  --previous "$PREVIOUS" --boot-log --early-log --out "$OUT/efi"
+  --previous "$PREVIOUS" --boot-log --out "$OUT/efi"
 python3 tools/dual-menu/menu.py runtime --kshim "$KSHIM" --deps "$DEPS" --toolchain "$ARM_BIN" \
   --out "$OUT/selector.bin"
 FAT="$OUT/efi/payload/payload.img"
@@ -225,6 +225,61 @@ changes and 260 retries with no controller power-on. The Mac did not see
 an iPad interface. These observations supersede any inference of working
 hardware from the offline checks. See [driver notes](fuxi-port.md#r9i-observations).
 
+## R10 driver comparison
+
+The installed R9I confirmed the five-second iPadOS default. A physical press
+reached backboardd during two consecutive display waits of about five
+seconds. The old driver accepted the first black fill and the test
+reproduced a stuck queue with a second black fill. The device trace lacks
+the frame types needed to confirm this sequence. The sheng hook accepts a
+logical blank only after the hardware fill succeeded, with mode zero,
+active clocks and no real standby or sleep transition. The real standby
+worker retains control of physical power transitions. The host replay uses
+the same synchronization fix in both test harnesses. It releases the spin
+callback only after the PM thread exits and the wake worker is idle.
+
+The audio server discovered the speaker and the mic but the virtual device
+used a null endpoint. The last observed input setup was stream creation.
+The R10 tablet path advertises the connected mono internal input with a
+fixed source. It leaves the eight-channel speaker mapping and level limit
+unchanged. The two audio-path rows record entry and exit counts and result
+codes for the individual endpoints. A visible slider, audible playback and
+working hardware keys each need a separate check.
+
+The R9I cable state changed without USB enumeration. An early power request
+returned 8 on every retry. R10 waits for controller matching, PM and a
+descriptor property. It can request ordinary service registration once per
+attachment if the controller is still absent after the grace period and
+the provider is ready. It records service visibility and a boolean system
+notification state. Neither proves that a cable peer is trusted. No pairing
+record or device identity is read by this probe.
+
+For the matched comparison add the following to the runtime build command
+using the exact private R9I runtime and its independently verified receipt.
+The GPU bundle and the signed Wi-Fi program come from those verified bytes.
+A standalone source rebuild does not guarantee an identical binary.
+
+```sh
+--hardware-runtime "$R9I_RUNTIME" "$R9I_RUNTIME_CHECK"
+```
+
+Include all six historical controls in the final verification command.
+
+```sh
+--reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
+--reference-r5 "$R5_MENU" "$R5_PAYLOAD" \
+--reference-r6 "$R6_MENU" "$R6_PAYLOAD" \
+--reference-r7 "$R7_MENU" "$R7_PAYLOAD" \
+--reference-r8 "$R8_MENU" "$R8_PAYLOAD" \
+--reference-r9i "$R9I_MENU" "$R9_PAYLOAD"
+```
+
+The R9I control uses the R9 payload. Decode both archives from the actual
+menus. Only the signed self-check program may differ among the 68 entries.
+The verifier also rebuilds the trust module list, compares the stock
+kernel, verifies the Data seed and checks the candidate for the new display,
+audio and USB paths. Retain the installed R9I readback locally for recovery.
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
@@ -252,7 +307,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R9I with a dual-r9 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R10 with a dual-r10 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

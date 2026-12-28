@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <mach/mach_time.h>
 #include <os/log.h>
+#include <notify.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -174,6 +175,23 @@ static void checkServices(void) {
     logLine("layout-v1 visible=%02x missing=%02x denied=%02x other=%02x", visible, missing, denied, other);
 }
 
+// Observe the same availability flag the 24A446 configd plugin waits for.
+// Readiness is not trust, pairing, or permission to share any data. The
+// mobile service may be denied access. Do not print raw notification data,
+// device fields or service handles, and never post or modify notifications.
+static void checkUsbDiscovery(void) {
+    int token = -1;
+    uint64_t state = 0;
+    const char *ready = "unknown";
+    if (notify_register_check("com.apple.mobile.lockdown", &token) == NOTIFY_STATUS_OK) {
+        if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) ready = state ? "yes" : "no";
+        (void)notify_cancel(token);
+    }
+    const bool family = hasClass("IOUSBDeviceController");
+    const bool board = hasClass("QcomDwc3Xdci");
+    logLine("usb-discovery-v1 ready=%s family=%u board=%u", ready, (unsigned)family, (unsigned)board);
+}
+
 static void checkTouch(void) {
     observe("digitizer", hasMatch(IOServiceMatching("NativeHidInput"),
                                  @{@"DisplayIntegrated": @YES, @"DigitizerCollectionDispatch": @YES}));
@@ -237,6 +255,7 @@ int main(int argc, char **argv) {
         checkRam();
         checkUfs();
         checkServices();
+        if (gBoot) checkUsbDiscovery();
         checkTouch();
         checkButtons();
         checkDisplay();

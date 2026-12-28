@@ -373,6 +373,7 @@ extern volatile uint32_t native_ufs_dpu_check[8] __attribute__((weak_import));
 extern uint32_t native_ufs_dpu_live(unsigned reg) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern void sheng_ioa2_report(uint32_t [6]) __attribute__((weak_import));
+extern volatile uint32_t sheng_ioa2_path[2][5] __attribute__((weak_import));
 extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
 extern volatile int32_t native_adsp_audio[8] __attribute__((weak_import));
@@ -2435,6 +2436,18 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
       snprintf(row, sizeof row, "[audio-ioa2] rc=%d published=%u running=%u volume=%u starts=%u route=%u",
                (int)s[0], s[1], s[2], s[3], s[4], s[5]);
       at = put(out, at, cap, row, sizeof row);
+    }
+    if (&sheng_ioa2_path) {
+      for (unsigned i = 0; i < 2; ++i) {
+        volatile uint32_t *p = sheng_ioa2_path[i];
+        const uint32_t exits = __atomic_load_n(&p[2], __ATOMIC_ACQUIRE);
+        const uint32_t calls = __atomic_load_n(&p[1], __ATOMIC_RELAXED);
+        const uint32_t flags = __atomic_load_n(&p[0], __ATOMIC_RELAXED);
+        if (!flags && !calls && !exits) continue;
+        snprintf(row, sizeof row, "[audio-path] ep=%u flags=0x%x ctrl=%u/%u phase=%u rc=0x%x", i, flags, calls, exits,
+                 __atomic_load_n(&p[3], __ATOMIC_RELAXED), __atomic_load_n(&p[4], __ATOMIC_RELAXED));
+        at = put(out, at, cap, row, sizeof row);
+      }
     }
     snprintf(row, sizeof row, boot_log_dc_fmt_20,
              native_audio_stats[0], native_audio_stats[1], native_audio_stats[2], native_audio_stats[3], native_audio_stats[4], native_audio_stats[5],

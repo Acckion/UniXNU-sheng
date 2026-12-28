@@ -1020,6 +1020,23 @@ extern "C" int sheng_display_standby_control(int set, int value) {
 // Invalidate the battery's display-only voltage sample even if an entire
 // off/on cycle falls between refreshes or the physical standby worker is off.
 extern "C" { uint32_t sheng_battery_panel_epoch; }
+
+// Called only after the DPU accepted a real black fill. A mode-0 blank
+// changes the logical panel state without requesting a physical transition.
+// Read the runtime mode under the same lock as standby_control and the worker.
+extern "C" bool sheng_display_note_logical_blank(void) {
+    StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
+    if (!st || !st->lock) return false;
+    IOLockLock(st->lock);
+    const bool logical = st->active && st->mode == SHENG_DISP_MODE_OFF &&
+        st->state == SHENG_DISP_STATE_AWAKE && !st->inSystemSleep && !st->clocksGated &&
+        !st->wantOff && __atomic_load_n(&gStandbyWaitNeeded, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&gMmioReady, __ATOMIC_ACQUIRE) != 0u;
+    if (logical) __atomic_add_fetch(&sheng_battery_panel_epoch, 1u, __ATOMIC_RELEASE);
+    IOLockUnlock(st->lock);
+    return logical;
+}
 #endif
 
 extern "C" void sheng_display_standby_notify(bool off) {

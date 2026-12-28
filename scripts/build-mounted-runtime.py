@@ -24,6 +24,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     for name in ("status", "tree", "os-root", "ipsw-cache", "seed", "out"):
         ap.add_argument("--" + name, type=Path, required=True)
+    ap.add_argument("--hardware-runtime", nargs=2, type=Path, metavar=("RUNTIME", "CHECK"),
+                    help="reuse only the verified display plugin and Wi-Fi program from the control build")
     args = ap.parse_args()
     os.umask(0o077)
     tree = args.tree.resolve(strict=True)
@@ -47,6 +49,14 @@ def main():
                    bluetooth_component=str((HERE.parent / "drivers/QcaBluetooth").resolve(strict=True)),
                    gpu_addon_enabled=True, gpu_addon=None, trust_cache=None,
                    trust_modules=original, page_size=16384)
+    if args.hardware_runtime:
+        base, receipt = (item.resolve(strict=True) for item in args.hardware_runtime)
+        control = json.loads(receipt.read_text())
+        check(control["build"] == "24A446" and control["files"] == 68
+              and control["verified_executables"] == 8 and control["exact_apple_modules"] == 3
+              and control["seed_sha256"] == digest(Path(request["data_ramdisk"])),
+              "expected verified control runtime for this build and seed")
+        request["hardware_runtime"] = {"root": str(base), "sha256": control["addon_sha256"]}
     validate(request)
     out.mkdir(parents=True)
     path = out / "request.json"

@@ -1,0 +1,62 @@
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -346,6 +346,14 @@
+ extern "C" {volatile uint32_t native_legacy_panel_off=0;}
+ extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
+ static bool gPanelBlanked=false;
++#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
++    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
++    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
++    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
++    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
++#define SHENG_IPADOS27_LOGICAL_BLANK 1
++extern "C" bool sheng_display_note_logical_blank(void) __attribute__((weak_import));
++#endif
+ extern "C" void sheng_display_standby_notify(bool off) __attribute__((weak_import));
+ extern "C" bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
+ extern "C" bool sheng_display_standby_wait_awake(void) __attribute__((weak_import));
+@@ -3312,6 +3320,14 @@
+     }
+     void notifyStandbyIfStillBlanked(const OriginalLegacySwapRequest *completedBlank) {
+         if(panelPowerOff || (__atomic_load_n(&gPanelBlanked,__ATOMIC_ACQUIRE) && !queueHasNonBlankAfter(completedBlank))) {
++#if defined(SHENG_IPADOS27_LOGICAL_BLANK)
++            // A confirmed black fill in sheng's mode 0 leaves the DPU powered.
++            // Keep the logical panel-off indication, but do not close the hardware
++            // gate before the next black frame. PM-off retains its full protocol.
++            if(!panelPowerOff && !standbyRequested && ml && backendActive && directBoot &&
++               !standbyHardwareBarriersActive() && &sheng_display_note_logical_blank &&
++               displayMmioReady() && sheng_display_note_logical_blank())return;
++#endif
+             standbyRequested=true;
+             displayAwakeConfirmed=false;
+             notifyStandbyLocked(true);
+@@ -4480,7 +4496,14 @@
+                 }
+                 if(snapshotPin.deferFallbackKickIfActive())return true;
+                 if(hasActiveGpuPresenter())return true;
++#if defined(SHENG_IPADOS27_LOGICAL_BLANK)
++                // A second black frame can be at the queue head while a later
++                // content swap reopens the logical gate. Only the real off-gate
++                // wake worker can confirm MMIO after a physical PM transition.
++                if(!directBoot || (backendActive && !displayMmioReady())) {
++#else
+                 if(!directBoot) {
++#endif
+                     const WakeStatus ws=waitDisplayAwake();
+                     if(ws!=WakeStatus::Ready) {
+                         if(ws==WakeStatus::Deferred || systemSleepingNow())(void)armWakePoll();
+@@ -4504,7 +4527,14 @@
+                     if(latchTimer)latchTimer->cancelTimeout();
+                     vsyncPllAnchor=0;
+                     if(phase1)lastConfirmedLatchUs=0;
++#if defined(SHENG_IPADOS27_LOGICAL_BLANK)
++                    if(!ops->blank(ops->context,true)) {
++                        native_legacy_transfer_observed(kIOReturnNotReady,request,0);
++                        return true;
++                    }
++#else
+                     (void)ops->blank(ops->context,true);
++#endif
+                     shownSlot=-1;
+                     {
+                         const IOInterruptState st=mlLock();

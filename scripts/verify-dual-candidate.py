@@ -19,7 +19,7 @@ TOOLS = BASE / 'tools/dual-menu'
 sys.path.insert(0, str(TOOLS))
 import menu_payload as payload
 import menu
-from sheng_addon import require
+from sheng_addon import read as read_addon, require
 
 pack = runpy.run_path(str(HERE / 'pack-sheng-dual.py'))
 
@@ -107,8 +107,12 @@ def compare_tablet(before, after, old, new, options):
     for field in ('kernel_sha256', 'payload_kernel_sha256'):
         require(before[field] != after[field], 'stale kernel from ' + old)
     for name in [payload.SEED] + [payload.KERNEL + suffix for suffix in ('.gpuaddon', '.trustcache', '.vroot')]:
-        require(before['firmware_files'][name] == after['firmware_files'][name],
-                'runtime changed versus ' + old + ' ' + name)
+        # Only R10 has a new, separately checked self-check executable and
+        # its corresponding trust module. Keep the older chain exact.
+        updated = (old, new) == ('dual-r9', 'dual-r10') and name in (
+            payload.KERNEL + '.gpuaddon', payload.KERNEL + '.trustcache')
+        require((before['firmware_files'][name] != after['firmware_files'][name]) == updated,
+                'invalid runtime delta versus ' + old + ' ' + name)
 
 
 def compare_r7(before, after):
@@ -117,6 +121,22 @@ def compare_r7(before, after):
 
 def compare_r8(before, after):
     compare_tablet(before, after, 'dual-r8', 'dual-r9', ('usb=1', 'backlight=1', 'touch=4'))
+
+
+def compare_r9i(before, after):
+    compare_tablet(before, after, 'dual-r9', 'dual-r10', (
+        'usb=1', 'backlight=1', 'touch=4', 'log-power=1', 'log-display=1', 'lite=0',
+        'gpu-addon=1', 'fb-half=2', 'dpu-ubwc=2', 'dpu-vblank=1'))
+
+
+def compare_probe(before, after):
+    name = 'wifi-bin/sheng-selfcheck'
+    require(before.keys() == after.keys() and len(before) == 68 and
+            {k for k in before if before[k] != after[k]} == {name}, 'unexpected file change')
+    marker = b'usb-discovery-v1 ready='
+    require(before[name][0] == after[name][0] == 0o755 and marker not in before[name][1]
+            and marker in after[name][1], 'unexpected self-check revision')
+    return name
 
 
 def check_graph(root):
@@ -135,7 +155,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "android"  # R4 through R8 predate the iPadOS-first menu.
+    reference.default_os = "ipados" if label == "R9I" else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -146,6 +166,23 @@ def verify_tablet(a, work, inputs, label):
     tree = pack['read_adt'](subprocess.check_output(
         ['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL + '.adt']))
     return previous, receipt, tree
+
+
+def verify_r9i(a, meta, work, new, addon):
+    previous, receipt, old = verify_tablet(a, work, a.reference_r9i, 'R9I')
+    require(receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'wrong R9I menu')
+    compare_r9i(previous, meta)
+    require(pack['compare'](old, new)['changed_properties'] == ['random-seed'],
+            'different device tree versus R9I')
+    name = payload.KERNEL + '.gpuaddon'
+    control = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
+    require(hashlib.sha256(control).hexdigest() == previous['firmware_files'][name],
+            'different R9I runtime')
+    change = compare_probe(read_addon(control), read_addon(addon))
+    return previous, old, dict(image=receipt['file_sha256'], runtime_changed=[change],
+                               unchanged_files=67, seed_equal=True, stock_menu_preserved=True,
+                               metadata=['epoch', 'build-tag'])
 
 
 def verify_r8(a, meta, work, new):
@@ -238,6 +275,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r9i', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='verify R10 against the installed iPadOS-first R9I')
     p.add_argument('--reference-r8', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R9 against the installed R8 menu')
@@ -308,6 +348,9 @@ def main():
                 'missing tablet wake or USB integration')
         require(b'com.apple.driver.AppleUSBDeviceMux\0' in actual[payload.KERNEL],
                 'missing DeviceMux component')
+        require({'_sheng_display_note_logical_blank', '_sheng_ioa2_path'} <= names and
+                b'[audio-path] ep=' in actual[payload.KERNEL] and
+                b'ConfigurationType' in actual[payload.KERNEL], 'missing R10 integration')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -329,18 +372,20 @@ def main():
             a.tree, actual[payload.SEED], actual[payload.KERNEL])
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
-        runtime_tree, control = a.tree, None
+        control = None
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
-                == bool(a.reference_r7) == bool(a.reference_r8),
-                'provide all controls for a paired R9')
+                == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i),
+                'provide all controls for a paired R10')
         if a.reference_r4:
-            r8_meta, r8_tree, control8 = verify_r8(a, meta, w / 'control8', new)
+            r9_meta, r9_tree, control9 = verify_r9i(a, meta, w / 'control9', new,
+                                                   actual[payload.KERNEL + '.gpuaddon'])
+            r8_meta, r8_tree, control8 = verify_r8(a, r9_meta, w / 'control8', r9_tree)
             r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
             control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
             intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
-            runtime_tree, control = verify_reference(a, intermediate, w / 'control')
+            _, control = verify_reference(a, intermediate, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
-            a.runtime, runtime_tree, a.ipsw_cache, seed)
+            a.runtime, a.tree, a.ipsw_cache, seed)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
@@ -377,6 +422,7 @@ def main():
         summary['reference_r6_to_r7'] = control6
         summary['reference_r7'] = control7
         summary['reference_r8'] = control8
+        summary['reference_r9i'] = control9
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

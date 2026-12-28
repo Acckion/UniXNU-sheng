@@ -102,9 +102,37 @@ def install(core, tree, settings, work, plugin, os_root=None):
             finally:
                 mounted.pop()
 
+    control = settings.get("hardware_runtime")
+    if control:
+        # The caller verified the control archive and original IPSW modules.
+        # Bind this pass to those bytes. Only the GPU bundle and Wi-Fi tool
+        # are reused. The normal builder signs and checks the new self-check.
+        import sheng_addon
+        base = Path(control["root"]).resolve(strict=True)
+        paths = json.loads((base / "generated.json").read_text())
+        addon = Path(paths["gpu_addon"]).resolve(strict=True)
+        check(addon.parent == base and addon.stat().st_size <= 192 << 20, "control runtime path")
+        raw = addon.read_bytes()
+        check(hashlib.sha256(raw).hexdigest() == control["sha256"], "hardware control drift")
+        entries = sheng_addon.read(raw)
+        report["hardware_runtime_sha256"] = control["sha256"]
+        report["graphics"] = json.loads((base / "tablet-runtime.json").read_text())["graphics"]
+
     def native(target, pagesize=None):
         check(target == "ios27" and pagesize == 16384 and len(mounted) == 1, "unexpected plugin request")
         report["display"] = display(mounted[0], Path(endpoint), display_dir)
+        if control:
+            plugin_dir = work / "hardware"
+            for name, (mode, data) in entries.items():
+                if name.startswith("addons/NativeAdrenoMetal.bundle/"):
+                    file = plugin_dir / name.removeprefix("addons/")
+                    check(file.resolve().is_relative_to(plugin_dir.resolve()), "bundle path")
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(data)
+                    file.chmod(mode)
+            subprocess.run(["codesign", "--verify", "--strict",
+                            plugin_dir / "NativeAdrenoMetal.bundle"], check=True)
+            return plugin_dir
         result = plugin(tree, mounted[0], work / "plugin")
         report["graphics"] = json.loads((work / "plugin/sources.json").read_text())
         return result
@@ -129,6 +157,13 @@ def install(core, tree, settings, work, plugin, os_root=None):
             check(len(overlays) == 4 and display_dir.is_dir(), "missing tablet resources")
             paths = dict(zip(args[2::2], args[3::2], strict=True))
             check(sets_ready(paths), "missing Wi-Fi or launchd overlay directory")
+            if control:
+                mode, data = entries["wifi-bin/unixnu-wpa_supplicant"]
+                program = paths["wifi-bin"] / "unixnu-wpa_supplicant"
+                check(mode == 0o755 and program.is_file() and not program.is_symlink(), "control Wi-Fi tool")
+                program.write_bytes(data)
+                program.chmod(mode)
+                subprocess.run(["codesign", "--verify", "--strict", program], check=True)
             for source, parent in ((CHECK, paths["wifi-bin"]), (JOB, paths["daemons"])):
                 check(not (parent / source).exists(), "file collision")
                 shutil.copyfile(checkdir / source, parent / source)

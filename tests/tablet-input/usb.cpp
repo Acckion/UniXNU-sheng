@@ -90,6 +90,18 @@ int main() {
     retry.begin(true, 8);
     for (unsigned i=0; i<ShengUsbRetry::MaxChecks; ++i) assert(retry.check(true, true, 8));
     assert(!retry.check(true, true, 8));
+    // All presence masks, including stale, partial and inactive states.
+    for (uint32_t flags = 0; flags < 0x8000; ++flags) {
+        retry.begin(true, 0);
+        const bool missing = (flags & 0x7080) == 0x7080 && !(flags & 0x37f);
+        assert(!retry.shouldRegister(flags, true, false));
+        assert(!retry.shouldRegister(flags, false, true));
+        assert(retry.shouldRegister(flags, true, true) == missing);
+        assert(!retry.shouldRegister(flags, true, true));
+        const bool readyForPM = (flags & 0x40f1) == 0x40b1 && (flags & 0xe);
+        assert(ShengUsbRetry::configured(flags) == readyForPM);
+    }
+    puts("PASS USB discovery and PM: 32768 controller states plus provider and grace guards");
     puts("PASS USB ready: late PM, device role, unplug, power up and expiry");
     puts("PASS USB board entry: disabled, bring-up error, XDCI load error, normal publication");
 }

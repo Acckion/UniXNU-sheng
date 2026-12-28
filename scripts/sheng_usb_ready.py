@@ -11,10 +11,44 @@ def adapt(source):
     replace_once('#include "OriginalUsbXdciABI.h"', """#include "OriginalUsbXdciABI.h"
 #include "ShengUsbRetry.h"
 extern "C" volatile uint32_t sheng_usb_ready[8];""")
-    replace_once('void roleThread(void *, wait_result_t) {', """void roleThread(void *, wait_result_t) {
-    ShengUsbRetry retry;""")
+    replace_once('void roleThread(void *, wait_result_t) {', """// Fixed-class presence only. Neither probe opens the service or changes
+// its registry, driver matching, power state or configuration.
+static bool shengControllerPublished(const char *name) {
+    OSDictionary *match = IOService::serviceMatching(name);
+    OSIterator *it = match ? IOService::getMatchingServices(match) : nullptr;
+    bool found = false;
+    while (it && !found) {
+        OSObject *obj = it->getNextObject();
+        if (!obj) break;
+        found = obj == gController;
+    }
+    OSSafeReleaseNULL(it);
+    OSSafeReleaseNULL(match);
+    return found;
+}
+static uint32_t shengControllerFlags() {
+    const IOOptionBits state = gController->getState();
+    IOService *resources = IOService::getResourceService();
+    return 0x4000u |
+        ((state & kIOServiceRegisteredState) ? 0x10u : 0u) |
+        ((state & kIOServiceMatchedState) ? 0x20u : 0u) |
+        ((state & kIOServiceInactiveState) ? 0x40u : 0u) |
+        (gController->metaCast("IOUSBDeviceController") ? 0x80u : 0u) |
+        (shengControllerPublished("IOUSBDeviceController") ? 0x100u : 0u) |
+        (shengControllerPublished("QcomDwc3Xdci") ? 0x200u : 0u) |
+        (gController->getProperty("CurrentState") ? 0x400u : 0u) |
+        (gController->getProperty("ConfigurationType") ? 0x800u : 0u) |
+        ((gDeviceNub && (gDeviceNub->getState() & kIOServiceMatchedState)) ? 0x1000u : 0u) |
+        ((resources && resources->getProperty("IOBSD")) ? 0x2000u : 0u);
+}
+void roleThread(void *, wait_result_t) {
+    ShengUsbRetry retry;
+    uint32_t controllerFlags = 0;
+    uint64_t matchDeadline = 0;""")
     replace_once('        enterRole(role);', """        const uint32_t priorPowerOns = native_usb_stats[12];
         enterRole(role);
+        controllerFlags = 0;
+        clock_interval_to_deadline(3000, kMillisecondScale, &matchDeadline);
         retry.begin(role == kRoleDevice && gController &&
                     native_usb_stats[20] == kIOPMNotYetInitialized, priorPowerOns);
         sheng_usb_ready[2] = native_usb_stats[20];""")
@@ -40,15 +74,37 @@ extern "C" volatile uint32_t sheng_usb_ready[8];""")
                     }
                 }
                 // Observe the presence of configuration, never its contents.
-                sheng_usb_ready[4] = (gController->getProperty("IOPowerManagement") ? 1u : 0u) |
+                // Outside the role lock. Retest an unpublished service until it matches.
+                // Once it matches, sample the registry every ten checks.
+                if (!controllerFlags || !(controllerFlags & ShengUsbRetry::Matched) ||
+                    !(retry.budget % 10u)) controllerFlags = shengControllerFlags();
+                const bool sameProvider = gDeviceNub && gController->getProvider() == gDeviceNub;
+                const uint32_t flags = controllerFlags | (gController->getProperty("IOPowerManagement") ? 1u : 0u) |
                                      (gController->getProperty("DeviceDescription") ? 2u : 0u) |
                                      (gController->getProperty("ConfigurationDescriptors") ? 4u : 0u) |
                                      (gController->getProperty("DefaultPreferredConfiguration") ? 8u : 0u);
+                sheng_usb_ready[4] = flags | (retry.requestedMatch ? ShengUsbRetry::Requested : 0u);
+                sheng_usb_ready[7] = retry.budget;
                 IOLockLock(gRoleLock);
                 const bool current = gRoleWanted == kRoleDevice && gRoleApplied == kRoleDevice &&
                     gUcsi.status_valid && gUcsi.connected && gUcsi.usb && gUcsi.partner == kUcsiPartnerDfp &&
                     gUcsi.state != kUcsiFailed && gCoreRole == kRoleDevice && gDeviceStackAllowed;
                 if (!current || native_usb_stats[12] != retry.baseline) {retry.complete(false); continue;}
+                if (retry.shouldRegister(flags, sameProvider, mach_absolute_time() >= matchDeadline)) {
+                    IOLockUnlock(gRoleLock);
+                    // Normal IOKit publication only. Do not duplicate an
+                    // in-flight publication or synthesize any descriptors.
+                    const IOOptionBits state = gController->getState();
+                    if (!(state & (kIOServiceRegisteredState | kIOServiceMatchedState | kIOServiceInactiveState))
+                        && gController->getProvider() == gDeviceNub) {
+                        gController->registerService();
+                        sheng_usb_ready[4] = flags | ShengUsbRetry::Requested;
+                    }
+                    controllerFlags = 0;
+                    IOLockLock(gRoleLock);
+                    continue;
+                }
+                if (!ShengUsbRetry::configured(flags)) continue;
                 IOLockUnlock(gRoleLock);
                 // Use the original asynchronous request. No PMinit, manual
                 // power override or host-role change is performed here.
