@@ -30,3 +30,4 @@ fuxi-jetsam-floor.patch
 fuxi-window-memory-excluded-ranges.patch
 fuxi-kernel-timebase.patch
 sheng-display-only.patch
+sheng-job-visibility.patch

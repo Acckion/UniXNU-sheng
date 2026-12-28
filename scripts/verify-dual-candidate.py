@@ -108,6 +108,7 @@ def main():
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
         require(len(indexed) == 50 and services['final_jobs'] == 717
+                and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')
         radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'verify-awdl-transport.py',
             '--board', BASE / 'board.toml', '--objects', a.tree / 'build/native-legacy-display/board',
@@ -119,6 +120,7 @@ def main():
                    runtime={k: v for k, v in runtime.items() if not k.endswith('_sha256')},
                    radio=radio, services=dict(
                        original=services['original_jobs'], final=services['final_jobs'],
+                       job_visibility_probe=services['job_visibility_probe'],
                        checked_jobs=len(indexed), checked_endpoints=sum(len(j['checked_endpoints']) for j in indexed),
                        counts={k: len(v) for k, v in services['checked'].items()},
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))

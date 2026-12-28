@@ -48,6 +48,10 @@ APPS = {
 }
 OS_CACHE = 'System/Library/xpc/launchd.plist'
 OWNER = {'org.unixnu.wifi.supplicant', tablet.LABEL}
+DAEMONS = '/System/Library/LaunchDaemons/'
+STOCK_PROBE = DAEMONS + 'com.apple.backboardd.plist'
+OWNER_PROBE = DAEMONS + tablet.JOB
+LEGACY_PROBE = DAEMONS + 'org.blu-sharky.adrenoprobed.plist'
 PRIVATE = 'System/Library/PrivateFrameworks/'
 TWO_FACTOR = PRIVATE + 'AuthKitUI.framework/PlugIns/AKSecondFactorAlert.appex'
 BUNDLES = [PRIVATE + s + '.framework' for s in
@@ -195,7 +199,24 @@ def inventory(root, jobs):
     return result
 
 
+def check_probe_base(root):
+    # The first path must be visible below the union, the second only above
+    # it. A successful lookup is evidence of visibility, never of execution.
+    stock = actual(root, STOCK_PROBE)
+    require(plistlib.loads(stock.read_bytes()).get('Label') == 'com.apple.backboardd',
+            'unexpected base job for visibility probe')
+    require(not os.path.lexists(root / OWNER_PROBE.lstrip('/')),
+            'owner probe already present on base OS')
+
+
+def check_mount_probe(image):
+    for name in (STOCK_PROBE, OWNER_PROBE):
+        require(name.encode() + b'\0' in image, 'missing job visibility probe: ' + name)
+    require(LEGACY_PROBE.encode() + b'\0' not in image, 'stale job visibility probe')
+
+
 def check_addon(root, system, addon):
+    check_probe_base(root)
     entries = read(addon)
     forbidden = ('appsync/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
     require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
@@ -214,7 +235,8 @@ def check_addon(root, system, addon):
         exe = path(job)
         require(exe.startswith('/usr/libexec/') and entries['wifi-bin/' + Path(exe).name][0] == 0o755,
                 'missing executable for ' + label)
-    require(jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
+    require(jobs[tablet.LABEL][0] == OWNER_PROBE and
+            jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
             'unexpected startup privileges')
     exact = {'sheng-b1/libexec/backboardd', 'sheng-b1/lib/' + tablet.DISPLAY_ABI,
              'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
@@ -240,6 +262,7 @@ def check_kernel(image, args):
                  b'wifi-net: event subscription', b'armcpu-psci-idle=2',
                  b'gpu-ifpc=0', b'edge-pe-spill=1', b'sheng-batt-notify'):
         require(text in image, 'missing tablet policy ' + text.decode())
+    check_mount_probe(image)
     for text in (b'/private/var/ngpu/appsync/', b'libunixnu_ios_auth_compat.dylib',
                  b'/usr/libexec/unixnu-anisetted', b'/usr/libexec/unixnu-appinst'):
         require(text not in image, 'unexpected legacy runtime path')
@@ -251,12 +274,12 @@ def check_kernel(image, args):
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
                 'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '0',
-                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'build-tag': 'dual-r3w'}
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'build-tag': 'dual-r3d'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
     forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
                  'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag'}
     require(not forbidden.intersection(selected), 'unexpected boot override')
-    return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected,
+    return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected, job_visibility_probe=tablet.LABEL,
                 epoch_present=bool(re.fullmatch('[0-9]{10}', selected.get('epoch', ''))))
 
 

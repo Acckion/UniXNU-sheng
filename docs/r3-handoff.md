@@ -102,3 +102,31 @@ The J820AP release kernel exports `_PE_arm_debug_panic_hook` as an empty constan
 The host run passed 52 test commands using the macOS SDK through the system compiler wrappers, including 20 release tests, and nine menu tests with real inputs. The two independent prelinks and maps matched byte for byte. The 192 MiB candidate uses `dual-r3w`, the existing 32 MiB loader and a freshly compiled runtime. The runtime's graphics plugin, its build metadata and resource signature, and the Wi-Fi supplicant differ from the retained R3 archive. All four services still require device tests.
 
 A private, RAM-only comparison build tagged `dual-r3wc` pairs that same checked kernel with the original R3 runtime, trust bundle, root policy and Data seed. It keeps the R3 boot options except for the diagnostic tag and normal per-build timing. The full FAT was decoded and compared after packaging. Neither build has been started on the tablet. Do not write a RAM-only container to a slot.
+
+## R3D host candidate
+
+R3D keeps the R3W watchdog binding and changes one pathname in `bsd/kern/kern_exec.c`. The [patch](../patches/ipados27-dual/sheng-job-visibility.patch) changes the lookup after the read-only union mount. Stage 3 checks the lower `com.apple.backboardd.plist`. Stage 4 tries to resolve the owner job and stage 5 records success. The previous lookup named `org.blu-sharky.adrenoprobed.plist`, which is absent from the selected OS and the sheng archive. The new target is `org.unixnu.sheng-selfcheck.plist`. Job policy, privileges, mount flags and launch order stay unchanged. This corrects a diagnostic. It leaves the cause of the missing R3 USB session open.
+
+The [service check](../scripts/check-apple-services.py) reads the lower job label, excludes a preexisting owner file on the sealed volume, and matches the actual owner job to the archive, launch cache and tracked source. The packer checks both path strings and excludes the obsolete path in the prelink and extracted kernel. The final menu verification repeats the check on the exact files extracted from the compact image. Both R3 and R3W fail this new pathname check as expected. Keep their existing code revisions to reproduce those builds.
+
+### Evidence and limits
+
+* The independent R3D prelinks and maps matched. There were 57 entries, zero missing references and six inherited function stubs. The emitter still reports `runtime_qualified=false` and `loadable=false`. The test tablet has R3 and has not run R3D.
+* A fresh development and reference build shortened the prelink by one 16 KiB page. Compared with R3W, all 17,146 function mappings and 130,884 chained pointers inside the selected non-kernel entries retained their addresses, targets and metadata. Of 1,217 data mappings, 246 string and log locations moved. The only two changed string values among those mappings were compiler source paths.
+* A fresh runtime retained all 68 paths and modes. The same four files varied between builds as in the R3W comparison, including the graphics executable and Wi-Fi supplicant. Avoid attributing any future performance difference to the diagnostic alone.
+* All 52 host commands passed, including the 22 release, 14 startup and three service sampling tests. Nine menu tests with local images passed separately. Rebuilding the prior menu from the selected inputs reproduced the R3W image exactly. The sheng port check accounted for 291 fuxi paths, 21 gitlinks, 30 fuxi XNU patches, 25 selected components and 141 patches in order. These are source and packaging checks only.
+
+### Reading the timeline
+
+Keep using `--tag dual-r3` with the installed R3. The current candidate uses `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
+
+| Field | What the retained sample supports |
+| --- | --- |
+| `addon_files_complete`, `addon_failed`, `data_error` | File counts balance with no error, or a positive staging failure or Data error was reported. Compare the separate events over time. |
+| `plugin_visible`, `job_visible` | Stage 5 and status 0 for the respective lookup. The latter does not prove that launchd started the process. In R3 and R3W a stage 4 status 2 may refer to the obsolete path. |
+| `iokit_last_change` | Last change seen by the separate ten-second busy probe. The probe has its own clock and stops after the registry settles or after 60 rounds. |
+| `*_lookup`, `*_open`, `*_refusal` | Metal property reads, GPU opens or refusals reported for backboardd, SpringBoard and PreBoard only. An open does not establish a frame. |
+| `display_prepare`, `display_validated`, `display_retired` | Separate counters in the display driver. These counts alone cannot establish visible content or touch response. |
+| `usb_published`, `usb_device_role`, `usb_interrupt` | Controller publication, all three role fields at device after a role cycle, and IRQ activity. Confirm the actual host interface and pairing independently. |
+
+For comparison only, four older single-system windows supplied 621 valid rows to the row parser. The dual-system reader rejected all four layouts. Three historical sessions showed frame retirements despite the old stage 4 status 2. The fourth reported all 103 files failed, and lacked observed GPU opens, retirements and USB interrupts even though the controller was published. None of those observations belongs to the current R3 attempt.

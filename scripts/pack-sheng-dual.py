@@ -178,8 +178,9 @@ def build(args):
                   "live-frame", "autoreset", "data-reset", "ufsbench"} or
                   (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
-    runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r3w", "gpu-power=9", "gpu-dcvs=1",
+    service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
+    service_checks["check_kernel"](kernel.read_bytes(), expected)
+    check({"build-tag=dual-r3d", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
@@ -203,6 +204,7 @@ def build(args):
     final = subprocess.check_output(["mtype", "-i", image, "::/" + menu.KERNEL])
     check(hashlib.sha256(final).hexdigest() == meta["payload_kernel_sha256"],
           "final kernel changed during verification")
+    service_checks["check_mount_probe"](final)
     final_image = Image(final)
     record = load(kernel.with_suffix(".json"))
     layout = inspect(final_image, record["statistics"], Image)

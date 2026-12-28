@@ -143,6 +143,69 @@ class Startup(unittest.TestCase):
         self.assertNotIn('deadbeef', json.dumps(s))
         self.assertEqual(decode([addon[:-1], data+b' extra']), {})
 
+    def test_visible_layers_are_separate_from_installation(self):
+        self.header(count=4)
+        for n, fields in enumerate((
+                b'files=-1 wr=-1 same=-1 fail=-1 err=0 mount=0/0 mount2=0/0',
+                b'files=68 wr=1 same=67 fail=1 err=16 mount=5/0 mount2=4/2',
+                b'files=68 wr=0 same=67 fail=0 err=0 mount=5/0 mount2=5/2',
+                b'files=68 wr=0 same=68 fail=0 err=0 mount=5/0 mount2=5/0')):
+            prefix = f'#slot {n} t={2*n}s tag={TAG}\n'.encode()
+            data = b'D st=5 hdr=1 gpt=0/0 lba=2 pres=2 ld=3 wr=4 cm=5 er=6 pages=7\n'
+            tail = b' mount3=0/0 mount4=0/0 mount5=0/0'
+            self.slot(n, payload=prefix + data + b'A ' + fields + tail)
+        firsts = summarize(self.raw, TAG)['first_observed']
+        self.assertEqual({k: v['slot'] for k, v in firsts.items()}, dict(
+            data_error=0, addon_failed=1, plugin_visible=1, addon_files_complete=3, job_visible=3))
+        self.assertEqual(firsts['job_visible']['writer_seconds'], 6)
+
+    def test_only_known_gpu_clients_and_counts(self):
+        samples = [b'[gpu clients] private-id 3/1/2 s0 12M rdeadbeef SpringBoard 1/0/0 s1 20M r0'
+                   b' PreBoard 0/2/0 s- 0M rdeadbeef',
+                   b'[metal askers] backboardd:3 private-id:7 SpringBoard:0',
+                   b'[iokit busy] 10 s IOKit busy 3:private-id',
+                   b'[iokit busy] 40 s IOKit busy 0:private-id']
+        r = decode(samples)
+        self.assertEqual(r['gpu_clients'], dict(SpringBoard=dict(opens=1, refused=0, closes=0),
+                                                PreBoard=dict(opens=0, refused=2, closes=0)))
+        self.assertEqual(r['metal_lookup'], dict(backboardd=dict(reads=3), SpringBoard=dict(reads=0)))
+        self.assertEqual(r['iokit_last_change'], dict(probe_seconds=40, busy=0))
+        for fragment in ('private-id', 'deadbeef', '20M'):
+            self.assertNotIn(fragment, json.dumps(r))
+
+    def test_invalid_or_truncated_client_rows(self):
+        for row in (b'[gpu clients] backboardd 1/2/3 s8 0M r0',
+                    b'[gpu clients] backboardd 1/2/3 s1 0M r0 SpringBoard 4/',
+                    b'[gpu clients] SpringBoard 4294967296/0/0 s1 20M r0',
+                    b'[gpu clients] PreBoard 1/0/0 s1 20M r0' + 8 * b' x 1/0/0 s- 0M r0',
+                    b'[metal askers] backboardd:4 backboardd:5',
+                    b'[metal askers] SpringBoard:1' + 12 * b' private-id:5',
+                    b'[metal askers] PreBoard:4294967296', b'[metal askers] example:1',
+                    b'[iokit busy] 3 s IOKit busy 1:private-id',
+                    b'[iokit busy] 610 s IOKit busy 1:private-id',
+                    b'[iokit busy] 10 s IOKit busy 4294967296:private-id'):
+            with self.subTest(row=row):
+                self.assertEqual(decode([row]), {})
+
+    def test_usb_and_graphics_timelines_are_independent(self):
+        self.header(count=7)
+        phases = [usb().replace(b'irq=24', b'irq=0') + b'\n[usb host] role=10201 n=1 xhci=0',
+                  b'[usb host] role=10101 n=5 xhci=0',
+                  b'[metal askers] backboardd:3',
+                  b'[gpu clients] backboardd 0/1/0 s- 1M r1',
+                  b'[gpu clients] backboardd 1/1/0 s1 20M r0\n'
+                  b'[swap stats] validated 1 kicks 1 flips 1 latches 1 retires 0 slow 0',
+                  b'[swap stats] validated 4 kicks 3 flips 3 latches 2 retires 1 slow 0',
+                  usb()]
+        for n, body in enumerate(phases):
+            self.slot(n, payload=f'#slot {n} t={2*n}s tag={TAG}\n'.encode() + body)
+        firsts = summarize(self.raw, TAG)['first_observed']
+        self.assertEqual({k: v['slot'] for k, v in firsts.items()}, dict(
+            usb_published=0, usb_device_role=1, backboardd_lookup=2, backboardd_refusal=3,
+            backboardd_open=4, display_validated=4, display_retired=5, usb_interrupt=6))
+        self.assertEqual(summarize(self.raw, 'dual-r3d')['first_observed'], {})
+        self.assertNotIn('display_prepare', firsts)
+
     def test_presentation_counts_do_not_imply_visible_content(self):
         row = (b'prepare calls=45 failures=2 retried=3 max_attempts=1 waited_ms=4 vsync hz=120 '
                b'sent=99 arms=150 idle=1 late=0 start=1 refresh=1 fmt 3/4/5 no 0:00000000')

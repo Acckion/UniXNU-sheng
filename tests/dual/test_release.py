@@ -5,9 +5,11 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import plistlib
 import runpy
 import struct
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -98,6 +100,31 @@ class Services(unittest.TestCase):
     def test_incomplete_kernel(self):
         with self.assertRaisesRegex(ValueError, 'missing tablet policy'):
             service['check_kernel'](b'bad', [])
+
+    def test_visibility_probe_paths(self):
+        stock, owner, stale = (service[name].encode() + b'\0' for name in
+                               ('STOCK_PROBE', 'OWNER_PROBE', 'LEGACY_PROBE'))
+        self.assertEqual(owner, b'/System/Library/LaunchDaemons/org.unixnu.sheng-selfcheck.plist\0')
+        service['check_mount_probe'](stock + owner)
+        for image in (owner, stock + stale, stock + owner[:-1] + b'.bak\0', stock + owner + stale):
+            with self.subTest(length=len(image)), self.assertRaisesRegex(ValueError, 'job visibility probe'):
+                service['check_mount_probe'](image)
+
+    def test_visibility_probe_is_specific_to_the_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            stock = root / service['STOCK_PROBE'].lstrip('/')
+            owner = root / service['OWNER_PROBE'].lstrip('/')
+            stock.parent.mkdir(parents=True)
+            stock.write_bytes(plistlib.dumps(dict(Label='com.apple.backboardd')))
+            service['check_probe_base'](root)
+            owner.symlink_to('absent')
+            with self.assertRaisesRegex(ValueError, 'already present'):
+                service['check_probe_base'](root)
+            owner.unlink()
+            stock.write_bytes(plistlib.dumps(dict(Label='another.job')))
+            with self.assertRaisesRegex(ValueError, 'unexpected base job'):
+                service['check_probe_base'](root)
 
 
 class Layout(unittest.TestCase):

@@ -43,6 +43,12 @@ PHY = re.compile(rb'\[usb ss\] retimer=([0-9a-f]{1,8}) pcs=([0-9a-f]{1,8}) rever
 PREPARE = re.compile(rb'prepare calls=(\d{1,10}) failures=(\d{1,10}) retried=(\d{1,10}) max_attempts=\d{1,10} '
                      rb'waited_ms=(\d{1,20}) vsync hz=(\d{1,10}) sent=(\d{1,20}) arms=\d{1,20} .*')
 PIXELS = re.compile(rb' direct (\d{1,10}) gpu (\d{1,10})/(\d{1,10}) cpu (\d{1,10})/(\d{1,10})$')
+IOKIT = re.compile(rb'\[iokit busy\] (\d{1,3}) s IOKit busy (\d{1,10}):.{0,160}')
+# The driver records at most eight openers and twelve MetalPluginName readers.
+# Keep only counters for these system clients, never arbitrary process names.
+UI = {b'backboardd': 'backboardd', b'PreBoard': 'PreBoard', b'SpringBoard': 'SpringBoard'}
+CLIENT = re.compile(rb' ([A-Za-z0-9_+.-]{1,19}) (\d{1,10})/(\d{1,10})/(\d{1,10}) s[0-7-] \d{1,10}M r[0-9a-f]{1,8}')
+ASKER = re.compile(rb' ([A-Za-z0-9_+.-]{1,19}):(\d{1,10})')
 DATA = re.compile(rb'D st=(\d{1,10}) hdr=\d{1,10} gpt=[0-9a-f]{1,8}/[0-9a-f]{1,8} lba=[0-9a-f]{1,16} '
                   rb'pres=\d{1,20} ld=(\d{1,20}) wr=(\d{1,20}) cm=\d{1,20} er=(\d{1,20}) pages=\d{1,20}')
 ADDON = re.compile(rb'A files=(-?\d{1,10}) wr=(-?\d{1,10}) same=(-?\d{1,10}) fail=(-?\d{1,10}) err=(-?\d{1,10})'
@@ -103,6 +109,25 @@ def stage_label(state, identifier, load):
     return NEGATIVE.get(state, 'driver-in-progress' if 1 <= state <= 11 else 'unknown')
 
 
+def graphics_clients(row, prefix, pattern, limit, keys):
+    pos = len(prefix)
+    result = {}
+    for _ in range(limit):
+        if pos == len(row):
+            break
+        entry = pattern.match(row, pos)
+        if not entry:
+            return {}
+        pos = entry.end()
+        name = UI.get(entry[1])
+        if name:
+            fields = counters(keys, entry.groups()[1:])
+            if name in result or max(fields.values()) > 0xffffffff:
+                return {}
+            result[name] = fields
+    return result if pos == len(row) else {}
+
+
 def events(lines):
     values = {}
     identifier = None
@@ -147,9 +172,54 @@ def events(lines):
             values['addon'] = addon
         elif m := BACKLIGHT.fullmatch(row):
             values['panel'] = counters('stage requests level initial_a initial_b transfer_errors error', m.groups())
+        elif m := IOKIT.fullmatch(row):
+            # This is the most recent change recorded by busyReport, not a live sample.
+            if 10 <= int(m[1]) <= 600 and int(m[1]) % 10 == 0 and int(m[2]) <= 0xffffffff:
+                values['iokit_last_change'] = counters('probe_seconds busy', m.groups())
+        elif row.startswith(b'[gpu clients]'):
+            clients = graphics_clients(row, b'[gpu clients]', CLIENT, 8, 'opens refused closes')
+            if clients:
+                values['gpu_clients'] = clients
+        elif row.startswith(b'[metal askers]'):
+            clients = graphics_clients(row, b'[metal askers]', ASKER, 12, 'reads')
+            if clients:
+                values['metal_lookup'] = clients
     if 'stage' in values:
         values['phase'] = stage_label(values['stage'], identifier, values.get('load'))
     return values
+
+
+def first_observed(history):
+    """Earliest retained positive samples, measured from the log writer's start."""
+    found = {}
+    for r in history:
+        addon = r.get('addon', {})
+        visible = dict(stage=5, status=0)
+        signals = {
+            'data_error': r.get('data', {}).get('errors', 0) > 0,
+            'addon_failed': addon.get('failed', 0) > 0,
+            'addon_files_complete': (addon.get('files', 0) > 0
+                                     and addon['written'] >= 0 and addon['same'] >= 0
+                                     and addon['failed'] == addon['error'] == 0
+                                     and addon['written'] + addon['same'] == addon['files']),
+            'plugin_visible': addon.get('plugin') == visible,
+            'job_visible': addon.get('job') == visible,
+            'usb_published': r.get('phase') == 'published',
+            'usb_device_role': r.get('requested') == r.get('wanted') == r.get('core') == 'device',
+            'usb_interrupt': r.get('irq'),
+            'display_prepare': r.get('prepare', {}).get('calls'),
+            'display_validated': r.get('display', {}).get('validated'),
+            'display_retired': r.get('display', {}).get('retires'),
+        }
+        for name, item in r.get('metal_lookup', {}).items():
+            signals[name + '_lookup'] = item['reads']
+        for name, item in r.get('gpu_clients', {}).items():
+            signals[name + '_open'] = item['opens']
+            signals[name + '_refusal'] = item['refused']
+        for key, observed in signals.items():
+            if observed:
+                found.setdefault(key, dict(slot=r['slot'], writer_seconds=r['seconds']))
+    return found
 
 
 def summarize(window, tag):
@@ -158,7 +228,7 @@ def summarize(window, tag):
     target = tag.encode()
     stages = checkpoints(window, target)
     result = dict(schema=1, target=tag, checkpoints=stages, header='absent-or-unrecognized',
-                  matched_slots=0, rejected_slots=0, history=[], phases={})
+                  matched_slots=0, rejected_slots=0, history=[], phases={}, first_observed={})
     if window[:8] != b'SHLOG001' or struct.unpack_from('<I', window, 8)[0] != 5:
         return result
     h = CODEC['header'](window[:BLOCK])
@@ -189,6 +259,7 @@ def summarize(window, tag):
         if values:
             result['history'].append(dict(slot=seq, seconds=int(marker[2]), **values))
     result['phases'] = dict(phases)
+    result['first_observed'] = first_observed(result['history'])
     return result
 
 

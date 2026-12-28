@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-当前源码构建的是 [R3W 离线候选](docs/r3-handoff.md#r3w-host-candidate)，修正了一处看门狗驱动的数据引用。平板上仍是 R3。分析现有启动日志时用 `dual-r3`，新候选的标记为 `dual-r3w`。
+当前源码构建的是 [R3D 离线候选](docs/r3-handoff.md#r3d-host-candidate)。保留看门狗修正，启动时改查平板实际携带的服务文件。平板上仍是 R3。读日志时请按版本选择标记，已安装版用 `dual-r3`，前一候选用 `dual-r3w`，当前候选用 `dual-r3d`。
 
 本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
 
