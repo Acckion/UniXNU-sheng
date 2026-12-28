@@ -17,6 +17,7 @@ def main():
     start = glue.index("namespace {\n\nstruct apple80211req_awdl")
     end = glue.index('\n#else\n\nextern "C" void sheng_wifi_awdl_start(const uint8_t *)')
     station = net[net.index("bool gAwdlReady;"):net.index("int tabletVirtualRequest(")]
+    answer = net[net.index("int answer_bytes(apple80211req &rq"):net.index("int copy_in(const apple80211req")]
     caps = net[net.index("    sheng_wifi_caps_fill(out.raw);"):net.index("  case kPhyMode:")]
     flags = ["c++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror",
              "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
@@ -25,6 +26,7 @@ def main():
         stage = Path(tmp)
         (stage / "awdl-glue.inc").write_text(glue[start:end])
         (stage / "awdl-station.inc").write_text(station)
+        (stage / "awdl-answer.inc").write_text(answer)
         (stage / "awdl-caps.inc").write_text(caps)
         (stage / "target.inc").write_text(gate)
         for src in (package / "tests/wifi_awdl_host.cpp", ROOT / "tests/tablet-network/awdl.cpp"):

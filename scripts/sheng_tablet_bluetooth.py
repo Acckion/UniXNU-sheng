@@ -40,6 +40,13 @@ def adapt(component: Path, out: Path, header: Path):
 void sheng_bt_scan_enable(struct qbt *q, bool enabled) {
     q->tablet_scan.enabled = enabled;
 }
+void sheng_bt_ble_snapshot(const struct qbt *q, uint32_t *words) {
+    const struct sheng_bt_scan *s = &q->tablet_scan;
+    _Static_assert(sizeof(s->ble)+sizeof(s->off)==(ShengBtBleWords-1)*sizeof(uint32_t), "BLE counters");
+    words[0] = 1;
+    memcpy(words+1, s->ble, sizeof(s->ble));
+    memcpy(words+17, s->off, sizeof(s->off));
+}
 void sheng_bt_scan_snapshot(const struct qbt *q, uint32_t *words) {
     const struct sheng_bt_scan *s = &q->tablet_scan;
     const struct qbt_discovery_stats *d = &q->stats.discovery;

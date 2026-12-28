@@ -26,11 +26,20 @@ GROUPS = {
               'cloudphotod.sync contactsd calaccessd dataaccess.dataaccessd',
     'notifications': 'apsd usernotificationsd identityservicesd',
     'separate': 'backupd familycircled icloud.findmydeviced icloud.fmflocatord imagent',
+    'tablet_ui': 'airplayd mediaremoted replayd ptpd assistantd siriinferenced corespeechd '
+                 'assistivetouchd geod avatarsd siriappintentsd sirittsd pencil.pairing handwritingd',
     'interface': 'SpringBoard backboardd lsd runningboardd dasd tccd',
 }
 # In 24A446 endpoints are not always named after their executable.
 # Some stock services share endpoints under different session conditions.
 ENDPOINTS = {
+    'pencil.pairing': 'pencil.pairing.services', 'handwritingd': 'handwritingd.pksettings',
+    'airplayd': 'airplay.discoverybroker', 'ptpd': 'usbptpd.demand',
+    'mediaremoted': 'mediaremoted.xpc', 'replayd': 'replayd', 'geod': 'geod',
+    'assistantd': 'assistant.announcement_state.service', 'corespeechd': 'corespeech.corespeechd.xpc',
+    'avatarsd': 'avatar.service', 'assistivetouchd': 'assistivetouchd.drag.xpc',
+    'siriinferenced': 'sirisuggestions', 'sirittsd': 'sirittsd',
+    'siriappintentsd': 'private.siriappintentsd.orchestrator',
     'wifip2pd': 'wifip2pd', 'sharingd': 'sharing.airdrop.service',
     'sharing.airdropui': 'sharing.airdropui.services',
     'nehelper': 'networkd_privileged', 'networkserviceproxy': 'networkserviceproxy',
@@ -184,6 +193,22 @@ def compare_cache(system, candidate):
     return current, changed
 
 
+SETTINGS = ("MultitaskingAndGesturesSettings", "PictureInPictureSettings", "AirDropSettings",
+            "AirPlayAndHandoffSettings", "SiriSettings", "KeyboardSettings", "DisplayAndBrightness",
+            "PencilSettings")
+
+
+def preference_panes(root):
+    # An installed bundle proves only that the system ships the entry point.
+    for name in SETTINGS:
+        bundle = "/System/Library/PreferenceBundles/" + name + ".bundle/"
+        info = plistlib.loads(actual(root, bundle + "Info.plist").read_bytes())
+        require(info.get("CFBundleIdentifier") and info.get("CFBundleExecutable"),
+                "invalid settings bundle " + name)
+        actual(root, bundle + info["CFBundleExecutable"])
+    return list(SETTINGS)
+
+
 def inventory(root, jobs):
     result = {}
     for key, members in GROUPS.items():
@@ -278,7 +303,7 @@ def check_kernel(image, args):
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
                 'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '1',
-                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r14',
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r15',
                 'als': '1', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
     forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
@@ -299,7 +324,7 @@ def main():
     root = args.os_root.resolve(strict=True)
     require(os.statvfs(root).f_flag & os.ST_RDONLY, 'use a read-only OS mount')
     system = plistlib.loads(actual(root, '/' + OS_CACHE).read_bytes())
-    report = dict(resources=resources(root, system), device_verified=False,
+    report = dict(resources=resources(root, system), preference_panes=preference_panes(root), device_verified=False,
                   sign_in='unverified', catalogue='unverified', sync='unverified', push_delivery='unverified')
     if args.addon:
         report.update(check_addon(root, system, args.addon.read_bytes()))

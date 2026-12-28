@@ -10,7 +10,8 @@ static unsigned checks;
 static void checkDescriptor() {
     struct Globals {int32_t v[16] = {};};
     Globals g; std::vector<Globals> stack;
-    uint32_t usage = 0;
+    uint32_t usage = 0, usageMin = 0, usageMax = 0;
+    unsigned keyboardBits = 0;
     unsigned keyboard = 0, consumer = 0, power = 0, pointer = 0;
     for (size_t i = 0; i < sizeof kDescriptor;) {
         const uint8_t tag = kDescriptor[i++];
@@ -26,6 +27,8 @@ static void checkDescriptor() {
                 g.v[key] = static_cast<int32_t>(value);
             }
         } else if (type == 2 && key == 0) usage = value;
+        else if (type == 2 && key == 1) usageMin = value;
+        else if (type == 2 && key == 2) usageMax = value;
         else if (type == 0) {
             if (key == 10) {
                 if (g.v[0] == 1 && usage == 6) ++keyboard;
@@ -34,10 +37,18 @@ static void checkDescriptor() {
             } else if (key == 8 && g.v[8] == 7) {
                 ++power;
             }
-            usage = 0;
+            if (key == 8 && g.v[8] == WN8030_KEYBOARD_ID) {
+                // The first payload byte must describe E0-E7, including both GUI keys.
+                if (!keyboardBits) {
+                    CHECK(g.v[0] == 7 && usageMin == 0xe0 && usageMax == 0xe7);
+                    CHECK(g.v[7] == 1 && g.v[9] == 8 && (value & 3) == 2);
+                }
+                keyboardBits += g.v[7] * g.v[9];
+            }
+            usage = usageMin = usageMax = 0;
         }
     }
-    CHECK(stack.empty());
+    CHECK(stack.empty() && keyboardBits == 8 * (WN8030_KEYBOARD_REPORT - 1));
 #if NATIVE_COVER_POINTER
     CHECK(keyboard == 1 && consumer == 1 && power == 0 && pointer == 0);
     // Validate ShengTrackpadCover's Apple Multitouch report descriptor as well.
@@ -121,6 +132,57 @@ int main() {
 #endif
     auto cover = new ShengKeyboardCover; CHECK(cover->start(&provider));
     unsigned allocated = allocations;
+#if !NATIVE_COVER_POINTER
+    // iPadOS uses the combined keyboard/trackpad service. Exercise both GUI
+    // modifier bits with Tab, the four arrows and no non-modifier key.
+    auto submitInput = [&](const uint8_t *data, size_t length) {
+        const auto before = reports.size();
+        sheng_keyboard_cover_input(cover, data, length);
+        CHECK(reports.size() == before + 1 && reportSenders.back() == cover);
+        CHECK(reports.back() == std::vector<uint8_t>(data, data + length));
+    };
+    for (unsigned mask = 0; mask <= 255; ++mask) {
+        for (uint8_t usage : {0x2b, 0x50, 0x4f, 0x52, 0x51, 0x00}) {
+            const uint8_t raw[WN8030_FRAME_BYTES] = {
+                0x57, 0, WN8030_KEYBOARD_REPORT, WN8030_KEYBOARD_ID, static_cast<uint8_t>(mask), 0, usage};
+            Wn8030Frame frame{};
+            CHECK(wn8030_parse(raw, &frame) == Wn8030Keyboard);
+            CHECK(frame.report == raw + 3 && frame.length == WN8030_KEYBOARD_REPORT);
+            submitInput(frame.report, frame.length);
+        }
+    }
+    const uint8_t release[WN8030_KEYBOARD_REPORT] = {WN8030_KEYBOARD_ID};
+    submitInput(release, sizeof release);
+
+    // Three confident touchpad contacts move and lift together. These are
+    // the WN8030 reports, separate from the tablet's screen digitizer.
+    for (unsigned step = 0; step <= 33; ++step) {
+        uint8_t raw[WN8030_FRAME_BYTES] = {0x57, 0, WN8030_TOUCHPAD_REPORT, WN8030_TOUCHPAD_ID};
+        const unsigned y = 200 + (step == 33 ? 32 : step) * 50;
+        for (unsigned i = 0; i < WN8030_TOUCHPAD_FINGERS; ++i) {
+            uint8_t *f = raw + 5 + 6 * i;
+            f[0] = step == 33 ? 0 : 7;
+            f[1] = i + 1;
+            f[3] = 3 + i * 2;
+            f[4] = static_cast<uint8_t>(y);
+            f[5] = static_cast<uint8_t>(y >> 8);
+        }
+        raw[3 + WN8030_TOUCHPAD_REPORT - 1] = WN8030_TOUCHPAD_FINGERS;
+        Wn8030Frame frame{};
+        CHECK(wn8030_parse(raw, &frame) == Wn8030Touchpad && frame.length == WN8030_TOUCHPAD_REPORT);
+        uint8_t pad[WN8030_TOUCHPAD_REPORT];
+        CHECK(wn8030_touchpad_report(frame.report, pad) == 0);
+        CHECK(pad[0] == WN8030_TOUCHPAD_ID && pad[sizeof pad - 1] == WN8030_TOUCHPAD_FINGERS);
+        for (unsigned i = 0; i < WN8030_TOUCHPAD_FINGERS; ++i) {
+            const uint8_t *f = pad + 2 + 6 * i;
+            CHECK(f[0] == (step == 33 ? 0 : 7) && f[1] == i + 1);
+            CHECK(f[2] == 0 && f[3] == 3 + i * 2);
+            CHECK(f[4] + 256u * f[5] == WN8030_TOUCHPAD_Y_MAX - y);
+        }
+        submitInput(pad, sizeof pad);
+    }
+    reports.clear(); reportSenders.clear(); descriptors.clear();
+#endif
     const uint8_t key[9] = {5, 2, 0, 4, 0, 0, 0, 0, 0}, consumer[3] = {6, 0xe9, 0};
     for (unsigned i = 0; i < 1000; ++i) {cover->submit(key, sizeof key); cover->submit(consumer, sizeof consumer);}
     CHECK(allocations == allocated && reports.size() == 2000);

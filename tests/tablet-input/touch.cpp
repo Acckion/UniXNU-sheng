@@ -68,6 +68,49 @@ int main() {
         c[i].y = i;
     }
     const auto &r = hid.output;
+    // The app switcher, a multitasking mode and the user's corner actions
+    // belong to iPadOS. Here only check the contact stream delivered to HID.
+    auto checkFinger = [&](unsigned slot, const nvt_contact &tip, unsigned state) {
+        const auto *f = r.data() + 1 + slot * 6;
+        assert(f[0] == state && f[1] == tip.tracking_id);
+        assert((f[2] + 256 * f[3]) == tip.x * 32767 / 30479);
+        assert((f[4] + 256 * f[5]) == (20319 - tip.y) * 32767 / 20319);
+    };
+    // Begin in every corner, move in by 64 panel pixels, lift at the last
+    // position, then reuse the id. Panel Y is inverted before scaling.
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        nvt_contact tip{};
+        tip.tracking_id = 42;
+        for (int inset = 0; inset <= 640; inset += 10) {
+            tip.x = (corner & 1) ? 30479 - inset : inset;
+            tip.y = (corner & 2) ? 20319 - inset : inset;
+            publish(1, &tip);
+            assert(r.back() == 1);
+            checkFinger(0, tip, 3);
+        }
+        publish(0, nullptr);
+        assert(r.back() == 1 && !hid.hasActiveSlots);
+        checkFinger(0, tip, 2);
+    }
+    // Four and five fingers slide together in each direction, then lift.
+    for (unsigned count : {4u, 5u}) {
+        for (int direction : {-1, 1}) {
+            nvt_contact tips[5]{};
+            for (int step = 0; step <= 32; ++step) {
+                for (unsigned i = 0; i < count; ++i) {
+                    tips[i].tracking_id = 50 + i;
+                    tips[i].x = 15000 + step * 300 * direction;
+                    tips[i].y = 3000 + i * 3000;
+                }
+                publish(count, tips);
+                assert(r.back() == count);
+                for (unsigned i = 0; i < count; ++i) checkFinger(i, tips[i], 3);
+            }
+            publish(0, nullptr);
+            assert(r.back() == count && !hid.hasActiveSlots);
+            for (unsigned i = 0; i < count; ++i) checkFinger(i, tips[i], 2);
+        }
+    }
     publish(5, c);
     assert(r[0] == 3 && r.back() == 5 && r[1] == 3 && r[2] == 1);
     assert(r[3] == 255 && r[4] == 127 && r[5] == 255 && r[6] == 127);

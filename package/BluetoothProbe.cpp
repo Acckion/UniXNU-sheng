@@ -543,6 +543,7 @@ void worker(void *,wait_result_t) {
     // Diagnostics by name can return either the ADT entry or the service.
     // Mirror only the fixed numeric record, with no addresses or payloads.
     uint32_t lastDiscovery[ShengBtScanWords]={};
+    uint32_t lastBle[ShengBtBleWords]={};
 #endif
     uint64_t health=nowNs(nullptr)+1000000000ULL,closeAt=0;
     for(;;) {
@@ -605,12 +606,23 @@ void worker(void *,wait_result_t) {
             uint32_t row[ShengBtScanWords];
             sheng_bt_scan_snapshot(bt.core,row);
             publishScanCounters(row);
-            if (bt.radio && memcmp(row,lastDiscovery,sizeof row) != 0) {
-                const bool published = bt.radio->setProperty("ShengDiscovery",row,sizeof row);
+            uint32_t ble[ShengBtBleWords];
+            sheng_bt_ble_snapshot(bt.core,ble);
+            bool discoveryChanged=memcmp(row,lastDiscovery,sizeof row)!=0;
+            bool bleChanged=memcmp(ble,lastBle,sizeof ble)!=0;
+            if (bt.radio && (discoveryChanged || bleChanged)) {
                 IORegistryEntry *dt = IORegistryEntry::fromPath("/arm-io/bluetooth",gIODTPlane);
-                const bool mirrored = dt && dt->setProperty("ShengDiscovery",row,sizeof row);
+                if (discoveryChanged) {
+                    bool published=bt.radio->setProperty("ShengDiscovery",row,sizeof row);
+                    bool mirrored=dt && dt->setProperty("ShengDiscovery",row,sizeof row);
+                    if (published && mirrored) memcpy(lastDiscovery,row,sizeof row);
+                }
+                if (bleChanged) {
+                    bool published=bt.radio->setProperty("ShengBLE",ble,sizeof ble);
+                    bool mirrored=dt && dt->setProperty("ShengBLE",ble,sizeof ble);
+                    if (published && mirrored) memcpy(lastBle,ble,sizeof ble);
+                }
                 if (dt) dt->release();
-                if (published && mirrored) memcpy(lastDiscovery,row,sizeof row);
             }
 #endif
             health=t+1000000000ULL;

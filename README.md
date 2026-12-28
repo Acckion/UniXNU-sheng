@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R15** adds [iPad windowing, picture in picture, screen mirroring, Pencil and other UI declarations](docs/r1-build.md#r15-ipad-interface-support) and extends Wi-Fi discovery reporting. R14 showed the automatic brightness toggle without working adjustment. AirDrop could not discover either peer. Pencil is a capability flag only. The touch driver still filters pen packets.
+
 **R14** uses the [13-inch M5 Wi-Fi display profile, system light sensor and AWDL](docs/r1-build.md#r14-tablet-integration). The driver reports light samples and leaves brightness to iPadOS. The boot menu still defaults to iPadOS after five seconds. Check automatic brightness, Bluetooth discovery and AirDrop separately on hardware.
 
 **R13** adds [Bluetooth discovery pacing, ambient brightness, USB-C display detection and guarded suspend](docs/r1-build.md#r13-hardware-checks). Display output and boot-core power collapse are outside this build. The menu still defaults to iPadOS after five seconds.

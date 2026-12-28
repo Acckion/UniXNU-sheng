@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import sheng_data_volume
+import sheng_ipad_features as features
 import tempfile
 import time
 import tomllib
@@ -106,7 +107,7 @@ def check_model_delta(before, after, sku):
     return set(fields)
 
 
-def compare(before, after, tablet_model=None):
+def compare(before, after, tablet_model=None, *, ipad_features=False):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -114,7 +115,8 @@ def compare(before, after, tablet_model=None):
           "missing per-boot entropy")
     # Values never go to the build log, including when a check fails.
     audio = ("device-tree", "product", "audio")
-    check(set(after) == set(before) | {audio}, "board node set changed")
+    extra = {features.MAPS} if ipad_features else set()
+    check(set(after) == set(before) | {audio} | extra, "board node set changed")
     check(after[audio] == {"name": b"audio\0", "acoustic-id": struct.pack("<I", 2029)},
           "missing or unexpected J820AP audio properties")
     if audio in before:
@@ -124,6 +126,9 @@ def compare(before, after, tablet_model=None):
                (("device-tree", "product"), "product-soc-name")}
     if tablet_model is not None:
         allowed.update(check_model_delta(before, after, tablet_model))
+    if ipad_features:
+        check(tablet_model == TABLET_MODEL, "iPad capabilities require the selected model")
+        allowed.update(features.changes(before, after))
     delta = {(path, k) for path in before for k in before[path].keys() | after[path].keys()
              if before[path].get(k) != after[path].get(k)}
     check(delta <= allowed, "unexpected changes to board properties")
@@ -132,6 +137,8 @@ def compare(before, after, tablet_model=None):
           and after["device-tree", "product"].get("product-soc-name") == soc.encode("ascii") + b"\0",
           "unexpected tablet product or vnode limit")
     changes = sorted([k for _, k in delta] + ([] if audio in before else ["acoustic-id"]))
+    if ipad_features and features.MAPS not in before:
+        changes = sorted(changes + ["maps/adaptive-ui"])
     return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
 
 
@@ -153,7 +160,7 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model)
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=True)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -228,7 +235,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r14", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r15", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

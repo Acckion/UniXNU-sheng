@@ -579,6 +579,55 @@ class Images(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 pack['compare'](self.before, bad)
 
+    def test_24a446_native_tablet_flags(self):
+        f = pack['features']
+        root = ('device-tree',)
+        base = copy.deepcopy(self.after)
+        base[root] = {'model': b'iPad17,3\0', 'compatible': b'J820AP\0xiaomi,sheng\0qcom,sm8550\0',
+                      'model-number': b'A3360\0', 'regulatory-model-number': b'A3360\0'}
+        base[f.PRODUCT].update({'model': b'J820AP\0', 'product-name': b'iPad Pro 13-inch (M5)\0',
+                                'product-soc-name': b'Apple M5\0', 'artwork-display-gamut': b'sRGB\0',
+                                'thin-bezel': struct.pack('<I', 1)})
+        new = copy.deepcopy(base)
+        new[self.chosen]['random-seed'] = bytes([0x69]) * 256
+        new[f.PRODUCT].update(f.PROFILE)
+        new[f.MAPS] = dict(f.MAP_PROPERTIES)
+        report = pack['compare'](base, new, 'A3360', ipad_features=True)
+        self.assertEqual(report['changed_properties'], sorted(f.CHANGES + ['random-seed']))
+        self.assertEqual(len(f.CHANGES), 21)
+        self.assertEqual(len(f.MARKERS), 6)
+        for k in ('ui-floating-live-app', 'ui-pinned-app', 'ui-overlay-app', 'ui-pip'):
+            self.assertEqual(new[f.PRODUCT][k], b'')
+        for k in ('medusa-overlay-app-capability', 'display-mirroring', 'bluetooth-le', 'supports-apple-pencil'):
+            self.assertEqual(new[f.PRODUCT][k], struct.pack('<I', 1))
+        for key, value in f.PROFILE.items():
+            for malformed in (None, value + b'\0', bytes(8)):
+                bad = copy.deepcopy(new)
+                if malformed is None:
+                    del bad[f.PRODUCT][key]
+                else:
+                    bad[f.PRODUCT][key] = malformed
+                with self.subTest(key=key, value=malformed), self.assertRaises(ValueError):
+                    pack['compare'](base, bad, 'A3360', ipad_features=True)
+        for path, key, value in [(f.MAPS, 'adaptive-ui', b'\0'), (f.MAPS, '3d-maps', b'\1'),
+                                 (f.PRODUCT, 'artwork-display-gamut', b'P3\0'),
+                                 (f.PRODUCT, 'supports-apple-pencil', bytes(4)),
+                                 (f.PRODUCT, 'device-perf-memory-class', bytes(4)),
+                                 (f.PRODUCT, 'oled-display', b'\1'),
+                                 (self.audio, 'supports-always-listening', b'\1'),
+                                 (root, 'serial-number', b'test')]:
+            bad = copy.deepcopy(new)
+            bad[path][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                pack['compare'](base, bad, 'A3360', ipad_features=True)
+        with self.assertRaises(ValueError):
+            pack['compare'](base, new, 'A3360')
+        with self.assertRaises(ValueError):
+            pack['compare'](base, new, ipad_features=True)
+        del new[f.MAPS]
+        with self.assertRaises(ValueError):
+            pack['compare'](base, new, 'A3360', ipad_features=True)
+
     def test_tablet_product_is_non_unique_and_board_specific(self):
         root, product = ('device-tree',), ('device-tree', 'product')
         old = copy.deepcopy(self.after)

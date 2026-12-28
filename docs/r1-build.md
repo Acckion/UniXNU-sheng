@@ -329,7 +329,8 @@ trusted session and recovery after one reconnect separately. If enumeration
 is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
-Include all nine historical controls in the final verification command.
+For the optional historical comparison, pass all of the following controls.
+For routine R15 builds use the R14 control alone.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -341,15 +342,88 @@ Include all nine historical controls in the final verification command.
 --reference-r10 "$R10_MENU" "$R10_PAYLOAD" \
 --reference-r11 "$R11_MENU" "$R11_PAYLOAD" \
 --reference-r12 "$R12_MENU" "$R12_PAYLOAD" \
---reference-r13 "$R13_MENU" "$R13_PAYLOAD"
+--reference-r13 "$R13_MENU" "$R13_PAYLOAD" \
+--reference-r14 "$R14_MENU" "$R14_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11, R12, R13 and R14.
+All 68 entries must match across R10, R11, R12, R13, R14 and R15.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
 audio and USB paths. Keep the verified R13 readback locally for recovery.
+
+## R15 iPad interface support
+
+R14 booted with the expected iPad17,3, J820AP and A3360 labels. Settings
+showed the automatic brightness control, but the user saw no useful
+automatic response. The sensor sent events without direct backlight writes.
+Keep the same manual path. Both peers failed to discover each other in
+AirDrop even though the tablet registered awdl0 and ran the sharing services.
+
+### Changes from R14
+
+Only the iPadOS 27.0.1 build receives these 21 typed properties from the
+matching DeviceTree.j820ap on the local 24A446 restore image. The
+[profile verifier](../scripts/sheng_ipad_features.py) checks every value
+and the compact image is checked again. A zero-length marker occupies zero
+bytes, including no terminator.
+
+| Property group | Values | Test on the tablet |
+| --- | --- | --- |
+| Tablet UI resources | product description, sub-product type, unique model, pad idiom, subtype 2752 and scale 2 | Confirm model, layout and icons after unlock. |
+| App windows and video | medusa-overlay-app-capability, ui-floating-live-app, ui-overlay-app, ui-pinned-app, ui-pip | Test two actual windows, a bottom-edge pause, the app switcher and picture in picture separately. |
+| Discovery and video output | bluetooth-le and display-mirroring | Check peer discovery in both directions and screen mirroring independently. Wired DP still probes a link only. |
+| Interaction | assistant, dictation, offline-dictation, supports-apple-pencil, natural-volume-arrangement | Check the Settings panes and the volume buttons after rotation. Keep permission prompts and user preferences intact. |
+| Other | ptp-large-files, supports-avatars, maps/adaptive-ui | Check import with a trusted computer, the avatar editor and Maps layout. |
+
+The Pencil setting is an explicit UI compatibility flag. The Novatek frame
+filter still discards stylus packets. Pencil pairing, ink, tilt and pressure
+have no device acceptance yet. The voice flags request the stock UI without
+enabling a microphone, wake word, speech uploads or any permission. System
+language, microphone routing, assets and service availability still matter.
+
+The generator preserves sRGB, the original audio node, real memory and CPU
+features, button layout, K2, the B1 manual slider and the native light event
+service. No other Apple device's calibration, hardware serial, account,
+key, cloud or network identifier is imported. Keep the physical camera,
+modem, HDR, video capture and secure hardware declarations unchanged.
+
+### AirDrop discovery
+
+The station interface now follows the
+[fuxi CARD_CAPS implementation](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/package/WifiNet.cpp#L1333-L1342)
+([BSD-2-Clause-Patent](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/LICENSE)).
+The [official fuxi revision](https://github.com/UniXNU/UniXNU-fuxi/blob/46b01e5cb41736a029aa7050f9238d6c4c95cade/package/WifiNet.cpp#L1332-L1341)
+has the same behavior. When AWDL has attached and the caller provides at
+least 23 bytes, return the extended size with zero padding. Short calls and
+a missing interface keep the original response. Preserve station capabilities,
+report bit 32 only when ready, and leave NAN off. No change to transport
+selection, pairing, contacts policy, receiving mode or prompts.
+
+The existing periodic thread publishes a versioned numeric snapshot at
+`IO80211P2PInterface.ShengAWDL`. Its 22 little-endian 32-bit fields are
+version, station state, station MHz, interface up, link, client opens,
+denials, event subscriptions, link starts, enabled, sync, master, peers,
+escalation, current MHz, built PSF, received PSF, built MIF, received MIF,
+built data, received data and drops. Only fields 0 through 8 are useful
+without a link. Frame construction does not prove reception.
+
+The Bluetooth entry keeps its existing 24 words and adds `ShengBLE`.
+Version 1 contains four groups for advertising enable, scan enable,
+advertising data, and advertising parameters. Each group has request,
+completion, failure and last error counts or codes. The last two words
+count advertising and scan disable requests. Enable completions include
+the matching disable opcode. No names, addresses or packets are published.
+
+For an R15 comparison supply `--reference-r14 "$R14/menu.img" "$R14/efi/payload/payload.img"`
+to the candidate verifier. Older control images are optional as a group.
+The 68 runtime entries, original Android boot input, independent Data volume
+and policy must be identical. The host checks 72 stock jobs and eight
+Settings bundles including Pencil and handwriting. A passing check only
+establishes what is in the image. Check each menu and the activity behind
+it separately after boot.
+
 
 ## R14 tablet integration
 

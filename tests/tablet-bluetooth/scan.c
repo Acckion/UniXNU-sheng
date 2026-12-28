@@ -40,6 +40,25 @@ static void outgoing(struct qbt *q,const uint8_t *bytes,unsigned len,int offset,
 #define PACE(a,k) outgoing(&q,a,sizeof(a),k,80)
 int main(void) {
     struct qbt q; setup(&q);
+    // The same parser sees fragmented H4 writes. No command or payload byte
+    // may change, and completions must not be inferred from a queued request.
+    static const uint8_t adv[]={1,0x39,0x20,6,1,1,3,0,0,0}, off[]={1,0x0a,0x20,1,0};
+    static const uint8_t scan[]={1,0x0c,0x20,2,1,1}, stop[]={1,0x42,0x20,6,0,0,0,0,0,0};
+    static const uint8_t data[]={1,0x37,0x20,7,1,3,1,3,0xa1,0xb2,0xc3};
+    static const uint8_t params[19]={1,6,0x20,15};
+    static const uint8_t ok[]={4,14,4,1,0x39,0x20,0}, err[]={4,14,4,1,0x37,0x20,12};
+    static const uint8_t denied[]={4,15,4,17,1,0x42,0x20}, pending[]={4,15,4,0,1,6,0x20};
+    KEEP(adv); KEEP(off); KEEP(scan); KEEP(stop); KEEP(data); KEEP(params); KEEP(acl);
+    RX(ok); RX(err); RX(denied); RX(pending);
+    uint32_t row[ShengBtBleWords];
+    const uint32_t expected[]={1, 1,1,0,0, 1,0,1,17, 1,0,1,12, 1,0,0,0, 1,1};
+    _Static_assert(sizeof row==sizeof expected,"BLE row");
+    sheng_bt_ble_snapshot(&q,row);
+    assert(!memcmp(row,expected,sizeof row));
+    setup(&q);
+    sheng_bt_ble_snapshot(&q,row);
+    assert(row[0]==1);
+    for(unsigned i=1;i<ShengBtBleWords;i++) assert(row[i]==0);
     // Apple's background extended-scan command: 30 ms in a 300 ms interval.
     static const uint8_t background[]={1,0x41,0x20,8,1,0,1,1,0xe0,1,48,0};
     KEEP(background);

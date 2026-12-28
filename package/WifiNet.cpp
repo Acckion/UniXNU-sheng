@@ -971,8 +971,16 @@ int apple80211(bool set, apple80211req &rq) {
   case kCardCaps:
     sheng_wifi_caps_fill(out.raw);
 #if SHENG_TABLET_WIFI_27
-    // Keep sheng's 12-byte reply. AWDL capability bit 32 is live only after attachment.
-    if (tabletAwdlReady()) out.raw[4] |= 1u;
+    // Extended CARD_CAPS follows UniXNU/UniXNU-fuxi 46b01e5cb41736a029aa7050f9238d6c4c95cade,
+    // package/WifiNet.cpp (BSD-2-Clause-Patent). Preserve sheng's station bits and short replies.
+    if (tabletAwdlReady()) {
+      out.raw[4] |= 1u;                                      // AWDL, bit 32
+      out.raw[9] &= static_cast<uint8_t>(~1u);               // no NAN, bit 72
+      if (rq.req_len >= SHENG_AWDL_CAPS_BYTES) {
+        memset(out.raw + SHENG_WIFI_CAPS_BYTES, 0, SHENG_AWDL_CAPS_BYTES - SHENG_WIFI_CAPS_BYTES);
+        return answer_bytes(rq, out.raw, SHENG_AWDL_CAPS_BYTES);
+      }
+    }
 #endif
     return answer_bytes(rq, out.raw, SHENG_WIFI_CAPS_BYTES);
   case kPhyMode: w[0] = 1; w[1] = SHENG_APPLE80211_SUPPORTED_MODES; w[2] = st.state == NW_STA_UP ? sheng_wifi_apple_phy_mode(st.phy_mode, st.freq_mhz) : 0; return copy_out(rq, w, 12);
@@ -1424,6 +1432,7 @@ void trafficLog(void *, wait_result_t) {
     age_rx_spares();
 #if SHENG_TABLET_WIFI_27
     tabletScanTick();
+    tabletAwdlReport(st);
 #endif
 #if SHENG_WIFI_ETHERNET
     if (!gIf) { gIf = sheng_ethernet_ifnet(); if (!gIf) continue; }

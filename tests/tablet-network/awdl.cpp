@@ -70,14 +70,16 @@ static void IOLockFree(IOLock *l) { assert(!l->held); --locks; delete l; }
 static void *IOMallocData(size_t n) { if (fail==State) return nullptr; ++dataBlocks; return malloc(n); }
 static void IOFreeData(void *p, size_t) { assert(p); free(p); --dataBlocks; }
 static int copyin(user_addr_t src,void *dst,size_t n) { memcpy(dst,reinterpret_cast<void *>(src),n); return 0; }
-static int copyout(void *src,user_addr_t dst,size_t n) { memcpy(reinterpret_cast<void *>(dst),src,n); return 0; }
+static int copyout(const void *src,user_addr_t dst,size_t n) { memcpy(reinterpret_cast<void *>(dst),src,n); return 0; }
 static void sheng_wifi_wake() {}
 static void (*sheng_bt_set_awdl_coex)(int)=[](int active){coex=active;};
 void nw_wifi_awdl_set_events(const nw_wifi_awdl_events *ops) { assert(ops && !callbacks); callbacks=ops; }
 int nw_wifi_awdl_configure(int active,uint32_t,const uint8_t *mac) {
   assert(!memcmp(secondary,mac,6)); enabled=active; ++configurations; return 0;
 }
-void nw_wifi_awdl_status_get(nw_wifi_awdl_status *st) { *st={}; st->enabled=enabled; }
+static nw_wifi_awdl_status simulated{};
+static uint32_t publishedRow[22], attempts, snapshots;
+void nw_wifi_awdl_status_get(nw_wifi_awdl_status *st) { ++snapshots; *st=simulated; st->enabled=enabled; }
 void nw_wifi_awdl_sleep_quiesce() {
   enabled=false; ++quiesces;
   if (callbacks) callbacks->bt_coex_changed(0);
@@ -132,6 +134,13 @@ struct IOService;
 static IOService *published;
 struct IOService : OSObject {
   void setName(const char *) {}
+  bool setProperty(const char *key,uint32_t *row,size_t n) {
+    assert(this==published && !strcmp(key,"ShengAWDL") && n==sizeof publishedRow);
+    ++attempts;
+    if (fail==Property) return false;
+    memcpy(publishedRow,row,n);
+    return true;
+  }
   template<typename... Args> bool setProperty(const char *,Args...) { return fail!=Property; }
   bool init(){ return fail!=Init; }
   bool attach(IOService *){ return fail!=Attach; }
@@ -240,15 +249,35 @@ extern "C" void sheng_wifi_awdl_interface_power(int);
 #include "ShengWifiAwdl.inc"
 #include "awdl-glue.inc"
 
-static int answer_bytes(apple80211req &,const uint8_t *src,size_t n) {
-  uint8_t expected[SHENG_WIFI_CAPS_BYTES]; sheng_wifi_caps_fill(expected);
-  if (tabletAwdlReady()) expected[4]|=1;
-  assert(n==sizeof expected && !memcmp(src,expected,n)); return 0;
-}
-static int checkCaps(){
-  struct { uint8_t raw[32]; } out{};
-  apple80211req rq{};
+#include "awdl-answer.inc"
+static int stationCaps(apple80211req &rq) {
+  struct { uint8_t raw[32]; } out;
+  memset(out.raw,0xcc,sizeof out.raw);
 #include "awdl-caps.inc"
+}
+
+static int checkCaps() {
+  static_assert(SHENG_WIFI_CAPS_BYTES==12 && SHENG_AWDL_CAPS_BYTES==23);
+  uint8_t expected[23]{};
+  sheng_wifi_caps_fill(expected);
+  if (tabletAwdlReady()) expected[4]|=1;
+  assert(!(expected[9]&1));
+  for (unsigned kernel=0;kernel<=1;++kernel) {
+    for (uint32_t room=0;room<=32;++room) {
+      uint8_t guarded[34];
+      memset(guarded,0xa5,sizeof guarded);
+      apple80211req rq{};
+      rq.req_kernel=kernel; rq.req_len=room;
+      assert(stationCaps(rq)==EINVAL && rq.req_len==room);
+      rq.req_data=reinterpret_cast<user_addr_t>(guarded+1);
+      const uint32_t length=tabletAwdlReady() && room>=23 ? 23u : 12u;
+      assert(!stationCaps(rq) && rq.req_len==length);
+      const uint32_t copied=room<length ? room : length;
+      assert(!memcmp(guarded+1,expected,copied) && guarded[0]==0xa5);
+      for (unsigned i=copied+1;i<sizeof guarded;++i) assert(guarded[i]==0xa5);
+    }
+  }
+  return 0;
 }
 
 static int syncRequest(int active) {
@@ -263,6 +292,8 @@ static int syncRequest(int active) {
 static void checkIdle() {
   assert(!tabletAwdlReady() && !gAwdlStarted && !gAwdlProvider && !gAwdlPending && !gAwdlIf);
   assert(!callbacks && !registrations && !configurations && !allocated);
+  tabletAwdlReport({});
+  assert(!attempts && !snapshots && !gAwdlPublished);
   assert(!locks && !dataBlocks && objects==1 && refs==1 && !checkCaps());
   assert(gIf==&station && station.mtu==1500 && !station.priv);
   apple80211req rq{};
@@ -361,6 +392,21 @@ int main() {
     set(4,12); set(16,1);
     assert(!method(0) && enabled && gAwdlLink && configurations==1 && sends>1);
     assert(!customSchedules && gAwdlState->chanseq[0]==6 && gAwdlState->chanseq[8]==6);
+    nw_wifi_status sta{};
+    sta.state=NW_STA_UP; sta.freq_mhz=5180;
+    memset(sta.ssid,0xab,sizeof sta.ssid);
+    memset(simulated.self_mac,0xcd,sizeof simulated.self_mac);
+    memset(simulated.peers,0xef,sizeof simulated.peers);
+    simulated.sync_enabled=1; simulated.peer_count=2; simulated.escalated=1;
+    simulated.current_freq_mhz=2437;
+    simulated.tx_psf=10; simulated.rx_psf=9; simulated.tx_mif=8; simulated.rx_mif=7;
+    simulated.tx_data=6; simulated.rx_data=5; simulated.rx_dropped=4;
+    fail=Property; tabletAwdlReport(sta); fail=None;
+    assert(attempts==1 && !publishedRow[0] && enabled);
+    tabletAwdlReport(sta); tabletAwdlReport(sta);
+    const uint32_t expected[]={1,NW_STA_UP,5180,1,1,1,1,1,1,1,1,0,2,1,2437,10,9,8,7,6,5,4};
+    assert(attempts==2 && !memcmp(publishedRow,expected,sizeof expected));
+    simulated={};
     assert(gAwdlState->chanseq[2]==149 && gAwdlState->chanseq[10]==149);
     region="DE";
     sheng_awdl_refresh_country(gAwdlState,&kAwdlOps,nullptr);
@@ -395,6 +441,10 @@ int main() {
     callbacks->bt_coex_changed(1); assert(coex==1);
     sheng_wifi_awdl_platform_power(0);
     assert(!enabled && !coex && !gAwdlLink && !lastAvailable);
+    const unsigned reads=snapshots;
+    tabletAwdlReport(sta);
+    assert(attempts==3 && snapshots==reads && publishedRow[8]==1 && !publishedRow[4]);
+    for(unsigned i=9;i<22;++i) assert(!publishedRow[i]);
     sheng_wifi_awdl_platform_power(1);
     assert(!enabled && !coex && !gAwdlLink && lastAvailable);
     region="CN";
@@ -418,10 +468,11 @@ int main() {
     assert(!params.ioctl(gAwdlIf,SIOCSIFFLAGS,nullptr));
     assert(!enabled && !syncRequest(1) && enabled && !syncRequest(0) && !enabled);
     // Kernel-lifetime resources are released only by the host fixture.
+    OSSafeReleaseNULL(gAwdlPublished);
     published->release(); ifnet_release(gAwdlIf);
     IOFreeData(gAwdlNodes,sizeof(*gAwdlNodes)); IOFreeData(gAwdlState,sizeof(*gAwdlState));
     IOLockFree(gAwdlEventPipeLock); IOLockFree(gAwdlNodeLock); IOLockFree(gAwdlLock);
   }
   assert(!objects && !refs && !locks && !dataBlocks && !allocated);
-  puts("PASS tablet AWDL: opt-in, rollback, caller restrictions, 248-byte event 55 in KEV and IOUC, TX/RX, coexistence, 16 power states, station isolation");
+  puts("PASS tablet AWDL: opt-in, rollback, caller restrictions, 248-byte event 55 in KEV and IOUC, TX/RX, ShengAWDL v1 counters, coexistence, 16 power states, station isolation");
 }

@@ -8,6 +8,7 @@ namespace {
 ifnet_t gAwdlIf;
 bool gAwdlLink;
 bool gAwdlIfUp;
+uint32_t gAwdlOpens, gAwdlDenied, gAwdlPipeStarts, gAwdlLinkStarts;
 int (*gAwdlOutput)(mbuf_t);
 int (*gAwdlRequest)(unsigned long, void *);
 int (*gAwdlKernelRequest)(unsigned long, void *, void *, uint32_t);
@@ -118,6 +119,7 @@ class IO80211APIUserClient : public IOUserClient {
       eventPipeNext = gAwdlEventPipeClients;
       gAwdlEventPipeClients = this;
       eventPipeRegistered = true;
+      __atomic_fetch_add(&gAwdlPipeStarts, 1u, __ATOMIC_RELAXED);
     }
     IOLockUnlock(lock);
     OSSafeReleaseNULL(ring);
@@ -146,6 +148,7 @@ class IO80211APIUserClient : public IOUserClient {
       eventPipeNext = gAwdlEventPipeClients;
       gAwdlEventPipeClients = this;
       eventPipeRegistered = true;
+      __atomic_fetch_add(&gAwdlPipeStarts, 1u, __ATOMIC_RELAXED);
     }
     IOLockUnlock(lock);
     if (releaseOld) releaseAsyncReference64(oldRef);
@@ -292,8 +295,10 @@ class IO80211P2PInterface : public IO80211Interface {
     if (type != 0 || !handler) return kIOReturnUnsupported;
     *handler = nullptr;
     if (!tabletAwdlReady() || !gAwdlKernelRequest) return kIOReturnNotReady;
-    if (!securityID || IOUserClient::clientHasPrivilege(securityID, kIOClientPrivilegeAdministrator) != kIOReturnSuccess)
+    if (!securityID || IOUserClient::clientHasPrivilege(securityID, kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
+      __atomic_fetch_add(&gAwdlDenied, 1u, __ATOMIC_RELAXED);
       return kIOReturnNotPrivileged;
+    }
     IO80211APIUserClient *client = OSTypeAlloc(IO80211APIUserClient);
     if (!client || !client->initWithTask(owningTask, securityID, type)) {
       OSSafeReleaseNULL(client);
@@ -301,6 +306,7 @@ class IO80211P2PInterface : public IO80211Interface {
     }
     if (!client->attach(this)) { client->release(); return kIOReturnError; }
     if (!client->start(this)) { client->detach(this); client->release(); return kIOReturnError; }
+    __atomic_fetch_add(&gAwdlOpens, 1u, __ATOMIC_RELAXED);
     *handler = client;
     return kIOReturnSuccess;
   }
@@ -309,6 +315,29 @@ OSDefineMetaClassAndStructors(IO80211P2PInterface, IO80211Interface);
 
 namespace {
 IO80211P2PInterface *gAwdlPending;
+IO80211P2PInterface *gAwdlPublished; // owns the boot-lifetime reference after registration
+
+// Single writer: the existing one-second trafficLog tick. No new timer, radio
+// command, packet capture or publication from interrupt / locked callbacks.
+// Never copy the complete status: it includes the device and peer addresses.
+void tabletAwdlReport(const nw_wifi_status &station) {
+  auto *publisher = __atomic_load_n(&gAwdlPublished, __ATOMIC_ACQUIRE);
+  if (!publisher) return;
+  static uint32_t previous[22];
+  nw_wifi_awdl_status s{};
+  const bool linked = __atomic_load_n(&gAwdlLink, __ATOMIC_ACQUIRE);
+  if (linked) nw_wifi_awdl_status_get(&s);
+  uint32_t row[] = {
+    1u, station.state, station.freq_mhz, __atomic_load_n(&gAwdlIfUp, __ATOMIC_ACQUIRE), linked,
+    __atomic_load_n(&gAwdlOpens, __ATOMIC_RELAXED), __atomic_load_n(&gAwdlDenied, __ATOMIC_RELAXED),
+    __atomic_load_n(&gAwdlPipeStarts, __ATOMIC_RELAXED), __atomic_load_n(&gAwdlLinkStarts, __ATOMIC_RELAXED),
+    s.enabled, s.sync_enabled, s.is_master, s.peer_count, s.escalated, s.current_freq_mhz,
+    s.tx_psf, s.rx_psf, s.tx_mif, s.rx_mif, s.tx_data, s.rx_data, s.rx_dropped
+  };
+  static_assert(sizeof(row) == sizeof(previous), "ShengAWDL v1 layout");
+  if (memcmp(row, previous, sizeof row) && publisher->setProperty("ShengAWDL", row, sizeof row))
+    memcpy(previous, row, sizeof row);
+}
 
 errno_t awdl_if_output(ifnet_t ifp, mbuf_t m) {
   int (*output)(mbuf_t) = tabletAwdlReady() && ifp == gAwdlIf &&
@@ -359,6 +388,7 @@ errno_t awdl_if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
 void post_awdl_link(bool up) {
   if (!tabletAwdlReady()) return;
   if (__atomic_exchange_n(&gAwdlLink, up, __ATOMIC_ACQ_REL) == up) return;
+  if (up) __atomic_fetch_add(&gAwdlLinkStarts, 1u, __ATOMIC_RELAXED);
   ifnet_set_flags(gAwdlIf, up ? IFF_RUNNING : 0, IFF_RUNNING);
   struct { struct net_event_data data; } payload; memset(&payload, 0, sizeof payload);
   payload.data.if_family = IFNET_FAMILY_ETHERNET; payload.data.if_unit = 0;
@@ -392,7 +422,7 @@ void tabletAwdlStart(IO80211Controller *controller) {
   if (!gAwdlIfUp) sheng_wifi_awdl_interface_power(0);
   __atomic_store_n(&gAwdlReady, true, __ATOMIC_RELEASE);
   gAwdlPending->registerService();
-  gAwdlPending->release();
+  __atomic_store_n(&gAwdlPublished, gAwdlPending, __ATOMIC_RELEASE);
   gAwdlPending = nullptr;
 }
 
