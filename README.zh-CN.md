@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-实机安装的是 [R4](docs/r3-handoff.md#r4-data-binding)。本分支构建 **R4D**，保留 R4 的数据卷检查、两处内核数据引用修复和平板启动服务核验。编译、封包和菜单检查须使用同一份本机 Data 种子。R3、R3W、R3D、R3N 旧镜像找错了卷，仅供比对，请勿安装。读取日志时分开核对 `dual-r4` 和 `dual-r4d`。
+**R5** 修正了这台 1 TB 版 sheng 的 [J820AP 音频入口](docs/r1-build.md#r5-audio)。R4 一次到达完整锁屏，另一次停在内核指针认证报错。R4 和 R4D 的音频调用都指向了 IOAVFamily，旧镜像仅供诊断。
 
-[R4D 对照构建](docs/r1-build.md#compare-with-installed-r4)复用平板上 R4 的运行文件。核验工具按原始构建目录分别拆开两份菜单，检查图形插件、信任缓存、根策略和 Data 种子。启动参数只允许时间和版本标签不同。两个 R4D 包共用日志标记，请按镜像摘要区分。
+[R5 对照构建](docs/r1-build.md#compare-with-installed-r4)保留 R4 的运行文件、信任缓存、根策略和 Data 种子。编译和封包必须使用同一份本机种子。最终菜单中的 197 个虚函数槽位和 46 个音频调用已核验，实机 B 槽 192 MiB 完整读回一致。启动、触控、声音、USB 和熄屏唤醒分别验收。
 
-本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的 1 TB 版 sheng。无背景菜单等待 5 秒后默认进入 HyperOS，也可选 iPadOS 27.0.1（24A446）。[R3 启动记录](docs/r3-handoff.md)说明了 16 KiB 页内核的加载地址修复。实机已到达 I/O 初始化前的检查点，B 槽写入和完整读回一致。首次完整单次启动仍未识别到 iPadOS 的 USB 接口，桌面和永久菜单启动待实测。
+本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的小米平板 6S Pro 12.4。B 槽无背景菜单默认等待 5 秒后进入 HyperOS，也可选 iPadOS 27.0.1。[R3 系列旧构建](docs/r3-handoff.md)的数据卷绑定错误，请勿安装。
 
 - [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。

@@ -83,7 +83,11 @@ def main():
     sys.path.insert(0, str(kit))
     from kc_image import Image
     reference = Path(args[args.index("--fileset-reference") + 1])
-    panic_hook.check_reference(Image(cache.read_bytes()), Image(reference.read_bytes()), Image)
+    import sheng_ioa2
+    donor = Image(cache.read_bytes())
+    sheng_ioa2.check_donor(donor, Image)
+    panic_hook.check_reference(donor, Image(reference.read_bytes()), Image)
+    del donor
     native = Image(Path(args[args.index("--kernel") + 1]).read_bytes())
     panic_hook.check_native(native, native.fixups())
     output = Path(args[args.index("--output") + 1])
@@ -102,7 +106,9 @@ def main():
     flag = compiled["data"].get(HID_ORIGINAL, {})
     check(flag.get("name") == HID_NAME and flag.get("how") == "reviewed",
           "missing or mismatched IOHID assertion flag")
-    panic_hook.check_image(Image(output.read_bytes()), Image, compiled, native)
+    image = Image(output.read_bytes())
+    panic_hook.check_image(image, Image, compiled, native)
+    print("verified IOAudio2", sheng_ioa2.check_image(image, Image))
     print("verified 13 J820AP function bindings and 2 data bindings")
 
 

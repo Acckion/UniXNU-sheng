@@ -198,7 +198,7 @@ class ControlImage(unittest.TestCase):
         self.before = dict(kernel_args='epoch=2 build-tag=dual-r4 log=1 awdl=0',
                            firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
                            payload_kernel_sha256='old')
-        self.after = dict(kernel_args='epoch=3 build-tag=dual-r4d log=1 awdl=0',
+        self.after = dict(kernel_args='epoch=3 build-tag=dual-r5 log=1 awdl=0',
                           firmware_files=dict(self.before['firmware_files']), payload_kernel_sha256='new')
         self.fixed = [p.SEED] + [p.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')]
 
@@ -214,10 +214,10 @@ class ControlImage(unittest.TestCase):
 
     def test_boot_options(self):
         for args in ('epoch=3 build-tag=dual-r4 log=1 awdl=0',
-                     'epoch=3 build-tag=dual-r4d log=1 awdl=1',
-                     'epoch=3 epoch=4 build-tag=dual-r4d log=1 awdl=0',
-                     'epoch=3 build-tag=dual-r4d build-tag=dual-r4d log=1 awdl=0',
-                     'epoch=x build-tag=dual-r4d log=1 awdl=0'):
+                     'epoch=3 build-tag=dual-r5 log=1 awdl=1',
+                     'epoch=3 epoch=4 build-tag=dual-r5 log=1 awdl=0',
+                     'epoch=3 build-tag=dual-r5 build-tag=dual-r5 log=1 awdl=0',
+                     'epoch=x build-tag=dual-r5 log=1 awdl=0'):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.check(self.before, dict(self.after, kernel_args=args))
 

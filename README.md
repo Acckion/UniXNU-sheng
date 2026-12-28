@@ -2,11 +2,11 @@
 
 [中文](README.zh-CN.md)
 
-[R4](docs/r3-handoff.md#r4-data-binding) is the installed test branch. This branch builds **R4D** with the same Data binding check, both reviewed data imports and the sheng startup job check. Keep the existing private Data seed for the kernel build, EFI package and final menu check. The earlier R3, R3W, R3D and R3N images used a different volume identity. Keep them for comparison only. Read `dual-r4` and `dual-r4d` logs separately.
+**R5** fixes a [J820AP audio binding mismatch](docs/r1-build.md#r5-audio) on the 1 TB sheng. The R4 menu reached a complete lock screen on one attempt and stopped in a kernel pointer authentication fault on another. The R4 and R4D audio thunks point into IOAVFamily. Keep those images for diagnosis only.
 
-For a [paired R4D build](docs/r1-build.md#compare-with-installed-r4), supply the installed R4 runtime and its original tree. The checker reopens both menus. It rejects differences in the runtime, trust bundle, root policy, Data seed or boot settings other than time and label. Keep both image hashes with the test.
+The [paired R5 build](docs/r1-build.md#compare-with-installed-r4) keeps the R4 runtime files, trust bundle, root policy and Data seed. Use the same private seed for the kernel build and EFI. The build checks 197 virtual methods and all 46 audio calls in the actual menu. A full 192 MiB R5 readback matched. Boot, touch, sound, USB and sleep need separate observations.
 
-**ipados27-dual** targets the Wi-Fi 1 TB sheng with a dedicated `darwin` partition and a five-second HyperOS default. [R3](docs/r3-handoff.md) corrects the 16 KiB kernel handoff and reached the I/O startup checkpoint on hardware. The installed B-slot readback matched. The first full RAM boot did not establish an iPadOS USB session. Desktop and permanent menu boot remain unverified.
+**ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu defaults to HyperOS after five seconds. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
 
 | Need | Start here |
 | --- | --- |

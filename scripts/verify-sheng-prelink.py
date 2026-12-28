@@ -88,7 +88,9 @@ def verify(ctx, kernel, directory):
     image = Image((first / "kernel.macho").read_bytes())
     layout = inspect(image, a["statistics"], Image)
     reviewed_data = verify_bindings(image, Image, compiled)
-    return dict(independent_prelink=True, layout=layout, candidate_sha256=a["candidate_sha256"],
+    import sheng_ioa2
+    audio = sheng_ioa2.check_image(image, Image)
+    return dict(independent_prelink=True, audio=audio, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
                 adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols), reviewed_data=reviewed_data,
                 closure_count=len(a["closure"]), mapping_complete=a["mapping_complete"],

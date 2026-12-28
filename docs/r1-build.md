@@ -47,7 +47,7 @@ python3 ./unixnu defconfig sheng_ipados27_defconfig --device "$D" --os 27
 python3 ./unixnu status -D "$D" --os ipados-27 --json > "$OUT/status.json"
 python3 ./unixnu tree -D "$D" --os ipados-27
 T="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
-python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --data-ramdisk "$PREVIOUS/scratch-data.img" --kernelcache "$KC" -j 7
+UNIXNU_KERNELCACHE_DECOMPRESSED="$KC" python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --data-ramdisk "$PREVIOUS/scratch-data.img" --kernelcache "$KC" -j 7
 cd "$D"
 python3 scripts/verify-sheng-prelink.py --unixnu "$U" --device "$D" --kernelcache "$KC" --out "$OUT/prelink.json"
 python3 scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" --status "$OUT/status.json" --tree "$T"
@@ -82,14 +82,41 @@ python3 -B tests/dual/test_service_sample.py
 
 The combined check reads the compact FAT back out of the menu and matches all eight extracted files to the source. It compares the prelinked candidate with its map, checks the later EFI kernel including the panic display, validates the original OS resources and checks the signed archive. The boot parent is still B. Nothing here selects a slot, erases Android, formats a volume or changes TWRP.
 
+## R5 audio
+
+The [NativeIOA2Audio driver](https://github.com/UniXNU/NativeIOA2Audio/tree/7811db0)
+carries different bindings for 24A446 and V57AP. Neither layout matches
+the J820AP kernelcache. The [fuxi build](https://github.com/Kerfand/UniXNU-fuxi/blob/5449614/scripts/build-fuxi-touch-hid-27.py)
+selects its own V57AP bindings. The sheng build uses the same upstream
+driver and BSD-2-Clause-Patent thunk macro with a [J820AP table](../scripts/sheng_ioa2.py).
+Keep the decompressed kernelcache available during assembly. The prelink
+also checks it independently, including when the cache variable is absent.
+
+The R4 fault occurred while constructing NativeIOA2Device. Its base
+constructor landed at `0xfffffff009f85bf0` in IOAVFamily, an epilogue
+ending at the photographed `autibsp` at `0xfffffff009f85c00`. The actual
+J820AP constructor starts at `0xfffffff00a084f70` after relocation. All
+39 distinct targets in R4 and R4D failed the ownership check. Retain
+these as negative controls. The code leaves pointer authentication on.
+
+R5 checks the 197 method types, the two nonvirtual entries, the owning
+section and function starts, and all 46 linked call destinations including
+aliases. The same checks run on the kernel extracted from the final menu.
+Both independent prelinks matched. The hardware suite passed 52 commands,
+the dual tests passed 49 cases and the menu passed nine private cases.
+The permanent B-slot readback matched all 192 MiB. Seven other boot
+partitions and both GPT copies matched their previous values. Check the
+menu, lock screen, input, USB, sleep, speaker and microphone separately.
+Do not infer playback from a correct call target.
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
 kernel tree, its runtime directory and the original runtime check. Rebuild
-the R4D kernel with the same original private Data seed. In a fresh output
-directory use the R4 runtime and check for the R4D packaging invocation.
-Pass that runtime again to the final R4D verification command, adding
-`--reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD"`. Keep the R4D tree,
+the R5 kernel with the same original private Data seed. In a fresh output
+directory use the R4 runtime and check for the R5 packaging invocation.
+Pass that runtime again to the final R5 verification command, adding
+`--reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD"`. Keep the R5 tree,
 prelink, menu and payload as the primary inputs. The normal single-build
 check still requires the runtime to have been built from that build's own
 tree.
@@ -102,18 +129,16 @@ the addon, trust bundle, root policy, Data seed or kernel arguments apart
 from the unique epoch and build tag. Keep the two immutable input trees.
 Editing their runtime receipts invalidates the experiment.
 
-The local control pinned all 68 R4 runtime files. The ordinary and paired
-R4D menus carried the same R4D kernel. The ordinary menu failed the R4
-runtime comparison as expected. Both R4D builds use `dual-r4d`, so save the
-image digest and the `reference_r4` receipt alongside each measurement.
-This comparison controls user-space differences. The R4D kernel still
-includes both the watchdog binding and the startup job check.
+Keep both image digests with the test. The paired R5 uses all 68 R4
+runtime files and the `dual-r5` tag. Its kernel also includes the R4D
+watchdog data import and startup job visibility check. The latter checks
+the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The installed reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). These instructions build [R4D](r3-handoff.md#r4d-host-candidate) for host testing. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). These instructions build R5. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
-R4D selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
+R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 
 The R3 build passed 52 host checks, nine menu tests with private fixtures and six DarwinBoot host suites. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. On hardware verify the current slot, both OS selections, display and input, network and time, and service behavior separately. A boot image rollback cannot reverse changes already made to Data by the running OS.
 

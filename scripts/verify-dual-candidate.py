@@ -38,7 +38,7 @@ def compare_r4(before, after):
         require(len(epochs) == 1 and epochs[0].isdecimal(), 'unexpected epoch')
         return [v for v in args if not v.startswith(('epoch=', 'build-tag='))]
 
-    require(settings(before, 'dual-r4') == settings(after, 'dual-r4d'), 'boot options changed')
+    require(settings(before, 'dual-r4') == settings(after, 'dual-r5'), 'boot options changed')
     keep = [payload.KERNEL + ext for ext in ('.gpuaddon', '.trustcache', '.vroot')] + [payload.SEED]
     require(all(before['firmware_files'][p] == after['firmware_files'][p] for p in keep),
             'reference runtime, trust, root or seed changed')
@@ -124,6 +124,9 @@ def main():
         checks['strict_profile'](record)
         mapping = json.loads(kernel.with_suffix('.map.json').read_text())
         installed = Image(actual[payload.KERNEL])
+        import sheng_ioa2
+        require(sheng_ioa2.check_image(installed, Image) == proof['audio'],
+                'compact kernel audio targets differ from prelink')
         require(inspect(installed, record['statistics'], Image) == proof['layout'],
                 'compact kernel layout changed')
         require(checks['verify_bindings'](installed, Image, mapping) == proof['reviewed_data'],

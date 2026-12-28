@@ -702,12 +702,19 @@ if USE_NATIVE_IOA2_AUDIO:
     compile_cpp_asm(IOA2 / 'src/NativeIOA2Audio.cpp', IOA2_OUT / 'NativeIOA2Audio.raw.s', ('-Oz', '-I', str(IOA2 / 'include')))
     patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py',
                  '--in', IOA2_OUT / 'NativeIOA2Audio.raw.s', '--out', IOA2_OUT / 'NativeIOA2Audio.s']
-    kc_env = os.environ.get('UNIXNU_KERNELCACHE_DECOMPRESSED')
-    if kc_env and Path(kc_env).is_file():
-        patch_cmd += ['--kernelcache', Path(kc_env)]
+    import sheng_ioa2
+    # The driver defaults to a different 24A446 target. The J820AP check at
+    # prelink is mandatory even for CLI builds without a cache environment.
+    kc_env = os.environ.get('UNIXNU_KERNELCACHE_DECOMPRESSED') or os.environ.get('UNIXNU_KERNELCACHE')
+    if kc_env:
+        from kc_image import Image
+        sheng_ioa2.check_donor(Image(Path(kc_env).read_bytes()), Image)
+        patch_cmd += ['--kernelcache', Path(kc_env), '--vtable-va', hex(sheng_ioa2.DONOR + sheng_ioa2.VT)]
+    ioa2_bindings = IOA2_OUT / 'IOAudio2Bindings.J820AP.S'
+    sheng_ioa2.emit(IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S', ioa2_bindings)
     run(patch_cmd)
     run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', IOA2_OUT / 'NativeIOA2Audio.s', '-o', IOA2_OUT / 'NativeIOA2Audio.late.o'])
-    run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S', '-o', IOA2_OUT / 'IOAudio2Bindings.o'])
+    run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', ioa2_bindings, '-o', IOA2_OUT / 'IOAudio2Bindings.o'])
     board_objects += [IOA2_OUT / 'NativeIOA2Core.o', IOA2_OUT / 'NativeIOA2Audio.late.o', IOA2_OUT / 'IOAudio2Bindings.o']
     print('Audio: pure-kernel NativeIOA2Audio bound for iPadOS 27 (24A446)')
 for stem in ('QcomMdt', 'FatVolume', 'QcomQrtr', 'ShengQrtr', 'ShengAls', 'ShengTftp', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh', 'ShengBattmgr', 'ShengChargeAuth',
@@ -1188,7 +1195,7 @@ sources += [KITS / name for name in ('AudioProbe.cpp', 'ShengAudioReach.c', 'She
 if USE_NATIVE_IOA2_AUDIO:
     sources += [IOA2 / 'include/NativeIOA2Audio.h', IOA2 / 'include/NativeIOA2Core.h', IOA2 / 'include/OriginalIOAudio2ABI.h',
                 IOA2 / 'src/NativeIOA2Core.c', IOA2 / 'src/NativeIOA2Audio.cpp', IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S',
-                IOA2 / 'scripts/patch_ioa2_asm.py']
+                IOA2 / 'scripts/patch_ioa2_asm.py', Path(sheng_ioa2.__file__)]
 sources += [ROOT / 'scripts/build-qca-bluetooth.py', BLUETOOTH / 'tools/source-lock.json']
 sources += [Path(name) for name in json.loads((board_dir / 'qca-bluetooth/report.json').read_text())['source']]
 for directory in ('include', 'src', 'shim', 'out/linux'):
