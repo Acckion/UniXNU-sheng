@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-**R15** 增加了[多任务、画中画、屏幕镜像和 Apple Pencil 等系统功能声明](docs/r1-build.md#r15-ipad-interface-support)，并改进隔空投送发现时的无线能力应答。R14 已出现自动亮度开关，调光未生效，隔空投送双方互不可见。手写笔只加入支持标记，触控驱动仍会过滤笔数据。
+**R15** 已在小米平板上启动。[实机验收](docs/r1-build.md#r15-device-results)确认窗口可以缩小或并排使用，Apple Pencil 设置页可见。触控驱动仍会过滤笔数据。隔空投送双向发现均未通过，自动亮度暂缓处理。
 
 **R14** 统一为 [13 英寸 iPad Pro（M5）Wi-Fi 版的显示信息](docs/r1-build.md#r14-tablet-integration)，接入系统环境光传感器并启用 AWDL。驱动只上报照度，由 iPadOS 决定亮度。菜单仍在 5 秒后进入 iPadOS。系统自动亮度、蓝牙搜索和隔空投送需分别实测。
 

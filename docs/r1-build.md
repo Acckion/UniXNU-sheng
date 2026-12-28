@@ -425,6 +425,24 @@ establishes what is in the image. Check each menu and the activity behind
 it separately after boot.
 
 
+### R15 device results
+
+The R15 B-slot build reached iPadOS. Over USB the product node matched 20
+of the 21 new properties. The packed tree contains the Maps marker. The
+USB query did not return it. Treat this one as verified in the image only.
+
+| Check | Observation | Limit |
+| --- | --- | --- |
+| Choose Windowed Apps, open Safari and try resizing or placing it beside Settings | Windowing worked | App Switcher gestures and Stage Manager need separate checks |
+| Look for Apple Pencil in Settings | The page appeared | The panel driver still filters pen packets |
+| Set the receiver to Everyone for 10 Minutes, browse on the sender, then swap roles | Neither list showed a peer | No file was sent |
+
+During 128 USB samples over 158.88 seconds, the registered peer interface
+was up. Successful user client opens, recorded privilege denials, event
+subscriptions and link starts remained at zero. See the
+[discovery notes](tablet-network.md#r15-discovery-results) for what these
+counters can establish.
+
 ## R14 tablet integration
 
 ### Model and installation
@@ -591,7 +609,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R14 with a dual-r14 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R15 recipe uses the dual-r15 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

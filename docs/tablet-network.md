@@ -61,6 +61,26 @@ The [source map](../package/fuxi-wifi/README.md) lists the imported station stat
 
 The iPadOS target now compiles [WifiAwdl.cpp](../package/WifiAwdl.cpp) and [ShengWifiAwdl.inc](../package/ShengWifiAwdl.inc). The first interface publishes before the optional peer path. The previous iOS object had only return instructions. The new object and station glue link to the existing network and Bluetooth services. Registration failure does not advertise a working interface. Control remains subject to operating system privileges and sandbox checks.
 
-R1 sets `awdl=0` once. It does not advertise an active peer interface. A separate development profile would replace that argument and need its own acceptance checks. The production verifier rejects a second value and requires zero. Tests exercise synthetic peer events, receive and transmit, coexistence, registration and release, sleep and failed attachment. The 42 phone assertions also pass. This does not establish system discovery, AirDrop transfer, Continuity or background reliability.
+R1 used a single `awdl=0` setting. R14 and R15 use a single `awdl=1` setting.
+The current verifier checks the board and packaged values. Host tests exercise
+synthetic peer events, receive and transmit, coexistence, sleep, registration
+and failed attachment. The 42 phone assertions also pass.
+
+### R15 discovery results
+
+With the receiving device set to Everyone for 10 Minutes in each direction,
+neither side saw a recipient. The tablet registered awdl0 and ran sharingd,
+wifid, wifip2pd and bluetoothd. The Bluetooth controller reported five
+advertising starts, five stops and 47 scan starts with no command failures.
+The 1,706 additional extended scan reports include repeats and do not
+identify the other device.
+
+The driver never recorded a link start. The client counters measure successful
+opens and one specific privilege check. Unsupported request types, an unready
+interface, early errors and requests stopped before the driver can all leave
+these counters at zero. The BSD control path has a separate entry point.
+Disconnected samples do not read the radio frame counters. To narrow the
+failure, distinguish requests at each entry point and their first returned
+status while keeping the existing access checks and receiver policy.
 
 Run `scripts/check-wcn-power.py`, `scripts/check-tablet-network.py`, `scripts/check-wifi-association.py`, `scripts/check-wifi-awdl-host.py` and `scripts/check-tablet-awdl.py` with Python. [verify-awdl-transport.py](../scripts/verify-awdl-transport.py) checks the generated AArch64 symbols and effective payload setting. Keep the original station, radio firmware and Bluetooth clocks together.
