@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Derived from Kerfand/UniXNU-fuxi 5449614, package/org.unixnu.fuxi-selfcheck.plist. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.unixnu.sheng-selfcheck</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/libexec/sheng-selfcheck</string>
+        <string>--boot</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>UserName</key>
+    <string>mobile</string>
+    <key>GroupName</key>
+    <string>mobile</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

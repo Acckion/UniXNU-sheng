@@ -1,0 +1,414 @@
+diff --git a/config/sheng_ipados_defconfig b/config/sheng_ipados_defconfig
+index ba2028d..a8a60b5 100644
+--- a/config/sheng_ipados_defconfig
++++ b/config/sheng_ipados_defconfig
+@@ -10,8 +10,8 @@ CONFIG_KSHIM_LVGL=y
+ # force STAR_CHART into its compact fallback.
+ CONFIG_KSHIM_UI_ROTATION_CCW=0
+ CONFIG_KSHIM_MENU_ENTRY_DURATION_MS=0
+-# 20 logical 3048-pixel rows (3048 * 4 * 20); fits the 4 MiB runtime slot.
+-CONFIG_KSHIM_LVGL_BUFFER_BYTES=243840
++# 10 logical 3048-pixel rows (3048 * 4 * 10); fits the 4 MiB runtime slot.
++CONFIG_KSHIM_LVGL_BUFFER_BYTES=121920
+ # CONFIG_KSHIM_TOUCH is not set
+ # CONFIG_KSHIM_SMP is not set
+ # CONFIG_KSHIM_UEFI_TEST_MENU is not set
+@@ -37,5 +37,5 @@ CONFIG_KSHIM_QCOM_REBOOT=y
+ CONFIG_KSHIM_SPLASH_FALLBACK=y
+ CONFIG_KSHIM_SPLASH_FALLBACK_STRIDE=12192
+ 
+-CONFIG_KSHIM_BOOT_LAST=y
++# CONFIG_KSHIM_BOOT_LAST is not set
+ CONFIG_KSHIM_CHARGER_MODE=y
+diff --git a/vendor/kshim/CMakeLists.txt b/vendor/kshim/CMakeLists.txt
+index 73581f6..2631420 100644
+--- a/vendor/kshim/CMakeLists.txt
++++ b/vendor/kshim/CMakeLists.txt
+@@ -5,7 +5,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+ set(CMAKE_SYSTEM_NAME Generic)
+ set(CMAKE_SYSTEM_PROCESSOR aarch64)
+ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -shared -static -Wl,--build-id=none -Wl,-Bsymbolic -Wl,--no-dynamic-linker -Wl,--no-undefined -Wl,--gc-sections")
++set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -shared -static -Wl,--build-id=none -Wl,-Bsymbolic -Wl,--no-dynamic-linker -Wl,--no-undefined -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-Map,${CMAKE_BINARY_DIR}/atlas.map")
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffreestanding -nostdlib -mno-outline-atomics -g -fno-common -nostartfiles -mstrict-align -march=armv8-a -Os -std=gnu2x -fno-pic -fno-pie -fno-plt -ffunction-sections -fdata-sections -Wall")
+ 
+ # Distinguish windows and linux gcc path
+@@ -201,11 +201,6 @@ if(CONFIG_KSHIM_LVGL)
+     list(APPEND SRC_FILES src/ui/backdrop.c src/ui/font.c src/ui/lvgl_port.c src/ui/lvgl_os.c)
+     if(CONFIG_KSHIM_UI_ATLAS)
+         set(KSHIM_UI_FONT_BLOB "${CMAKE_SOURCE_DIR}/src/ui/fonts/noto_sans_cjk_menu.ksf")
+-        set(KSHIM_ATLAS_WALLPAPER_BLOB "${CMAKE_SOURCE_DIR}/src/ui/atlas_wallpaper.jpg")
+-        configure_file(src/ui/atlas_wallpaper_blob.S.in ${CMAKE_BINARY_DIR}/atlas_wallpaper_blob.S @ONLY)
+-        set_source_files_properties(${CMAKE_BINARY_DIR}/atlas_wallpaper_blob.S PROPERTIES
+-            OBJECT_DEPENDS "${KSHIM_ATLAS_WALLPAPER_BLOB}")
+-        list(APPEND SRC_FILES src/ui/atlas_wallpaper.c ${CMAKE_BINARY_DIR}/atlas_wallpaper_blob.S)
+     elseif(CONFIG_KSHIM_MENU_STYLE_STAR_CHART AND NOT CONFIG_KSHIM_UI_ATLAS)
+         set(KSHIM_UI_FONT_BLOB "${CMAKE_SOURCE_DIR}/src/ui/fonts/lxgw_wenkai_menu.ksf")
+     else()
+diff --git a/vendor/kshim/src/core/main.c b/vendor/kshim/src/core/main.c
+index 34ce1ed..91ae194 100644
+--- a/vendor/kshim/src/core/main.c
++++ b/vendor/kshim/src/core/main.c
+@@ -27,7 +27,7 @@ void arm64_diag_head_tail(uint64_t kernel_base, uint64_t dtb, uint64_t android_e
+ #endif
+ extern unsigned char __image_start_address__[];
+ extern unsigned char __runtime_end_address__[];
+-static uint64_t HandoffDtb[512 * 1024 / sizeof(uint64_t)]; /* bounded private DT scratch; 4 MiB linker assert applies */
++static uint64_t HandoffDtb[1024 * 1024 / sizeof(uint64_t)]; /* bounded private DT scratch; 4 MiB linker assert applies */
+ /* Early, independent packed runtime-memory snapshot (32 KiB) and the DT
+  * overlay/apply scratch (64 KiB); both bounded, aligned for FDT access, and
+  * consumed only by the new dt_memory_capture/dt_memory_apply API. */
+diff --git a/vendor/kshim/src/core/menu_locale.c b/vendor/kshim/src/core/menu_locale.c
+index b7794f7..85011be 100644
+--- a/vendor/kshim/src/core/menu_locale.c
++++ b/vendor/kshim/src/core/menu_locale.c
+@@ -109,7 +109,7 @@ static const char *const kshim_menu_text_table[2][KSHIM_TEXT_COUNT] = {
+         [KSHIM_TEXT_UNKNOWN]          = "未知",
+ 
+         [KSHIM_TEXT_SETTINGS_LABEL]   = "设置",
+-        [KSHIM_TEXT_SETTINGS_DESC]    = "语言和开机延迟会永久保留。",
++        [KSHIM_TEXT_SETTINGS_DESC]    = "语言设置不会保留。",
+         [KSHIM_TEXT_DEVICE_LABEL]     = "设备",
+         [KSHIM_TEXT_DEVICE_DESC]      = "选择本次启动使用的机型。",
+         [KSHIM_TEXT_DEFAULT_LABEL]    = "默认启动项",
+@@ -141,7 +141,7 @@ static const char *const kshim_menu_text_table[2][KSHIM_TEXT_COUNT] = {
+         [KSHIM_TEXT_ENV_SLOT]          = "当前槽位",
+         [KSHIM_TEXT_ENV_DEFAULT]       = "默认启动",
+         [KSHIM_TEXT_ENV_TIMEOUT]       = "自动启动",
+-        [KSHIM_TEXT_ENV_LAST]          = "上次启动",
++        [KSHIM_TEXT_ENV_LAST]          = "iPadOS 分区",
+         [KSHIM_TEXT_ENV_OFF]           = "不自动启动",
+         [KSHIM_TEXT_ENV_CANCELLED]     = "已取消自动启动",
+         [KSHIM_TEXT_READONLY]          = "只读",
+@@ -230,7 +230,7 @@ static const char *const kshim_menu_text_table[2][KSHIM_TEXT_COUNT] = {
+         [KSHIM_TEXT_UNKNOWN]          = "Unknown",
+ 
+         [KSHIM_TEXT_SETTINGS_LABEL]   = "Settings",
+-        [KSHIM_TEXT_SETTINGS_DESC]    = "Language and boot delay are saved permanently.",
++        [KSHIM_TEXT_SETTINGS_DESC]    = "The language setting lasts until restart.",
+         [KSHIM_TEXT_DEVICE_LABEL]     = "Device",
+         [KSHIM_TEXT_DEVICE_DESC]      = "Choose the device used for this boot.",
+         [KSHIM_TEXT_DEFAULT_LABEL]    = "Default boot entry",
+@@ -262,7 +262,7 @@ static const char *const kshim_menu_text_table[2][KSHIM_TEXT_COUNT] = {
+         [KSHIM_TEXT_ENV_SLOT]          = "Active slot",
+         [KSHIM_TEXT_ENV_DEFAULT]       = "Default boot",
+         [KSHIM_TEXT_ENV_TIMEOUT]       = "Auto boot",
+-        [KSHIM_TEXT_ENV_LAST]          = "Last boot",
++        [KSHIM_TEXT_ENV_LAST]          = "iPadOS partition",
+         [KSHIM_TEXT_ENV_OFF]           = "Never",
+         [KSHIM_TEXT_ENV_CANCELLED]     = "Auto boot cancelled",
+         [KSHIM_TEXT_READONLY]          = "Read-only",
+diff --git a/vendor/kshim/src/core/platform.c b/vendor/kshim/src/core/platform.c
+index 299a2ae..5c22f18 100644
+--- a/vendor/kshim/src/core/platform.c
++++ b/vendor/kshim/src/core/platform.c
+@@ -521,7 +521,7 @@ static int start_menu(const void *fdt, int skip_ui)
+         (void)kshim_mmu_enable_current_cpu();
+     kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_MMU);
+     /* The UI scratch sits strictly past the scanout frame; map it write-back
+-     * cacheable so LVGL wallpaper/font reads hit L1/L2/L3, and handoff
++     * cacheable so LVGL font reads hit L1/L2/L3, and handoff
+      * automatically cleans dirty cache lines via kshim_mmu_prepare_handoff(). */
+     if (kshim_mmu_is_enabled() != 0 && r->ui_scratch.size != 0U)
+         (void)kshim_mmu_add_region(r->ui_scratch.base, r->ui_scratch.size,
+@@ -1494,6 +1494,7 @@ static int menu_fill_settings(struct menu_selection *menu)
+                     KSHIM_MENU_ROLE_LANGUAGE))
+         return -1;
+ #endif
++#if defined(CONFIG_KSHIM_BOOT_LAST) && CONFIG_KSHIM_BOOT_LAST
+     menu->delay_entry_row = menu->pages[MENU_PAGE_SETTINGS].count;
+     if (menu->boot_delay_ms == 0U) {
+         if (snprintf(menu->setting_delay_name, sizeof(menu->setting_delay_name), "%s",
+@@ -1508,6 +1509,7 @@ static int menu_fill_settings(struct menu_selection *menu)
+                     kshim_menu_text(KSHIM_TEXT_BOOT_DELAY_DESC), MENU_BOOT_DELAY, 0,
+                     KSHIM_MENU_ROLE_SETTINGS))
+         return -1;
++#endif
+     if (menu_append(&menu->pages[MENU_PAGE_SETTINGS], KSHIM_MENU_ACTION_BACK,
+                     KSHIM_MENU_DESC_BACK_PARENT,
+                     MENU_BACK, 0, KSHIM_MENU_ROLE_BACK))
+@@ -1724,6 +1726,32 @@ static int menu_build(struct menu_selection *menu, const char *const *names,
+ #if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+ /* Push the page identity and read-only values the atlas pages need. Called
+  * immediately before every set_entries so a page switch rebuilds in place. */
++/* Display-only. Never infer a slot from a compile-time default or use it for boot. */
++static const char *atlas_slot(const void *fdt)
++{
++    const char key[] = "androidboot.slot_suffix=";
++    const char *slot = NULL;
++    int chosen = fdt ? fdt_path_offset(fdt, "/chosen") : -1;
++    const char *p = chosen < 0 ? NULL : dt_string(fdt, chosen, "bootargs");
++    if (!p) return "-";
++    while (*p) {
++        const char *end = strchr(p, ' ');
++        size_t n = end ? (size_t)(end - p) : strlen(p);
++        if (n >= sizeof(key) - 1 && !memcmp(p, key, sizeof(key) - 1)) {
++            if (slot || n != sizeof(key) + 1 || p[sizeof(key) - 1] != '_')
++                return "-";
++            switch (p[sizeof(key)]) {
++            case 'a': slot = "A"; break;
++            case 'b': slot = "B"; break;
++            default: return "-";
++            }
++        }
++        if (!end) break;
++        p = end + 1;
++    }
++    return slot ? slot : "-";
++}
++
+ static void atlas_sync(struct menu_selection *menu)
+ {
+     const char *def = NULL;
+@@ -1736,7 +1764,7 @@ static void atlas_sync(struct menu_selection *menu)
+         nv_index < menu->pages[MENU_PAGE_MAIN].count)
+         last = menu->pages[MENU_PAGE_MAIN].names[nv_index];
+     kshim_lvgl_set_page(&Lvgl, (uint8_t)menu->page);
+-    kshim_lvgl_set_environment(&Lvgl, "A", def, last);
++    kshim_lvgl_set_environment(&Lvgl, atlas_slot(menu->fdt), def, last);
+     /* menu->info_values is a char[7][192] array, not an array of pointers.
+      * Build a pointer table once; the strings live as long as the menu. */
+     static const char *InfoPtrs[KSHIM_INFO_FIELD_COUNT];
+diff --git a/vendor/kshim/src/include/lv_conf.h b/vendor/kshim/src/include/lv_conf.h
+index 44e95df..19d2f1b 100644
+--- a/vendor/kshim/src/include/lv_conf.h
++++ b/vendor/kshim/src/include/lv_conf.h
+@@ -65,7 +65,11 @@
+ #define LV_TINY_TTF_FILE_SUPPORT 0
+ #define LV_TINY_TTF_CACHE_GLYPH_CNT 128
+ #define LV_USE_LZ4_INTERNAL 1
++#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
++#define LV_USE_TJPGD 0
++#else
+ #define LV_USE_TJPGD 1
++#endif
+ #define LV_TXT_ENC LV_TXT_ENC_UTF8
+ 
+ /* The menu only needs labels, buttons, and a list. */
+diff --git a/vendor/kshim/src/ui/lvgl_port.c b/vendor/kshim/src/ui/lvgl_port.c
+index 258dc99..cfc1c37 100644
+--- a/vendor/kshim/src/ui/lvgl_port.c
++++ b/vendor/kshim/src/ui/lvgl_port.c
+@@ -10,9 +10,6 @@
+ #include <backdrop.h>
+ #include <lvgl.h>
+ #include <ui_font.h>
+-#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+-#include <atlas_wallpaper.h>
+-#endif
+ 
+ #include "menu_style.h"
+ #include "menu_style_render.h"
+@@ -56,10 +53,6 @@ static const lv_font_t *mTitleFont;
+ static const lv_font_t *mStatusFont;
+ static const lv_font_t *mInfoFont;
+ static lv_image_dsc_t mBackdropImages[2];
+-#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+-static lv_image_dsc_t mAtlasWallpaperImage;
+-static uint8_t mAtlasWallpaperReady;
+-#endif
+ static kshim_backdrop_layout_t mBackdropLayout;
+ static QcomKeys *mKeys;
+ static kshim_framebuffer_t *mFramebuffer;
+@@ -469,10 +462,6 @@ static void KshimPlaceScratch(void)
+   size_t Left = mScratchSize;
+   mBackdropTextures[0] = mBackdropTextures[1] = NULL;
+   mFontData = NULL;
+-#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+-  mAtlasWallpaperReady = 0U;
+-  mAtlasWallpaperImage = (lv_image_dsc_t){0};
+-#endif
+   if (Cursor == NULL || ((uintptr_t)Cursor & 63U) != 0U) return;
+   if (mMenuStyle.AnimatedBackdrop != 0U && Left >= 2U * Texture) {
+     mBackdropTextures[0] = (uint32_t *)(void *)Cursor;
+@@ -481,20 +470,6 @@ static void KshimPlaceScratch(void)
+     Left -= 2U * Texture;
+   }
+   (void)kshim_ui_font_inflate(Cursor, Left, &mFontData);
+-#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+-  mAtlasWallpaperReady = 0U;
+-  if (mFontData != NULL) {
+-    size_t FontSpan = (kshim_ui_font_size() + 63U) & ~(size_t)63U;
+-    if (Left >= FontSpan) {
+-      Cursor += FontSpan;
+-      Left -= FontSpan;
+-    } else {
+-      Left = 0U;
+-    }
+-  }
+-  if (kshim_atlas_wallpaper_decode(Cursor, Left, &mAtlasWallpaperImage) == 0)
+-    mAtlasWallpaperReady = 1U;
+-#endif
+ }
+ 
+ static int KshimRenderInitialBackground(void)
+@@ -1145,10 +1120,6 @@ void kshim_lvgl_deinit(kshim_lvgl_t *Context)
+   KshimForgetFonts();
+   mBackdropTextures[0] = mBackdropTextures[1] = NULL;
+   mFontData = NULL;
+-#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+-  mAtlasWallpaperReady = 0U;
+-  mAtlasWallpaperImage = (lv_image_dsc_t){0};
+-#endif
+   *Context = (kshim_lvgl_t){0};
+   mKeys = NULL;
+   mFramebuffer = NULL;
+diff --git a/vendor/kshim/src/ui/menu_atlas.h b/vendor/kshim/src/ui/menu_atlas.h
+index 9852369..6a10e02 100644
+--- a/vendor/kshim/src/ui/menu_atlas.h
++++ b/vendor/kshim/src/ui/menu_atlas.h
+@@ -147,6 +147,8 @@ static void AtlasIcon(lv_obj_t *Parent, kshim_menu_role_t Role, int32_t X, int32
+ 
+ static const char *AtlasNavName(size_t Index)
+ {
++  if (mContext && mContext->UiPage == 0U && Index < mContext->EntryCount &&
++      mContext->Entries[Index] && *mContext->Entries[Index]) return mContext->Entries[Index];
+   switch (Index) {
+   case 0: return KSHIM_MENU_LABEL_ANDROID;
+   case 1:
+@@ -154,32 +156,33 @@ static const char *AtlasNavName(size_t Index)
+             mContext->Entries[1] != NULL && mContext->Entries[1][0])
+         ? mContext->Entries[1]
+         : "iPadOS 27";
+-  case 2: return "Linux";
+-  case 3: return KSHIM_MENU_LABEL_ADVANCED;
+-  case 4: return KSHIM_MENU_LABEL_SETTINGS;
+-  case 5: return kshim_menu_text(KSHIM_TEXT_INFO_LABEL);
+-  case 6: return KSHIM_MENU_LABEL_RESTART;
+-  case 7: return KSHIM_MENU_LABEL_OFF;
++  case 2: return KSHIM_MENU_LABEL_ADVANCED;
++  case 3: return KSHIM_MENU_LABEL_SETTINGS;
++  case 4: return kshim_menu_text(KSHIM_TEXT_INFO_LABEL);
++  case 5: return KSHIM_MENU_LABEL_RESTART;
++  case 6: return KSHIM_MENU_LABEL_OFF;
+   default: return "";
+   }
+ }
+ 
+ static kshim_menu_role_t AtlasNavRole(size_t Index)
+ {
+-  static const kshim_menu_role_t Roles[8] = {
+-    KSHIM_MENU_ROLE_ANDROID, KSHIM_MENU_ROLE_INTERNAL, KSHIM_MENU_ROLE_TF,
++  static const kshim_menu_role_t Roles[7] = {
++    KSHIM_MENU_ROLE_ANDROID, KSHIM_MENU_ROLE_INTERNAL,
+     KSHIM_MENU_ROLE_ADVANCED, KSHIM_MENU_ROLE_SETTINGS,
+     KSHIM_MENU_ROLE_DEVICE_INFO, KSHIM_MENU_ROLE_RESTART, KSHIM_MENU_ROLE_OFF,
+   };
+-  return Index < 8 ? Roles[Index] : KSHIM_MENU_ROLE_UNKNOWN;
++  if (mContext && mContext->UiPage == 0U && Index < mContext->EntryCount &&
++      mContext->Roles[Index] != KSHIM_MENU_ROLE_UNKNOWN) return mContext->Roles[Index];
++  return Index < 7 ? Roles[Index] : KSHIM_MENU_ROLE_UNKNOWN;
+ }
+ 
+ static int AtlasParentNav(uint8_t Page)
+ {
+   switch (Page) {
+-  case 1: return 3;
+-  case 2: case 4: case 5: case 6: case 7: return 4;
+-  case 3: return 5;
++  case 1: return 2;
++  case 2: case 4: case 5: case 6: case 7: return 3;
++  case 3: return 4;
+   default: return -1;
+   }
+ }
+@@ -263,7 +266,8 @@ static void AtlasBuildNav(void)
+   const int32_t InnerW = SideW - 34;
+   const int32_t RowH = 104;
+   int Parent = AtlasParentNav(mContext->UiPage);
+-  for (size_t i = 0; i < 8; ++i) {
++  const size_t Count = mContext->UiPage == 0U ? mContext->EntryCount : 7U;
++  for (size_t i = 0; i < Count; ++i) {
+     int32_t Y = (int32_t)i * (RowH + 12);
+     lv_obj_t *Row = AtlasBox(mAtlasSidebar, 0, Y, InnerW, RowH, ATLAS_CARD,
+                              LV_OPA_30, 18, ATLAS_BORDER, 1);
+@@ -286,7 +290,7 @@ static void AtlasBuildNav(void)
+       lv_obj_add_state(Row, LV_STATE_CHECKED);
+     }
+     uint32_t IconColor = (i == 0U) ? ATLAS_GREEN
+-                       : (i == 1U || i == 2U) ? ATLAS_TEXT
++                       : (i == 1U) ? ATLAS_TEXT
+                        : ((mContext->UiPage != 0U && (int)i == Parent) ? ATLAS_TEXT : 0xd2ddf8);
+     AtlasIcon(Row, AtlasNavRole(i), Margin / 2 - 14, (RowH - 56) / 2, 56, IconColor);
+     AtlasTextMiddle(Row, AtlasNavName(i), mAtlasNavFont, ATLAS_TEXT, 86, InnerW - 102);
+@@ -314,11 +318,11 @@ static void AtlasBuildEnvironment(void)
+     kshim_menu_text(KSHIM_TEXT_ENV_TIMEOUT), kshim_menu_text(KSHIM_TEXT_ENV_LAST),
+   };
+   const char *Values[4] = {
+-    (mContext->UiEnvSlot != NULL && mContext->UiEnvSlot[0]) ? mContext->UiEnvSlot : "A",
++    (mContext->UiEnvSlot != NULL && mContext->UiEnvSlot[0]) ? mContext->UiEnvSlot : "-",
+     (mContext->UiEnvDefault != NULL && mContext->UiEnvDefault[0]) ? mContext->UiEnvDefault :
+       (mContext->EntryCount > mContext->InitialIndex ? mContext->Entries[mContext->InitialIndex] : "-"),
+     Auto,
+-    (mContext->UiEnvLast != NULL && mContext->UiEnvLast[0]) ? mContext->UiEnvLast : "-",
++    "darwin",
+   };
+   for (int i = 0; i < 4; ++i) {
+     int32_t X = (i & 1) ? Col2 : 0;
+@@ -616,24 +620,10 @@ static int KshimAtlasInit(void)
+ 
+   mAtlasRoot = AtlasBox(Screen, 0, 0, W, H, ATLAS_BG, LV_OPA_COVER, 0, ATLAS_BG, 0);
+   if (mAtlasRoot == NULL) return -1;
+-  if (mAtlasWallpaperReady != 0U) {
+-    lv_obj_t *BgImg = lv_image_create(mAtlasRoot);
+-    if (BgImg != NULL) {
+-      lv_obj_set_pos(BgImg, 0, 0);
+-      lv_obj_set_size(BgImg, W, H);
+-      lv_image_set_src(BgImg, &mAtlasWallpaperImage);
+-      lv_image_set_inner_align(BgImg, LV_IMAGE_ALIGN_STRETCH);
+-      lv_image_set_antialias(BgImg, true);
+-      lv_obj_remove_flag(BgImg, LV_OBJ_FLAG_CLICKABLE);
+-    }
+-  } else {
+-    lv_obj_set_style_bg_grad_color(mAtlasRoot, lv_color_hex(0x11172a), 0);
+-    lv_obj_set_style_bg_grad_dir(mAtlasRoot, LV_GRAD_DIR_VER, 0);
+-  }
+ 
+   AtlasText(mAtlasRoot, KSHIM_MENU_TEXT_TITLE("KShimC"), mAtlasTitleFont, ATLAS_TEXT,
+             Margin, Margin / 2, W * 55 / 100, 72);
+-  AtlasText(mAtlasRoot, "Xiaomi Pad 6S Pro \u00b7 Android / iPadOS 27 / Linux \u00b7 \u57fa\u4e8e kShimC4sheng \u9879\u76ee\u4e8c\u6539", mAtlasBodyFont,
++  AtlasText(mAtlasRoot, "Xiaomi Pad 6S Pro \u00b7 Android / iPadOS 27 \u00b7 \u57fa\u4e8e kShimC4sheng \u9879\u76ee\u4e8c\u6539", mAtlasBodyFont,
+             0xdce8fa, Margin, Margin / 2 + 76, W * 75 / 100, 40);
+   mAtlasLang = AtlasText(mAtlasRoot, kshim_menu_text(KSHIM_TEXT_LANGUAGE_STATE),
+                          mAtlasBodyFont, ATLAS_MUTED, W - Margin - 260, Margin / 2 + 34,
+@@ -642,36 +632,18 @@ static int KshimAtlasInit(void)
+     lv_obj_set_style_text_align(mAtlasLang, LV_TEXT_ALIGN_RIGHT, 0);
+ 
+   mAtlasSidebar = AtlasBox(mAtlasRoot, Margin, HeaderH, SideW, H - HeaderH - FooterH - 20,
+-                           ATLAS_PANEL, mAtlasWallpaperReady != 0U ? LV_OPA_30 : LV_OPA_70,
++                           ATLAS_PANEL, LV_OPA_COVER,
+                            24, ATLAS_BORDER, 1);
+   if (mAtlasSidebar == NULL) return -1;
+-  if (mAtlasWallpaperReady != 0U) {
+-    lv_obj_set_style_border_opa(mAtlasSidebar, LV_OPA_30, 0);
+-  } else {
+-    lv_obj_set_style_bg_grad_color(mAtlasSidebar, lv_color_hex(0x101726), 0);
+-    lv_obj_set_style_bg_grad_dir(mAtlasSidebar, LV_GRAD_DIR_VER, 0);
+-    lv_obj_set_style_border_opa(mAtlasSidebar, LV_OPA_20, 0);
+-    lv_obj_set_style_shadow_width(mAtlasSidebar, 32, 0);
+-    lv_obj_set_style_shadow_opa(mAtlasSidebar, LV_OPA_30, 0);
+-    lv_obj_set_style_shadow_color(mAtlasSidebar, lv_color_hex(0x000000), 0);
+-  }
++  lv_obj_set_style_border_opa(mAtlasSidebar, LV_OPA_30, 0);
+   lv_obj_set_style_pad_all(mAtlasSidebar, 16, 0);
+ 
+   mAtlasContent = AtlasBox(mAtlasRoot, ContentX, HeaderH, ContentW,
+                            H - HeaderH - FooterH - 20, ATLAS_PANEL,
+-                           mAtlasWallpaperReady != 0U ? LV_OPA_30 : LV_OPA_70,
++                           LV_OPA_COVER,
+                            24, ATLAS_BORDER, 1);
+   if (mAtlasContent == NULL) return -1;
+-  if (mAtlasWallpaperReady != 0U) {
+-    lv_obj_set_style_border_opa(mAtlasContent, LV_OPA_30, 0);
+-  } else {
+-    lv_obj_set_style_bg_grad_color(mAtlasContent, lv_color_hex(0x121928), 0);
+-    lv_obj_set_style_bg_grad_dir(mAtlasContent, LV_GRAD_DIR_VER, 0);
+-    lv_obj_set_style_border_opa(mAtlasContent, LV_OPA_20, 0);
+-    lv_obj_set_style_shadow_width(mAtlasContent, 36, 0);
+-    lv_obj_set_style_shadow_opa(mAtlasContent, LV_OPA_30, 0);
+-    lv_obj_set_style_shadow_color(mAtlasContent, lv_color_hex(0x000000), 0);
+-  }
++  lv_obj_set_style_border_opa(mAtlasContent, LV_OPA_30, 0);
+   lv_obj_set_style_pad_all(mAtlasContent, 56, 0);
+ 
+   {

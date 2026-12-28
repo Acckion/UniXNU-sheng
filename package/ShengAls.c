@@ -5,6 +5,10 @@
  *   als=1  observe-only (subscribes to ambient_light, logs lux & target nits, never writes backlight)
  *   als=2  closed-loop (drives AppleARMBacklight via sheng_backlight_set_als with EMA/hysteresis/override)
  *
+ * iPadOS 27 only: qsh-ro=1 with als absent or zero subscribes to ambient_light
+ * only when the existing DSP advertises svc 400. No sensor registry, FastRPC,
+ * backlight control, HID publication, or raw payload logging on this path.
+ *
  * NOTE: On sheng, ADSP SNS_CLIENT_SVC (400) may also require TFTP-over-QRTR (svc 4096) or
  * FastRPC sensorspd registry access (Phase 2) if ADSP does not advertise svc 400 after servloc. */
 #include <stddef.h>
@@ -12,7 +16,17 @@
 #include "QcomQrtr.h"
 #include "QcomQshAls.h"
 
-/* [0] mode (0 off, 1 observe, 2 active), [1] stage (0 idle, 1 hooked, 2 svc400 seen, 3 suid req sent,
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_QSH_OBSERVE 1
+#else
+#define SHENG_QSH_OBSERVE 0
+#endif
+
+/* [0] mode (0 off, 1 observe, 2 active, 3 QRTR-only diagnostic), [1] stage (0 idle, 1 hooked, 2 svc400 seen, 3 suid req sent,
  *     4 suid found, 5 enabled, 6 streaming, <0 error), [2] remote node, [3] remote port,
  * [4] rx indications, [5] parse errors, [6] samples accepted, [7] tx requests,
  * [8] last millilux, [9] smoothed millinits, [10] last target nits, [11] backlight updates applied,
@@ -32,8 +46,10 @@ extern int sheng_qrtr_send_data(uint32_t from_port, uint32_t node, uint32_t port
 extern void sheng_qrtr_set_service_hook(QcomQrtrServiceEvent hook, void *context);
 extern void sheng_backlight_set_als(int32_t nits_16_16) __attribute__((weak_import));
 extern uint64_t sheng_als_now_ms(void) __attribute__((weak_import));
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 extern int sheng_als_hid_active(void) __attribute__((weak_import));
 extern void sheng_als_hid_report_lux(uint32_t mlux) __attribute__((weak_import));
+#endif
 
 #define SHENG_ALS_CLIENT_PORT 0x4001u
 #define SHENG_ALS_DATA_TYPE   "ambient_light"
@@ -56,6 +72,20 @@ typedef struct {
 } ShengAlsState;
 
 static ShengAlsState gAls;
+
+#if SHENG_QSH_OBSERVE
+enum { kQrtrOnly = 3 }; /* internal only, never accepted through als= */
+static uint32_t gAlsObserverInstance;
+void sheng_als_link_down(void);
+void sheng_als_link_down(void)
+{
+    if (gAls.mode != kQrtrOnly) return;
+    gAls.svc_up = gAls.suid_req_sent = gAls.has_suid = gAls.sensor_enabled = 0u;
+    gAls.als_suid = (QshSuid){0};
+    native_als_stats[1] = 1;
+    native_als_stats[2] = native_als_stats[3] = native_als_stats[8] = -1;
+}
+#endif
 
 static void pkt_put_ch(char c)
 {
@@ -139,7 +169,15 @@ static int send_pb(const uint8_t *pb, size_t pb_len)
 static void send_suid_lookup(void)
 {
     uint8_t pb[160];
-    const size_t n = qsh_pb_encode_suid_lookup(pb, sizeof pb, SHENG_ALS_DATA_TYPE);
+    const size_t n =
+#if SHENG_QSH_OBSERVE
+        /* QcomQshSensors 6fd6328 (BSD-2-Clause-Patent), SensorsSsc.c: APSS.
+         * Retain the tablet's NO_WAKEUP policy for this measurement. */
+        gAls.mode == kQrtrOnly ?
+            qsh_pb_encode_suid_lookup_ex(pb, sizeof pb, SHENG_ALS_DATA_TYPE, 1,
+                                         QSH_CLIENT_PROC_APSS, QSH_DELIVERY_NO_WAKEUP) :
+#endif
+            qsh_pb_encode_suid_lookup(pb, sizeof pb, SHENG_ALS_DATA_TYPE);
     if (!n || send_pb(pb, n) != 0) {
         native_als_stats[1] = -3;
         return;
@@ -152,7 +190,15 @@ static void send_enable(void)
 {
     uint8_t pb[128];
     if (!gAls.svc_up || !gAls.has_suid || gAls.sensor_enabled) return;
-    const size_t n = qsh_pb_encode_on_change_enable(pb, sizeof pb, gAls.als_suid);
+    const size_t n =
+#if SHENG_QSH_OBSERVE
+        /* QcomQshSensors 6fd6328 (BSD-2-Clause-Patent), SensorsSsc.c: APSS.
+         * Retain the tablet's NO_WAKEUP policy for this measurement. */
+        gAls.mode == kQrtrOnly ?
+            qsh_pb_encode_client_req_ex(pb, sizeof pb, gAls.als_suid, QSH_MSGID_STD_ON_CHANGE_CFG,
+                                        QSH_CLIENT_PROC_APSS, QSH_DELIVERY_NO_WAKEUP, NULL, 0u) :
+#endif
+            qsh_pb_encode_on_change_enable(pb, sizeof pb, gAls.als_suid);
     if (!n || send_pb(pb, n) != 0) {
         native_als_stats[1] = -5;
         return;
@@ -173,11 +219,25 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
     (void)node;
     (void)from_port;
     if (!gAls.mode || !data || !length) return;
+#if SHENG_QSH_OBSERVE
+    if (gAls.mode == kQrtrOnly && (!gAls.svc_up || !gAls.suid_req_sent ||
+        port != SHENG_ALS_CLIENT_PORT || node != gAls.remote_node || from_port != gAls.remote_port ||
+        length < 7u || length != 7u + (uint32_t)qsh_rd16(data + 5) ||
+        (data[0] == QSH_QMI_TYPE_RESP && (qsh_rd16(data + 3) != QSH_SNS_CLIENT_REQ_MSG ||
+                                          qsh_rd16(data + 1) != gAls.txn)))) return;
+#endif
     if (data[0] == QSH_QMI_TYPE_RESP) {
         uint32_t res_err = 0;
         native_als_ev_stats[0] = native_als_ev_stats[0] + 1u;
         if (qsh_qmi_extract_resp_err(data, length, &res_err) == 0) {
             native_als_ev_stats[1] = res_err;
+#if SHENG_QSH_OBSERVE
+            if (gAls.mode == kQrtrOnly && res_err) {
+                gAls.suid_req_sent = gAls.sensor_enabled = 0u;
+                native_als_stats[1] = -6;
+                native_als_stats[8] = -1;
+            }
+#endif
         }
         return;
     }
@@ -197,6 +257,16 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         native_als_stats[5]++;
         return;
     }
+#if SHENG_QSH_OBSERVE
+    if (gAls.mode == kQrtrOnly) {
+        /* Accept exactly one lookup result for this session, then only samples
+         * from its SUID. Never turn off a good subscription on a late reply. */
+        if (ev.has_suid_resp && (gAls.has_suid || ev.has_sensor_data || ev.error_code ||
+            ev.src_suid.low != QSH_SUID_LOOKUP_LOW || ev.src_suid.high != QSH_SUID_LOOKUP_HIGH ||
+            (ev.found_suid.low == QSH_SUID_LOOKUP_LOW && ev.found_suid.high == QSH_SUID_LOOKUP_HIGH))) return;
+        if (ev.has_sensor_data && (!gAls.sensor_enabled || ev.error_code || ev.accuracy > 3u)) return;
+    }
+#endif
     native_als_ev_stats[4] = (uint32_t)ev.src_suid.low;
     if (ev.error_code) native_als_ev_stats[7] = ev.error_code;
     const uint32_t rec = ev.ev_count < 8u ? ev.ev_count : 8u;
@@ -204,6 +274,9 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         const uint32_t seq = native_als_ev_stats[6];
         native_als_ev_stats[8u + (seq & 7u)] = ev.ev_msg_ids[i];
         native_als_ev_stats[6] = seq + 1u;
+#if SHENG_QSH_OBSERVE
+        if (gAls.mode == kQrtrOnly) continue;
+#endif
         pkt_log_event(ev.ev_msg_ids[i], (uint32_t)ev.src_suid.low, ev.ev_plens[i], ev.ev_pay[i]);
     }
 
@@ -245,13 +318,22 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         native_als_stats[1] = 6;
         native_als_stats[6]++;
         native_als_stats[8] = (int32_t)mlux;
+#if SHENG_QSH_OBSERVE
+        if (gAls.mode == kQrtrOnly) return; /* no brightness calculation or write */
+#endif
 
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (&sheng_als_hid_report_lux) sheng_als_hid_report_lux(mlux);
+#endif
 
         int32_t target_16_16 = 0;
         const int update = sheng_als_ctrl_sample(&gAls.ctrl, mlux, now_ms(), &target_16_16);
         native_als_stats[9] = (int32_t)gAls.ctrl.smoothed_mnits;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         const int hid_owned = (&sheng_als_hid_active && sheng_als_hid_active());
+#else
+        const int hid_owned = 0;  // The macOS-only HID observer does not own the panel.
+#endif
         if (update) {
             native_als_stats[10] = (int32_t)((uint32_t)target_16_16 >> 16);
             if (gAls.mode == 2u && !hid_owned && &sheng_backlight_set_als && gAls.ctrl.display_active) {
@@ -268,7 +350,20 @@ static void als_service_event(void *ctx, QcomQrtr *q, uint32_t service, uint32_t
     (void)ctx;
     (void)q;
     (void)instance;
+#if SHENG_QSH_OBSERVE
+    if (gAls.mode == kQrtrOnly && gAls.svc_up && node == gAls.remote_node && port == gAls.remote_port &&
+        (!added || service != QSH_SNS_CLIENT_SVC_ID || instance != gAlsObserverInstance)) {
+        sheng_als_link_down();
+    }
+#endif
     if (!gAls.mode || service != QSH_SNS_CLIENT_SVC_ID) return;
+#if SHENG_QSH_OBSERVE
+    if (gAls.mode == kQrtrOnly) {
+        if (!added || !q || !node || node == q->local_node || node == QCOM_QRTR_NODE_BROADCAST ||
+            !port || port >= QCOM_QRTR_PORT_CTRL || gAls.svc_up) return;
+        gAlsObserverInstance = instance;
+    }
+#endif
     if (!added) {
         gAls.svc_up = 0;
         gAls.suid_req_sent = 0;
@@ -294,6 +389,11 @@ static void als_service_event(void *ctx, QcomQrtr *q, uint32_t service, uint32_t
 
 int sheng_als_enabled(void)
 {
+#if SHENG_QSH_OBSERVE
+    /* Both callers in ShengQrtr.c use this predicate to enable sensor_pd
+     * registry access, TFTP and FastRPC. Never request those in QRTR-only mode. */
+    if (gAls.mode == kQrtrOnly) return 0;
+#endif
     return gAls.mode != 0u;
 }
 
@@ -317,7 +417,18 @@ void sheng_als_attach(void)
 {
     uint32_t mode = 0u;
     if (&PE_parse_boot_argn) PE_parse_boot_argn("als", &mode, (int)sizeof mode);
+#if SHENG_QSH_OBSERVE
+    uint32_t observe = 0u;
+    if (&PE_parse_boot_argn) PE_parse_boot_argn("qsh-ro", &observe, (int)sizeof observe);
+    if (observe) {
+        /* A conflicting or invalid request must not select a DMA-backed mode. */
+        mode = observe == 1u && !mode ? kQrtrOnly : 0u;
+    } else if (mode > 2u) {
+        mode = 0u;
+    }
+#else
     if (mode > 2u) mode = 0u;
+#endif
     gAls = (ShengAlsState){0};
     gAls.mode = mode;
     gAls.display_active = 1u;
@@ -331,6 +442,9 @@ void sheng_als_attach(void)
     gAlsPktCount = 0u;
     native_als_pkt_log[0] = '\0';
     if (!mode) return;
+#if SHENG_QSH_OBSERVE
+    if (mode == kQrtrOnly) native_als_stats[8] = -1;
+#endif
 
     if (sheng_qrtr_register_port(0u, 0u, SHENG_ALS_CLIENT_PORT, als_receive, NULL) != 0) {
         native_als_stats[1] = -1;

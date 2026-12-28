@@ -1,0 +1,33 @@
+diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -3310,6 +3310,29 @@
+ 	}
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++#if DEVELOPMENT || DEBUG
++	/*
++	 * fuxi: optional Jetsam memory-limit floor (jetsam-min-mb=<N>) so Turnip/Metal daemons
++	 * such as iconservicesagent (15 MiB stock inactive limit) and UI extensions do not
++	 * crash-loop and block Settings/SpringBoard on synchronous XPC waits.
++	 */
++	{
++		static int32_t fuxi_jetsam_min_mb = -1;
++		if (fuxi_jetsam_min_mb < 0) {
++			uint32_t v = 0;
++			fuxi_jetsam_min_mb = PE_parse_boot_argn("jetsam-min-mb", &v, sizeof(v)) ? (int32_t)v : 0;
++		}
++		if (fuxi_jetsam_min_mb > 0) {
++			if (active_limit > 0 && active_limit < fuxi_jetsam_min_mb) {
++				active_limit = fuxi_jetsam_min_mb;
++			}
++			if (inactive_limit > 0 && inactive_limit < fuxi_jetsam_min_mb) {
++				inactive_limit = fuxi_jetsam_min_mb;
++			}
++		}
++	}
++#endif /* DEVELOPMENT || DEBUG */
++
+ 	/*
+ 	 * Work around a bug in JetsamProperties whereby processes may mistakenly receive
+ 	 * ActiveSoftMemoryLimit := -1 by forcing the default task limit to be fatal.

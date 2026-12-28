@@ -1,0 +1,37 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8403,6 +8403,8 @@
+ volatile int native_gpu_addon3_status = -1;
+ volatile int native_gpu_addon5_stage = 0;
+ volatile int native_gpu_addon5_status = -1;
++volatile int native_wall834_stage=0, native_wall834_status=-1;
++volatile int native_float834_stage=0, native_float834_status=-1;
+ static void
+ native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const char *source, size_t source_size,
+     const char *point, size_t point_size, const char *visible, const char *own, volatile int *stage, volatile int *status)
+@@ -8911,6 +8913,25 @@
+ 	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/assets/Red Light.HEIC",
+ 	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
+ 	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/Red-Light.png", &native_gpu_addon5_stage, &native_gpu_addon5_status);
++	/* Preserve each size-specific CAML document. Reuse scratch only after each synchronous mount returns. */
++	static const char small_wall_source[] = "/private/var/ngpu/wallpaper-834",
++	    small_wall_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
++	    "7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/7570.iPadOS_17_Background-834w-1210h@2x~ipad.ca";
++	/* iPadOS 27 (24A446): the same wallpaper 7570, its 834w-1210h variant, whose background layer the overlay replaces with PNG images. */
++	native_gpu_addon_mount(p, scratch, 0x800, small_wall_source, sizeof(small_wall_source), small_wall_point, sizeof(small_wall_point),
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Background-834w-1210h@2x~ipad.ca/assets/Background Light.HEIC",
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Background-834w-1210h@2x~ipad.ca/Background-Light.png", &native_wall834_stage, &native_wall834_status);
++	/* The same wallpaper's floating layer (13 HEIC images of coloured shapes), with PNG images likewise. */
++	static const char small_floating_source[] = "/private/var/ngpu/wallpaper-floating-834",
++	    small_floating_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
++	    "7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/7570.iPadOS_17_Floating-834w-1210h@2x~ipad.ca";
++	native_gpu_addon_mount(p, scratch, 0xe00, small_floating_source, sizeof(small_floating_source), small_floating_point, sizeof(small_floating_point),
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Floating-834w-1210h@2x~ipad.ca/assets/Red Light.HEIC",
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-834w-1210h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Floating-834w-1210h@2x~ipad.ca/Red-Light.png", &native_float834_stage, &native_float834_status);
+ 	/* iPadOS 27 imports jobs from this precompiled dictionary. The owner
+ 	 * overlay adds its Wi-Fi job while retaining every original entry. */
+ 	static const char wifi_xpc_source[] = "/private/var/ngpu/xpc";

@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Compare the stock J820AP jobs, prelinked kernel, launch cache and staged service paths.
+
+Reads only the sealed OS tree, build metadata and local images. It never reads
+the mounted Data volume, contacts a service or interprets credentials.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+
+from sheng_addon import require, read
+import tablet_runtime as tablet
+
+GROUPS = {
+    'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
+    'account': 'appleidsetupd accountsd appleaccountd akd adid securityd mobileactivationd',
+    'store': 'appstored itunesstored appstorecomponentsd jetpackassetd amsaccountsd '
+             'amsengagementd storekitd mobile.installd mobileassetd containermanagerd',
+    'icloud': 'cloudd cloudd.sync bird bird.sync FileProvider FileProvider.sync cloudphotod '
+              'cloudphotod.sync contactsd calaccessd dataaccess.dataaccessd',
+    'notifications': 'apsd usernotificationsd identityservicesd',
+    'separate': 'backupd familycircled icloud.findmydeviced icloud.fmflocatord imagent',
+    'interface': 'SpringBoard backboardd lsd runningboardd dasd tccd',
+}
+# In 24A446 endpoints are not always named after their executable.
+# Some stock services share endpoints under different session conditions.
+ENDPOINTS = {
+    'nehelper': 'networkd_privileged', 'networkserviceproxy': 'networkserviceproxy',
+    'timed': 'timed.xpc', 'mobileactivationd': 'mobileactivationd',
+    'akd': 'ak.auth.xpc ak.anisette.xpc ak.aps', 'adid': 'adid',
+    'accountsd': 'accountsd.accountmanager', 'securityd': 'securityd securityd.ckks',
+    'appstored': 'appstored.installcoordination appstored.xpc.storequeue',
+    'itunesstored': 'itunesstored.xpc', 'appstorecomponentsd': 'appstorecomponentsd.xpc',
+    'jetpackassetd': 'jetpackassetd.xpc aps.jetpackassetd',
+    'amsaccountsd': 'xpc.amsaccountsd', 'mobile.installd': 'mobile.installd',
+    'cloudd': 'cloudd', 'bird': 'bird bird.push', 'cloudphotod': 'cloudphotod',
+    'apsd': 'apsd apsd.nsxpc', 'usernotificationsd': 'usernotifications.tool',
+}
+APPS = {
+    'AppStore': 'AppStore', 'Photos': 'mobileslideshow', 'MobileNotes': 'mobilenotes',
+    'Contacts': 'MobileAddressBook', 'MobileCal': 'mobilecal', 'Files': 'DocumentsApp',
+    'FaceTime': 'facetime', 'FindMy': 'findmy', 'MobileSMS': 'MobileSMS',
+}
+OS_CACHE = 'System/Library/xpc/launchd.plist'
+OWNER = {'org.unixnu.wifi.supplicant', tablet.LABEL}
+PRIVATE = 'System/Library/PrivateFrameworks/'
+TWO_FACTOR = PRIVATE + 'AuthKitUI.framework/PlugIns/AKSecondFactorAlert.appex'
+BUNDLES = [PRIVATE + s + '.framework' for s in
+           ('AuthKit', 'AuthKitUI', 'JetPack', 'JetCore', 'JetEngine', 'AppleMediaServices',
+            'CloudKitDaemon', 'ApplePushService', 'AppStoreComponents', 'AppStoreDaemon')]
+BUNDLES += ['System/Library/Frameworks/' + s + '.framework' for s in ('Accounts', 'CloudKit', 'StoreKit')]
+
+
+def actual(root, name):
+    require(name and name.startswith('/') and '..' not in Path(name).parts, 'unexpected OS path')
+    p = (root / name.lstrip('/')).resolve(strict=True)
+    require(p.is_relative_to(root) and p.is_file() and p.stat().st_size > 0,
+            'file missing from the sealed OS volume')
+    return p
+
+
+def path(job):
+    program = job.get('Program') or job['ProgramArguments'][0]
+    require(isinstance(program, str) and program.startswith('/'), 'job has no executable path')
+    return program
+
+
+def index(cache):
+    # Several unrelated stock jobs have alternative files with the same label.
+    # Compare every one by its original path, enforcing uniqueness on selected jobs.
+    selected = OWNER | {'com.apple.' + name for members in GROUPS.values() for name in members.split()}
+    jobs = {}
+    for key, job in cache['LaunchDaemons'].items():
+        label = job['Label']
+        if label not in selected:
+            continue
+        require(label not in jobs, 'duplicate launch job ' + label)
+        jobs[label] = (key, job)
+    return jobs
+
+
+def startup_diagnostics(root, system):
+    # The union probes Preferences and Weather. The sealed store executable
+    # and its later LaunchServices registration are separate observations.
+    def resource(relative, directory=False):
+        item = root
+        for part in Path(relative).parts:
+            item /= part
+            if item.is_symlink():
+                return 'symlink-unchecked'
+        if not item.exists():
+            return 'missing'
+        if directory:
+            return 'directory' if item.is_dir() else 'unexpected-type'
+        if not item.is_file():
+            return 'unexpected-type'
+        return 'present' if item.stat().st_size > 0 else 'empty'
+
+    jobs = {name: [] for name in ('lsd', 'runningboardd', 'dasd', 'networkd')}
+    for job in system['LaunchDaemons'].values():
+        args = job.get('ProgramArguments')
+        program = job.get('Program') or (args[0] if isinstance(args, list) and args else None)
+        if not isinstance(program, str) or not program.startswith('/') or '..' in Path(program).parts:
+            continue
+        name = Path(program).name
+        if name not in jobs:
+            continue
+        disabled = job.get('Disabled')
+        jobs[name].append(dict(
+            label=job['Label'], executable=resource(program.lstrip('/')),
+            disabled='conditional' if isinstance(disabled, dict) else disabled is True,
+            run_at_load=job.get('RunAtLoad') is True, mach_services=len(job.get('MachServices') or {})))
+
+    return dict(system_jobs_by_program=jobs,
+                union_lower_probe=resource('Applications/Preferences.app/Info.plist'),
+                union_upper_probe=resource('private/var/staged_system_apps/Weather.app/Info.plist'),
+                scheduler_model=resource('usr/libexec/freezer_app_ranking_model.mlmodelc', directory=True),
+                store_registered='unobserved', scheduler_activated='unobserved')
+
+
+def resources(root, system):
+    info = plistlib.loads(actual(root, '/System/Library/CoreServices/SystemVersion.plist').read_bytes())
+    require(info['ProductBuildVersion'] == '24A446', 'expected iPadOS build 24A446')
+    apps = {}
+    for folder, appid in APPS.items():
+        location = '/private/var/staged_system_apps/' + folder + '.app/'
+        meta = plistlib.loads(actual(root, location + 'Info.plist').read_bytes())
+        require(meta['CFBundleIdentifier'] == 'com.apple.' + appid, 'unexpected staged application')
+        apps[folder] = actual(root, location + meta['CFBundleExecutable']).stat().st_size
+    require('/' + TWO_FACTOR in system['AppExtensions'], 'missing AuthKit second-factor extension')
+    actual(root, '/' + TWO_FACTOR + '/AKSecondFactorAlert')
+    for bundle in BUNDLES:
+        meta = plistlib.loads(actual(root, '/' + bundle + '/Info.plist').read_bytes())
+        require(meta.get('CFBundleIdentifier', '').startswith('com.apple.'), 'unexpected system bundle')
+    jet = actual(root, '/' + PRIVATE + 'AppleMediaServices.framework/app.jetpack')
+    return dict(build='24A446', staged_executable_sizes=apps, framework_metadata=len(BUNDLES),
+                two_factor_extension=True, media_services_resource_bytes=jet.stat().st_size,
+                startup=startup_diagnostics(root, system),
+                downloaded_jetpack_cache='unobserved', container_access='unobserved')
+
+
+def compare_cache(system, candidate):
+    require(set(system) == set(candidate) and all(value == candidate[key] for key, value in system.items()
+                                                  if key != 'LaunchDaemons'), 'system cache metadata changed')
+    base = index(system)
+    current = index(candidate)
+    require(set(current) == set(base) | OWNER, 'missing or unexpected launch jobs')
+    changed = {}
+    additions = {'/System/Library/LaunchDaemons/' + name + '.plist' for name in OWNER}
+    require(set(candidate['LaunchDaemons']) == set(system['LaunchDaemons']) | additions,
+            'unexpected launch cache paths')
+    for key, job in system['LaunchDaemons'].items():
+        name = job['Label']
+        now = candidate['LaunchDaemons'][key]
+        fields = sorted(k for k in job.keys() | now.keys()
+                        if k not in job or k not in now or job[k] != now[k] or type(job[k]) is not type(now[k]))
+        if fields:
+            changed[name] = fields
+            if name == 'com.apple.BlueTool':
+                require(set(fields) <= {'UserName', 'EnableTransactions', 'EnablePressuredExit', 'ThrottleInterval'},
+                        'unexpected Bluetooth job changes')
+            elif name == 'com.apple.iconservices.iconservicesagent':
+                expected = dict(job.get('EnvironmentVariables', {}), FORCE_SOFTWARE_RENDERER='0', CI_ENABLE_METAL_GPU='0')
+                require(fields == ['EnvironmentVariables'] and now['EnvironmentVariables'] == expected,
+                        'unexpected icon rendering environment')
+            else:
+                raise ValueError('modified Apple service ' + name)
+    stock = {key for job in system['LaunchDaemons'].values() for key in job.get('MachServices', {})}
+    for label in OWNER:
+        job = current[label][1]
+        require(not set(job.get('MachServices', {})).intersection(stock), 'owner shadows an OS endpoint')
+    return current, changed
+
+
+def inventory(root, jobs):
+    result = {}
+    for key, members in GROUPS.items():
+        result[key] = {}
+        for suffix in members.split():
+            label = 'com.apple.' + suffix
+            require(label in jobs, 'missing ' + label)
+            _, job = jobs[label]
+            program = path(job)
+            actual(root, program)
+            require(job.get('Disabled') is not True, 'statically disabled ' + label)
+            expected = ['com.apple.' + name for name in ENDPOINTS.get(suffix, '').split()]
+            require(set(expected) <= set(job.get('MachServices', {})), 'missing endpoint on ' + label)
+            result[key][suffix] = dict(program=program, checked_endpoints=expected, endpoints=len(job.get('MachServices', {})),
+                                       conditional=isinstance(job.get('Disabled'), dict))
+    return result
+
+
+def check_addon(root, system, addon):
+    entries = read(addon)
+    forbidden = ('appsync/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
+    require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
+    require({n for n in entries if n.startswith('xpc/')} == {'xpc/launchd.plist', 'xpc/launchd.plist.sig'},
+            'launch cache and detached signature required')
+    require(entries['xpc/launchd.plist.sig'][1], 'empty cache signature')
+    candidate = plistlib.loads(entries['xpc/launchd.plist'][1])
+    jobs, changed = compare_cache(system, candidate)
+    require({n for n in entries if n.startswith('daemons/')} == {'daemons/' + n + '.plist' for n in OWNER},
+            'unexpected owner jobs')
+    for label in OWNER:
+        file = label + '.plist'
+        key, job = jobs[label]
+        require(key == '/System/Library/LaunchDaemons/' + file and
+                job == plistlib.loads(entries['daemons/' + file][1]), 'launch job differs from addon')
+        exe = path(job)
+        require(exe.startswith('/usr/libexec/') and entries['wifi-bin/' + Path(exe).name][0] == 0o755,
+                'missing executable for ' + label)
+    require(jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
+            'unexpected startup privileges')
+    exact = {'sheng-b1/libexec/backboardd', 'sheng-b1/lib/' + tablet.DISPLAY_ABI,
+             'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
+    require({p for p in entries if p.startswith(('wifi-bin/', 'sheng-b1/'))} == exact,
+            'unexpected executable overlay')
+    require(hashlib.sha256(entries['sheng-b1/libexec/backboardd'][1]).hexdigest() == tablet.ENDPOINT,
+            'unexpected display endpoint')
+    library = entries['sheng-b1/lib/' + tablet.DISPLAY_ABI][1]
+    require(b'DisplayBrightnessFactorWithFade' in library and b'BKDisplayBrightnessController' in library
+            and not any(x in library for x in (b'libunixnu-ldid', b'LSApplicationWorkspace', b'installd')),
+            'not a display-only library')
+    return dict(original_jobs=len(system['LaunchDaemons']), final_jobs=len(candidate["LaunchDaemons"]), owner_jobs=sorted(OWNER),
+                changed_jobs=changed, checked=inventory(root, jobs), addon_files=len(entries),
+                addon_sha256=hashlib.sha256(addon).hexdigest(), os_jobs_preserved=True)
+
+
+def check_kernel(image, args):
+    for text in (b'owner-staged-apps=1', b'owner-dataprotect=1',
+                 b'disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException ',
+                 b'/private/var/ngpu/sheng-b1/libexec', b'jetsam-min-mb=256',
+                 b'sheng_governors_touch_started', b'sheng-input-wake', b'sheng_gpu_touch_started',
+                 b'qcom_iris_encoder_start_input', b'qcom_dwc3_usb_host_attached',
+                 b'wifi-net: event subscription', b'armcpu-psci-idle=2',
+                 b'gpu-ifpc=0', b'edge-pe-spill=1', b'sheng-batt-notify'):
+        require(text in image, 'missing tablet policy ' + text.decode())
+    for text in (b'/private/var/ngpu/appsync/', b'libunixnu_ios_auth_compat.dylib',
+                 b'/usr/libexec/unixnu-anisetted', b'/usr/libexec/unixnu-appinst'):
+        require(text not in image, 'unexpected legacy runtime path')
+    selected = {}
+    for arg in args:
+        key, _, value = arg.partition('=')
+        require(key not in selected, 'duplicate boot argument ' + key)
+        selected[key] = value
+    expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
+                'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
+                'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '0',
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'build-tag': 'dual-r1'}
+    require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
+    forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
+                 'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag'}
+    require(not forbidden.intersection(selected), 'unexpected boot override')
+    return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected,
+                epoch_present=bool(re.fullmatch('[0-9]{10}', selected.get('epoch', ''))))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--os-root', type=Path, required=True)
+    for label in ('kernel', 'addon', 'payload-report', 'out'):
+        parser.add_argument('--' + label, type=Path)
+    args = parser.parse_args()
+    root = args.os_root.resolve(strict=True)
+    require(os.statvfs(root).f_flag & os.ST_RDONLY, 'use a read-only OS mount')
+    system = plistlib.loads(actual(root, '/' + OS_CACHE).read_bytes())
+    report = dict(resources=resources(root, system), device_verified=False,
+                  sign_in='unverified', catalogue='unverified', sync='unverified', push_delivery='unverified')
+    if args.addon:
+        report.update(check_addon(root, system, args.addon.read_bytes()))
+    else:
+        report.update(checked=inventory(root, index(system)), original_jobs=len(system['LaunchDaemons']))
+    if args.kernel or args.payload_report:
+        require(args.kernel and args.payload_report and args.addon, 'supply kernel, addon and payload report together')
+        meta = json.loads(args.payload_report.read_text())
+        image = args.kernel.read_bytes()
+        # The EFI builder installs the panic display after the independent
+        # prelink. kernel_sha256 describes the input, payload_kernel_sha256
+        # describes the actual kernel carried by the EFI volume.
+        require(hashlib.sha256(image).hexdigest() == meta['payload_kernel_sha256'], 'EFI kernel hash mismatch')
+        require(report['addon_sha256'] == meta['gpu_addon_sha256'], 'EFI addon hash mismatch')
+        report['prelinked_kernel_sha256'] = meta['kernel_sha256']
+        report.update(check_kernel(image, meta['kernel_args'].split()))
+        require(report['epoch_present'], 'no clock hint')
+    if args.out:
+        args.out.write_text(json.dumps(report, indent=2) + '\n')
+    print('24A446:', report['original_jobs'], 'stock jobs,', report.get('final_jobs', 'pending'),
+          'final jobs,', sum(len(value) for value in report['checked'].values()),
+          'checked native jobs. Account, Store, iCloud and APNs require device tests.')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Cross-check a private sheng release from the two operating systems down to the archive entries."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+BASE = HERE.parent
+TOOLS = BASE / 'tools/dual-menu'
+sys.path.insert(0, str(TOOLS))
+import menu_payload as payload
+import menu
+from sheng_addon import require
+
+pack = runpy.run_path(str(HERE / 'pack-sheng-dual.py'))
+
+
+def hashfile(file):
+    with file.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def main():
+    os.umask(0o077)
+    p = argparse.ArgumentParser(description=__doc__)
+    for arg in ('image', 'payload', 'kshim', 'stock-boot', 'ipados-boot', 'tree', 'os-root',
+                'ipsw-cache', 'runtime', 'prelink', 'previous'):
+        p.add_argument('--' + arg, type=lambda v: Path(v).resolve(strict=True), required=True)
+    p.add_argument('--out', type=Path, required=True)
+    a = p.parse_args()
+    require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
+    a.action, a.unixnu, a.report = 'verify', None, a.payload.with_suffix('.json')
+    meta = json.loads(a.report.read_text())
+    proof = json.loads(a.prelink.read_text())
+    require(a.image.stat().st_size == menu.SLOT, 'want a complete B-slot candidate')
+    kernel = a.tree.parent / 'kernel/kernel.macho'
+    require(proof['independent_prelink'] is True and proof['candidate_sha256'] ==
+            meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
+            and proof['map_sha256'] == hashfile(kernel.with_suffix('.map.json'))
+            and proof['closure_count'] == 57 and proof['reviewed_symbols'] == 13
+            and proof['missing'] <= 2 and proof['stubbed'] <= 6, 'prelink receipt does not match')
+    require(not meta['skip_setup'] and meta['panic_screen'] and not meta['hardware_tested']
+            and meta['independent_storage_required'] == 'darwin', 'unreviewed payload profile')
+    generated = json.loads((a.runtime / 'generated.json').read_text())
+    seed = Path(generated['data_ramdisk']).resolve(strict=True)
+    require(hashfile(seed) == hashfile(a.previous / 'scratch-data.img'), 'seed differs')
+    with tempfile.TemporaryDirectory(prefix='sheng-release-') as tmp:
+        w = Path(tmp)
+        receipt = menu.package(a, w)
+        require(receipt['default'] == 'Android' and receipt['entries'] == ['Android', 'iPadOS 27']
+                and receipt['timeout_ms'] == 5000 and receipt['stock_kernel_equal'] is True
+                and receipt['efi_files_compared'] == 8, 'menu profile differs')
+        # verify.fat is decoded from the menu by verify_header and unpack, independent of payload.img.
+        unpacked = w / 'decoded'
+        unpacked.mkdir()
+        subprocess.run(['mcopy', '-i', w / 'verify.fat', '-s', '::/EFI', str(unpacked) + '/'], check=True)
+        actual = {str(f.relative_to(unpacked)): f.read_bytes() for f in unpacked.rglob('*') if f.is_file()}
+        manifest = payload.validate_files(actual, meta)
+        require(manifest == meta['firmware_files'], 'compact EFI inventory differs')
+        require(manifest[payload.KERNEL + '.vroot'] == hashfile(a.previous / 'kernel.macho.vroot')
+                and manifest[payload.SEED] == hashfile(seed), 'Data or verified root policy changed')
+        old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())
+        new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
+        comparison = pack['compare'](old, new)
+        require(comparison == meta['adt_comparison'], 'different ADT')
+        policy = payload.check_kernel(actual[payload.KERNEL])
+        runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
+            a.runtime, a.tree, a.ipsw_cache, seed)
+        require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
+                and runtime['trust_sha256'] == meta['trust_cache_sha256']
+                and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
+                and (runtime['files'], runtime['firmware_files'], runtime['cache_entries'],
+                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (68, 7, 384, 42, 612),
+                'wrong runtime revision or incomplete archive')
+        saved = w / 'services.json'
+        subprocess.run([sys.executable, '-B', HERE / 'check-apple-services.py',
+                        '--os-root', a.os_root, '--payload-report', a.report,
+                        '--kernel', unpacked / payload.KERNEL, '--addon', unpacked / (payload.KERNEL + '.gpuaddon'),
+                        '--out', saved], check=True)
+        services = json.loads(saved.read_text())
+        indexed = [job for group in services['checked'].values() for job in group.values()]
+        require(len(indexed) == 50 and services['final_jobs'] == 717
+                and services['os_jobs_preserved'] is True, 'missing service checks')
+        radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'verify-awdl-transport.py',
+            '--board', BASE / 'board.toml', '--objects', a.tree / 'build/native-legacy-display/board',
+            '--kernel', a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped',
+            '--payload-report', a.report], text=True))
+    require(hashfile(a.image) == receipt['file_sha256'], 'image changed while checking')
+    summary = dict(build='24A446', device='sheng', device_tested=False, release='host-candidate',
+                   image=receipt, prelink=proof, storage=policy, board_comparison=comparison,
+                   runtime={k: v for k, v in runtime.items() if not k.endswith('_sha256')},
+                   radio=radio, services=dict(
+                       original=services['original_jobs'], final=services['final_jobs'],
+                       checked_jobs=len(indexed), checked_endpoints=sum(len(j['checked_endpoints']) for j in indexed),
+                       counts={k: len(v) for k, v in services['checked'].items()},
+                       account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
+    with a.out.open('x') as dst:
+        print(json.dumps(summary, indent=2), file=dst)
+    print('PASS slot, rollback inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')
+    print('Hardware, graphics, networking, authentication and delivery remain unverified.')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,62 @@
+# Xiaomi 13 to Xiaomi Pad 6S Pro 12.4
+
+This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing separate darwin partition.
+
+The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the separate account, catalogue, synchronization and push acceptance gates.
+
+## Scope and source history
+
+This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-dual). It combines the shared SM8550 work from [Kerfand/UniXNU-fuxi](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) with the tablet at [698dc1a](https://github.com/UniXNU/UniXNU-sheng/tree/698dc1a5cccd17b966b98baf5c7697938208160d). The last three changes between [5449614 and 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/compare/5449614749f2d9ea230fdf8d51f4c715a8a56bfe...6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) cover the graphics notes, license and port record. Driver pins stayed the same.
+
+[check-fuxi-port.py](../scripts/check-fuxi-port.py) validates the reference tree ID, all **291 paths**, 21 gitlinks, 30 XNU patches and the selected tablet components. It compares the exact patch order, gitlinks, blob identities and clean reverse application of previously integrated changes. File counts include tests and metadata.
+
+| Index tag | Meaning |
+| --- | --- |
+| same, same-pin | Identical bytes or an identical selected component revision. Some were already present. |
+| included, later-pin | The change passes reverse application or a reviewed newer revision is used. |
+| adapted, tablet | A board-specific translation or a local source in the same area. The local reference identifies the implementation to inspect. |
+| partial | A subset of the reference behavior. |
+| stock-services | Apple's operating system handles the corresponding service. The reference override is absent. |
+| excluded | Omitted changes, including phone authorization helpers, alternate foreground privileges and sandbox exceptions. |
+| phone-only, unavailable | No matching tablet hardware, ABI or working implementation in this target. |
+| test-source, metadata, phone-evidence | Comparison material only. Phone results never count toward tablet acceptance. |
+
+## Driver decisions
+
+| Xiaomi 13 component | Tablet implementation | Host evidence and remaining work |
+| --- | --- | --- |
+| ArmCpu, AppleKeyStoreState, NativeIOA2Audio | Same core revisions | The OS resolves all three. Soft lock and software keys have different guarantees from Apple hardware. Test sound and state after reboot. |
+| Ath12kWifi, QcaBluetooth, ShengHidInput, ShengUfs | Same device revisions | [Station and AWDL](tablet-network.md), board input, shared supplies and the independent UFS window have separate tests. |
+| QcomDwc3, QcomIris | Updated to 7a21e1b4 and 3944d594 | USB host guard and role tests passed. See the video fixture note below. Test USB pairing and real video on the tablet. |
+| Adreno740, GopFramebuffer | 9bf91609 and 526b52c1 | Later than fuxi. CPU-table replay already applies. The tablet keeps its dual-panel timing and pixel format. |
+| NativeMetal | Core at 6e484f52, isolated runtime at 19d7e705 | [GPU policy](tablet-gpu.md) and [texture and compiler checks](tablet-graphics.md). No measured FPS, temperature or battery gain on R1. |
+| FuxiFtsTouch, QcomDsiDcsDisplay | ShengNovatekTouch and the sheng dual DSI path | K2 short taps and B1 fade restore retained. The tablet has a keyboard cover and two backlight channels. Do not use the phone canvas, touch map or OLED voltage commands. |
+| QcomCs35l41Audio | Tablet AudioReach path, audio=4 | Board-specific speaker and microphone routing. Host tests cover DMA timing and control. Verify speaker output, microphone permission and Bluetooth audio separately. |
+| QcomQshSensors | Tablet QRTR and light sensor observer | Optional diagnostics only. No compass, rotation, automatic brightness or raise-to-wake claim. |
+| FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
+| QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
+| AppleAuthStore | [System account and media services](apple-services.md) | Fuxi pins 6721554e. R1 does not package the companion authorization stack, its credential transport or a second account agent. |
+
+## Kernel, clocks and memory
+
+The [ordered series](../patches/ipados27-dual/series) contains identical AMP, Edge matrix, CCIDX, Prime, overhead removal and memory exclusion changes. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
+
+On this 16 GiB SKU the existing AS1 loader assigns a **4.75 GiB** XNU window. The Xiaomi 13 requests 8 GiB and adopts additional memory. The current sheng firmware and kernel do not implement the complete outside reservation contract. An unchecked extension can expose the fixed audio, display and FastRPC area to another allocator. The release keeps the known window and does not publish outside ranges. A replay of the older firmware's 77 static entries found only about 6,067 MiB in the two high RAM regions. Collect the final EFI map before a separate memory experiment. The firmware tables alone cannot measure available RAM on a live tablet.
+
+The board retains the charger hardware, thermal and voltage limits. The notification filter skips small repetitive adapter-voltage changes. A 30-sample replay retained 30 status refreshes and reduced notifications to two. Real charge current and temperature still require measurement. The phone's 67 W adapter class and role requests are not tablet charging settings.
+
+## Sensors, wake and display
+
+The QSH observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.
+
+The [K2 power key](tablet-input.md) and paired B1 control must survive repeated 6-second sleep intervals. Check brightness before and after wake. Keep power-key handling distinct from the optional phone passcode and gesture controls. The physical-key replay covers holds, combinations and randomized press/release races. The foreground switcher and Stage Manager remain independent device checks.
+
+## USB and media
+
+The tablet uses its own 24A446 ABI, USB roles and paths. The Iris build selects the same firmware interface as the updated driver. The unmodified upstream video test still expects UBWC data for linear AV1 output. It conflicts with the current firmware packet and the session test. [check-tablet-io.py](../scripts/check-tablet-io.py) checks the pin, runs the tests from a disposable export and checks the corrected linear case there. Use `--original-fixture` to reproduce the known failure. No submodule test was edited. The adjusted run covers H.264, HEVC, VP9 and AV1 decode, H.264 and HEVC encode, error and concurrent session cases. Host packets cannot demonstrate actual hardware decode, encoding or app playback.
+
+## Integrated artifacts and source boundaries
+
+The [build procedure](r1-build.md) combines the tablet kernel, native graphics, verified local runtime, unchanged same-device root policy and Data seed, prior UEFI and [two-entry selector](dual-menu.md). The fuxi single-system image writer, debug shell, credential assistant, APNs credential import and V57AP trust material are excluded. For diagnostics use the unprivileged [self-check](tablet-selfcheck.md) and local [service sample reducer](../scripts/check-service-sample.py). The build scripts never invoke a tablet partition writer.
+
+The source index is pinned to the [BSD-2-Clause-Patent fuxi license](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/LICENSE), identical to [LICENSE](../LICENSE). Notes in individual files name the original 5449614 import point where applicable. The six copied station and AWDL header or test blobs retain the original source content. The NativeMetal helpers are taken from the phone builder, the station state and hardware integration are tablet code, and local runtime patches are listed in [tablet-gpu.md](tablet-gpu.md). The menu is a separate [GPL-3.0 tool](../tools/dual-menu/COPYING). Consult the notices in [the brightness adapter](../scripts/appsync/LICENSE), the affected XNU files and each submodule before redistribution. This checkout contains no new private operating system, account, donor or firmware image.

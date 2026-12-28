@@ -322,9 +322,17 @@ int powerRails(bool shared, bool pcie, bool on = true) {
     // so the active ones are 0 to 2; sleep and wake TCSs are only run by the solver on a low power entry or exit
     const unsigned tcs = 0;
     native_wifi_stats[21] = r[0];
-    // the done interrupt of the active TCSs stays enabled, as the RSC driver leaves it: the latch in the status register needs it.
     // [26] the DRV's TCS configuration register (TCS count per DRV, commands per TCS), [27] the interrupt enable register afterwards, [28] the DRV id
+    // SM8550 TCS IRQ ownership. Match fuxi 5449614 on iPadOS 27.
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+    // Wi-Fi uses 0, ADSP owns 1. Shared TCS 2 uses polling and has no IRQ handler.
+    r[kRscTcs / 4] = (r[kRscTcs / 4] & ~0x4u) | 1u;
+#else
     r[kRscTcs / 4] = 7u;
+#endif
     __asm__ volatile("dsb sy" ::: "memory");
     native_wifi_stats[26] = r[0x0c / 4];
     native_wifi_stats[27] = r[kRscTcs / 4];

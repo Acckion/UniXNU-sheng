@@ -36,8 +36,10 @@ struct fchown_args {int fd,uid,gid;};struct fchmod_args {int fd,mode;};
 struct unlink_args {user_addr_t path;};struct fsync_args {int fd;};struct fstat64_args {int fd;user_addr_t ub;};struct close_args {int fd;};
 static char jobs[200];static int enabled,calls,opens,closes,md_error,open_error,short_write,chown_error,bad_owner,close_error,marker_exists;
 static unsigned char written_data[8192];static size_t written_size;
-static int setup_arg,reset_arg,lite_arg,unlink_error,unlinks;static char unlinked[2][128];static char enable_arg[200];
-static int PE_parse_boot_argn(const char *key,void *out,int n){if(!strcmp(key,"lite")){assert(n==4);memcpy(out,&lite_arg,4);return lite_arg!=0;}if(!strcmp(key,"setup")){assert(n==4);memcpy(out,&setup_arg,4);return setup_arg!=0;}if(!strcmp(key,"data-reset")){assert(n==4);memcpy(out,&reset_arg,4);return reset_arg!=0;}if(!strcmp(key,"disable-jobs")){assert(n==200);memcpy(out,jobs,200);return jobs[0]!=0;}if(!strcmp(key,"enable-jobs")){assert(n==200);memcpy(out,enable_arg,200);return enable_arg[0]!=0;}assert(!strcmp(key,"disable-watchdogd")&&n==4);memcpy(out,&enabled,4);return enabled!=0;}
+static int setup_arg,reset_arg,lite_arg,svc_arg,unlink_error,unlinks;static char unlinked[2][128];static char enable_arg[200];
+static int PE_parse_boot_argn(const char *key,void *out,int n){
+ if(!strcmp(key,"svc")){assert(n==4);memcpy(out,&svc_arg,4);return svc_arg!=0;}
+ if(!strcmp(key,"lite")){assert(n==4);memcpy(out,&lite_arg,4);return lite_arg!=0;}if(!strcmp(key,"setup")){assert(n==4);memcpy(out,&setup_arg,4);return setup_arg!=0;}if(!strcmp(key,"data-reset")){assert(n==4);memcpy(out,&reset_arg,4);return reset_arg!=0;}if(!strcmp(key,"disable-jobs")){assert(n==200);memcpy(out,jobs,200);return jobs[0]!=0;}if(!strcmp(key,"enable-jobs")){assert(n==200);memcpy(out,enable_arg,200);return enable_arg[0]!=0;}assert(!strcmp(key,"disable-watchdogd")&&n==4);memcpy(out,&enabled,4);return enabled!=0;}
 static int copyout(const void *s,uintptr_t d,size_t n){++calls;memcpy((void *)d,s,n);return 0;}
 static int copyin(uintptr_t s,void *d,size_t n){++calls;memcpy(d,(void *)s,n);return 0;}
 static int k_unlink(proc_t p,struct unlink_args *a,int32_t *r){(void)p;(void)r;++calls;assert(unlinks<2);strcpy(unlinked[unlinks++],(char*)a->path);return unlink_error;}
@@ -52,7 +54,7 @@ static int sys_close(proc_t p,struct close_args *a,int32_t *r){(void)p;(void)r;+
 '''
 main=r'''
 static unsigned char scratch[4096];
-static void reset(void){enabled=1;jobs[0]=0;calls=opens=closes=md_error=open_error=short_write=chown_error=bad_owner=close_error=marker_exists=0;written_size=0;setup_arg=reset_arg=lite_arg=unlink_error=unlinks=0;enable_arg[0]=0;}
+static void reset(void){enabled=1;jobs[0]=0;calls=opens=closes=md_error=open_error=short_write=chown_error=bad_owner=close_error=marker_exists=0;written_size=0;setup_arg=reset_arg=svc_arg=lite_arg=unlink_error=unlinks=0;enable_arg[0]=0;}
 static int run(void){return sheng_boot_watchdog_policy(NULL,(uintptr_t)scratch);}
 int main(void){
  reset();enabled=0;assert(!run()&&!calls);
@@ -73,6 +75,25 @@ int main(void){
  /* lite=1 adds the built-in jobs, with or without other options. */
  reset();enabled=0;lite_arg=1;assert(!run()&&strstr((char*)written_data,"<key>com.apple.photoanalysisd</key><true/>")&&strstr((char*)written_data,"<key>com.apple.identityservicesd</key><true/>")&&!strstr((char*)written_data,"watchdogd")&&written_size<sizeof(written_data));
  reset();lite_arg=1;strcpy(jobs,"com.apple.locationd");assert(!run()&&strstr((char*)written_data,"watchdogd")&&strstr((char*)written_data,"com.apple.eyereliefd"));
+ /* The 24A446 lean profile leaves these jobs to launchd without enabling them forcibly. */
+ for(int i=-1;i<=5;++i){
+  reset();lite_arg=1;svc_arg=i;assert(!run());
+  const char *names[]={"com.apple.amsengagementd","com.apple.adid","com.apple.identityservicesd"};
+  for(int j=0;j<3;++j){
+   int omitted=SHENG_IPADOS27_POLICY && i>j && i<=4;
+   assert((strstr((char*)written_data,names[j])==NULL)==omitted);
+  }
+  assert(strstr((char*)written_data,"com.apple.locationd") && !strstr((char*)written_data,"com.apple.familycircled"));
+ }
+ reset();lite_arg=2;svc_arg=4;assert(!run()&&strstr((char*)written_data,"com.apple.adid"));
+ if(SHENG_IPADOS27_POLICY){
+  reset();lite_arg=1;svc_arg=4;strcpy(jobs,"com.apple.adid");assert(!run());
+  const char *item=strstr((char*)written_data,"<key>com.apple.adid</key><true/>");
+  assert(item&&!strstr(item+strlen("<key>com.apple.adid</key>"),"com.apple.adid"));
+  reset();lite_arg=1;svc_arg=4;strcpy(enable_arg,"com.apple.adid");assert(!run());
+  assert(strstr((char*)written_data,"<key>com.apple.adid</key><false/>")&&!strstr((char*)written_data,"<key>com.apple.adid</key><true/>"));
+ }
+ assert((strstr(PE_builtin_boot_args,"cpufreq-boost-max-c=75")!=NULL)==SHENG_IPADOS27_POLICY);
  /* Compare the complete sch3 and sch4 policy bytes, including the default camera job. */
  reset();lite_arg=1;strcpy(jobs,"com.apple.cameracaptured");assert(!run());
  char baseline[sizeof(written_data)];memcpy(baseline,written_data,written_size);baseline[written_size]=0;
@@ -100,9 +121,17 @@ int main(void){
 (out/'test.c').write_text(prefix+body+main)
 subprocess.run(['clang','-std=c11','-Wall','-Wextra','-Werror','-O1','-g','-fsanitize=address,undefined',str(out/'test.c'),'-o',str(out/'test')],check=True,timeout=45)
 subprocess.run([str(out/'test')],check=True,timeout=10)
+for version, expected in ((170000,0),(260000,0),(270000,1),(270300,1),(280000,0)):
+    exe=out/f'test_ios_{version}'
+    source=exe.with_suffix('.c')
+    source.write_text(prefix+body+f'\n_Static_assert(SHENG_IPADOS27_POLICY=={expected},"target gate");\n'+main)
+    subprocess.run(['clang','-std=c11','-DXNU_TARGET_OS_IOS=1',f'-D__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__={version}',
+                    '-Wall','-Wextra','-Werror','-O1','-g','-fsanitize=address,undefined',str(source),'-o',str(exe)],check=True,timeout=45)
+    subprocess.run([str(exe)],check=True,timeout=10)
+print('PASS: 24A446 launch policy, explicit overrides and target gates')
 osx_main=r'''
 static unsigned char scratch[4096];
-static void reset(void){enabled=1;jobs[0]=0;calls=opens=closes=md_error=open_error=short_write=chown_error=bad_owner=close_error=marker_exists=0;written_size=0;setup_arg=reset_arg=lite_arg=unlink_error=unlinks=0;enable_arg[0]=0;}
+static void reset(void){enabled=1;jobs[0]=0;calls=opens=closes=md_error=open_error=short_write=chown_error=bad_owner=close_error=marker_exists=0;written_size=0;setup_arg=reset_arg=svc_arg=lite_arg=unlink_error=unlinks=0;enable_arg[0]=0;}
 static int run(void){return sheng_boot_watchdog_policy(NULL,(uintptr_t)scratch);}
 int main(void){
  /* macOS keeps ReportMemoryException disabled and leaves cameracaptured enabled for pure-kernel Virtual UVC 1.1. */

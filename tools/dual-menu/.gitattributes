@@ -1,0 +1,2 @@
+# Upstream mixes LF and CRLF. Keep the exact reviewed patch bytes.
+kshim-dual.patch -text whitespace=cr-at-eol,-blank-at-eol

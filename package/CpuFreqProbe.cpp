@@ -43,6 +43,19 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_TOUCH_WAKE 1
+#else
+#define SHENG_IPADOS27_TOUCH_WAKE 0
+#endif
+#if SHENG_IPADOS27_TOUCH_WAKE
+#include <kern/clock.h>
+extern "C" void sheng_gpu_touch_started(void) __attribute__((weak_import));
+#endif
 #include <mach/mach_time.h>
 #include <string.h>
 #include "AppsSmmuLock.h"
@@ -904,6 +917,36 @@ void quiesceForSleep() {
     }
 }
 
+#if SHENG_IPADOS27_TOUCH_WAKE
+// Adapted from Kerfand/UniXNU-fuxi 5449614 CpuFreqProbe.cpp and HidInputProbe.cpp
+// (BSD-2-Clause-Patent). Latch one real contact onset across wait registration.
+// Polls, votes, temperature limits and the existing boost timer stay authoritative.
+uint32_t gTouchWakeEnabled, gCpuTouchPending, gCpuTouchArmed;
+
+bool touchWakeAllowed() {
+    return __atomic_load_n(&gTouchWakeEnabled, __ATOMIC_ACQUIRE) &&
+           &native_legacy_panel_off && !__atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) &&
+           (!&sheng_system_sleeping || !__atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE)) &&
+           readPowerMode() != SHENG_PM_LOW_POWER && !readThermalLevel();
+}
+
+void waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigned sleepMs) {
+    if (!active && policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL && touchWakeAllowed() &&
+        assert_wait_timeout((event_t)&gCpuTouchArmed, THREAD_UNINT, sleepMs, kMillisecondScale) == THREAD_WAITING) {
+        __atomic_store_n(&gCpuTouchArmed, 1u, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&gCpuTouchPending, __ATOMIC_SEQ_CST))
+            clear_wait(current_thread(), THREAD_AWAKENED);
+        else
+            thread_block(THREAD_CONTINUE_NULL);
+        __atomic_store_n(&gCpuTouchArmed, 0u, __ATOMIC_RELEASE);
+    } else {
+        IOSleep(sleepMs);
+    }
+    // Consume before the ordinary hidActivity() sample. A later onset belongs to the next poll.
+    __atomic_exchange_n(&gCpuTouchPending, 0u, __ATOMIC_ACQ_REL);
+}
+#endif
+
 void governorThread(void *, wait_result_t) {
     uint64_t lastIdle[kCpus] = {}, lastT = mach_absolute_time();
     for (unsigned c = 0; c < kCpus; ++c) lastIdle[c] = sheng_cpu_idle_mach((int)c);
@@ -1021,7 +1064,11 @@ void governorThread(void *, wait_result_t) {
         const sheng_cpufreq_policy prePolicy = currentPolicy();
         const uint16_t idleSleepMs = (!active && brightQuiet && prePolicy.poll_idle_ms < 32u)
             ? 32u : prePolicy.poll_idle_ms;
+#if SHENG_IPADOS27_TOUCH_WAKE
+        waitForTouchOrPoll(active, prePolicy, active ? prePolicy.poll_active_ms : idleSleepMs);
+#else
         IOSleep(active ? prePolicy.poll_active_ms : idleSleepMs);
+#endif
         const uint64_t t = mach_absolute_time(), dt = t - lastT;
         lastT = t;
         if (!dt) continue;
@@ -1594,6 +1641,16 @@ extern "C" void sheng_cpufreq_poll(void) {
     IOLockUnlock(gLock);
 }
 
+#if SHENG_IPADOS27_TOUCH_WAKE
+extern "C" void sheng_governors_touch_started(void) {
+    if (!touchWakeAllowed()) return;
+    __atomic_store_n(&gCpuTouchPending, 1u, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&gCpuTouchArmed, __ATOMIC_SEQ_CST))
+        thread_wakeup((event_t)&gCpuTouchArmed);
+    if (&sheng_gpu_touch_started) sheng_gpu_touch_started();
+}
+#endif
+
 extern "C" void sheng_cpufreq_sleep_quiesce(void) {
     quiesceForSleep();
 }
@@ -1723,6 +1780,15 @@ extern "C" void sheng_cpufreq_probe(void) {
     __atomic_store_n(&gSnapshotLock, gLock, __ATOMIC_RELEASE);
     if (mode >= 4) {
         thread_t thread = nullptr;
+#if SHENG_IPADOS27_TOUCH_WAKE
+        unsigned inputWake = 1;
+        PE_parse_boot_argn("sheng-input-wake", &inputWake, sizeof(inputWake));
+        if (kernel_thread_start(governorThread, nullptr, &thread) == KERN_SUCCESS) {
+            __atomic_store_n(&gTouchWakeEnabled, inputWake == 1 && gBoostMs ? 1u : 0u, __ATOMIC_RELEASE);
+            thread_deallocate(thread);
+        }
+#else
         if (kernel_thread_start(governorThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+#endif
     }
 }

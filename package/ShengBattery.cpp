@@ -90,9 +90,86 @@ extern "C" {volatile int32_t native_charger_auth_stats[32];}
 // [12] thermal_result, [13] fcc_result, [14] adc5_faults, [15] ct_ticks.
 extern "C" {volatile int32_t native_charge_thermal_stats[16];}
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_TABLET_BATTERY_NOTIFY 1
+#else
+#define SHENG_TABLET_BATTERY_NOTIFY 0
+#endif
+
+#if SHENG_TABLET_BATTERY_NOTIFY
+extern "C" uint32_t sheng_battery_panel_epoch __attribute__((weak_import));
+extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
+#endif
+
 #define SHENG_BAT_DC __attribute__((section("__DATA_CONST,__const")))
 
 namespace {
+#if SHENG_TABLET_BATTERY_NOTIFY
+// Adapted from Kerfand/UniXNU-fuxi 5449614, package/ShengBattmgr.c (BSD-2-Clause-Patent).
+// XNU already compares all power-source properties. Only hold the published adapter
+// voltage for the observed 5111/5126 mV wobble on a known legacy 5 V port. Compare
+// against the last published sample, never the previous raw sample. No timer, no
+// changes to the DSP snapshot, charging, thermal control, or updateStatus().
+struct TabletBatteryNotice {
+    bool enabled = true, valid = false;
+    uint32_t epoch = 0;
+    uint64_t lastMs = 0;
+    ShengBatterySnapshot last = {};
+
+    static bool knownPort(const ShengBattmgr &b, const ShengBatterySnapshot &s) {
+        constexpr uint64_t needed = (1ull << BmUsbOnline) | (1ull << BmUsbType) | (1ull << BmUsbVoltage) |
+                                    (1ull << BmStatus) | (1ull << BmTemperature) | (1ull << BmVoltage) |
+                                    (1ull << BmCurrent);
+        if ((b.valid & needed) != needed || b.value[BmUsbOnline] != 1 ||
+            b.value[BmStatus] < 1 || b.value[BmStatus] > 4) return false;
+        const int port = b.value[BmUsbType];
+        if (port < 1 || port > 3 ||
+            ((b.valid >> BmUsbAdapter) & 1u && b.value[BmUsbAdapter] != port) ||
+            ((b.valid >> BmRealType) & 1u && b.value[BmRealType] != port)) return false;
+        const uint32_t family = port == 1 ? 0xe0004000u : port == 2 ? 0xe0004004u : 0xe0004005u;
+        return s.adapter_family == family && s.external && s.present && s.status_known && s.external_known &&
+               s.charge_known && s.percent >= 0 && s.percent <= 100 && s.temperature_valid &&
+               s.temperature >= -4000 && s.temperature <= 9000 && s.voltage_mv > 0 &&
+               !s.warn && !s.critical && s.health_good && s.adapter_ma > 0 && s.adapter_watts > 0 &&
+               s.adapter_mv >= 4400 && s.adapter_mv <= 5600;
+    }
+
+    bool sameExceptAdapterMv(const ShengBatterySnapshot &s) const {
+        return s.present == last.present && s.external == last.external && s.charging == last.charging &&
+               s.charge_inhibited == last.charge_inhibited && s.fully_charged == last.fully_charged &&
+               s.warn == last.warn && s.critical == last.critical && s.percent == last.percent &&
+               s.charge_known == last.charge_known && s.external_known == last.external_known &&
+               s.status_known == last.status_known && s.voltage_mv == last.voltage_mv && s.current_ma == last.current_ma &&
+               s.temperature == last.temperature && s.temperature_valid == last.temperature_valid &&
+               s.raw_mah == last.raw_mah && s.full_mah == last.full_mah && s.design_mah == last.design_mah &&
+               s.cycles == last.cycles && s.time_to_empty_min == last.time_to_empty_min &&
+               s.time_to_full_min == last.time_to_full_min && s.adapter_family == last.adapter_family &&
+               s.adapter_ma == last.adapter_ma && s.adapter_watts == last.adapter_watts &&
+               s.health == last.health && s.health_valid == last.health_valid && s.soh == last.soh &&
+               s.max_capacity_percent == last.max_capacity_percent && s.health_good == last.health_good;
+    }
+
+    int adapterMv(const ShengBattmgr &b, const ShengBatterySnapshot &s, bool awake, uint32_t generation, uint64_t now) {
+        if (!enabled || !awake || !knownPort(b, s)) {
+            valid = false;
+            return s.adapter_mv;
+        }
+        if (valid && generation == epoch && now >= lastMs && now - lastMs < 30000 &&
+            s.adapter_mv >= last.adapter_mv - 15 && s.adapter_mv <= last.adapter_mv + 15 &&
+            sameExceptAdapterMv(s)) return last.adapter_mv;
+        last = s;
+        lastMs = now;
+        epoch = generation;
+        valid = true;
+        return s.adapter_mv;
+    }
+};
+#endif
+
 // The keyboard thread only writes atomics. This service and its event source live for the platform lifetime.
 volatile int gKeyboardAttached = -1;
 IOInterruptEventSource *volatile gKeyboardInbox;
@@ -130,6 +207,9 @@ class ShengBattery : public IOPMPowerSource {
     bool wasUp = false, published = false;
     int lastExternal = -1;  // the external power last published, -1 before a first reading
     uint32_t refreshes = 0;
+#if SHENG_TABLET_BATTERY_NOTIFY
+    TabletBatteryNotice notice;
+#endif
     ShengBattmgr bm;
     ShengAcDebounce acDebounce;
     IOTimerEventSource *acDebounceTimer = nullptr;
@@ -803,13 +883,26 @@ class ShengBattery : public IOPMPowerSource {
                 cdata->release();
             }
         }
+#if SHENG_TABLET_BATTERY_NOTIFY
+        const bool awake = !acPendingDrop && !systemSleeping && &native_legacy_panel_off &&
+            &sheng_battery_panel_epoch && &sheng_system_sleeping &&
+            !__atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) &&
+            !__atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE);
+        const uint32_t epoch = awake ? __atomic_load_n(&sheng_battery_panel_epoch, __ATOMIC_ACQUIRE) : 0;
+        const int adapterMv = notice.adapterMv(bm, s, awake, epoch, chargeNowMs());
+#endif
         if (!acPendingDrop) {
             OSDictionary *adapter = OSDictionary::withCapacity(5);
             if (adapter) {
                 OSNumber *family = OSNumber::withNumber(s.adapter_family, 32);
                 if (family) {adapter->setObject(kIOPMPSAdapterDetailsFamilyKey, family); family->release();}
                 if (s.external) {
-                    OSNumber *w = OSNumber::withNumber((unsigned long long)s.adapter_watts, 32), *mv = OSNumber::withNumber((unsigned long long)s.adapter_mv, 32),
+                    OSNumber *w = OSNumber::withNumber((unsigned long long)s.adapter_watts, 32),
+#if SHENG_TABLET_BATTERY_NOTIFY
+                             *mv = OSNumber::withNumber((unsigned long long)adapterMv, 32),
+#else
+                             *mv = OSNumber::withNumber((unsigned long long)s.adapter_mv, 32),
+#endif
                              *ma = OSNumber::withNumber((unsigned long long)s.adapter_ma, 32);
                     if (w) {adapter->setObject(kIOPMPSAdapterDetailsWattsKey, w); w->release();}
                     if (mv) {adapter->setObject(kIOPMPSAdapterDetailsVoltage, mv); mv->release();}
@@ -916,6 +1009,9 @@ class ShengBattery : public IOPMPowerSource {
             const bool up = __atomic_load_n(&self->channelUp, __ATOMIC_ACQUIRE) != 0;
             // A down/up pair may coalesce into one event. Remember the loss so the latest cover state is always replayed.
             if (__atomic_exchange_n(&self->channelLost, 0u, __ATOMIC_ACQ_REL)) {
+#if SHENG_TABLET_BATTERY_NOTIFY
+                self->notice.valid = false;
+#endif
                 self->request->cancelTimeout();
                 self->authTimer->cancelTimeout();
                 if (self->ucsiTimer) self->ucsiTimer->cancelTimeout();
@@ -1109,6 +1205,11 @@ class ShengBattery : public IOPMPowerSource {
 public:
     bool startBattery() {
         sheng_battmgr_init(&bm);
+#if SHENG_TABLET_BATTERY_NOTIFY
+        uint32_t notify = 1;
+        PE_parse_boot_argn("sheng-batt-notify", &notify, sizeof notify);
+        notice.enabled = notify == 1;
+#endif
         sheng_battmgr_ac_debounce_init(&acDebounce);
         sheng_ct_init(&chargeThermal);
         uint32_t authentication = 1;

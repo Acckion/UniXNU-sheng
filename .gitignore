@@ -46,3 +46,21 @@ firmware/wcn7850/*.bin
 *.key
 .env
 local.toml
+
+# Local dual-boot receipts, exports, signing assets and donor inputs
+*.p12
+*.pfx
+*.mobileconfig
+*.mobileprovision
+*.logarchive/
+*.ips
+*.img.*
+*.vroot
+*.gpuaddon
+*.trustcache
+*.adt
+*.ndjson
+*.ramdisk
+/local-r1/
+/delivery-r1/
+/private-build/

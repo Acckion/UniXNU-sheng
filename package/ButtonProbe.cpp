@@ -12,6 +12,8 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <kern/thread.h>
+#include <kern/clock.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/IOService.h>
@@ -132,14 +134,17 @@ void buttonsIrq(void *) {
     thread_wakeup((event_t)&gEvents);
 }
 
-uint32_t pressed() {
+uint32_t pressed(bool &reliable) {
     uint8_t pon = 0, gpio = 0xff;
     uint32_t mask = 0;
-    if (!br_read8(gObs.va, &gArb, gPon, kRtSts, &pon)) {
+    reliable = !br_read8(gObs.va, &gArb, gPon, kRtSts, &pon);
+    if (reliable) {
         if (pon & kPowerBit) mask |= kReportPower;
         if (pon & kResinBit) mask |= kReportVolumeDown;
     }
-    if (gGpio >= 0 && !br_read8(gObs.va, &gArb, gGpio, kRtSts, &gpio) && !(gpio & kGpioBit)) mask |= kReportVolumeUp;
+    const bool gpioRead = gGpio >= 0 && !br_read8(gObs.va, &gArb, gGpio, kRtSts, &gpio);
+    if (gpioRead && !(gpio & kGpioBit)) mask |= kReportVolumeUp;
+    reliable = reliable && gpioRead;
     return mask;
 }
 
@@ -184,17 +189,75 @@ bool setup() {
     return true;
 }
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_BUTTONS 1
+#else
+#define SHENG_IPADOS27_BUTTONS 0
+#endif
+
+#if SHENG_IPADOS27_BUTTONS
+// K2 on 24A446. Only a lone power key may have its release deferred.
+// The worker owns this state and never delays a new edge or repeats a press.
+struct PowerRelease {
+    using Sink = void (*)(void *, uint32_t);
+    uint64_t minimum = 0, until = 0;
+    Sink owner = nullptr;
+    void *context = nullptr;
+    bool pending = false;
+
+    bool sameSink() const {
+        return owner && __atomic_load_n(&gSink, __ATOMIC_ACQUIRE) == owner && gSinkContext == context;
+    }
+    void finish() {
+        pending = false;
+        until = 0;
+        if (sameSink()) {
+            owner(context, 0);
+            native_buttons_stats[2] = native_buttons_stats[2] + 1;
+        }
+    }
+    void before(uint32_t mask, bool reliable) {
+        if (!until) return;
+        if (pending && (mask || !reliable || !sameSink() || mach_absolute_time() >= until)) finish();
+        if (!reliable || (mask & ~kReportPower) || !sameSink()) until = 0;
+    }
+    void report(uint32_t last, uint32_t mask, bool reliable) {
+        if (until && last == kReportPower && !mask && reliable && sameSink() && mach_absolute_time() < until) {
+            pending = true;
+            return;
+        }
+        owner = __atomic_load_n(&gSink, __ATOMIC_ACQUIRE);
+        context = gSinkContext;
+        until = minimum && reliable && !last && mask == kReportPower && owner ? mach_absolute_time() + minimum : 0;
+        if (owner) {
+            owner(context, mask);
+            native_buttons_stats[2] = native_buttons_stats[2] + 1;
+        }
+    }
+};
+#endif
+
 void buttonsThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "buttons");
     if (!setup()) return;
     uint32_t seen = gEvents, last = 0;
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_IPADOS27_BUTTONS
+    PowerRelease release;
+    char opt[8] = {};
+    if (PE_parse_boot_arg_str("sheng-tap-ms", opt, sizeof opt) && !strcmp(opt, "175"))
+        nanoseconds_to_absolutetime(175ull * NSEC_PER_MSEC, &release.minimum);
+#elif defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     // macOS loginwindow ignores a power button press shorter than its 350 ms debounce; hold a brief tap to 420 ms so a short press sleeps.
     uint64_t powerHoldUntil = 0, powerHoldDelta = 0;
     nanoseconds_to_absolutetime(420ull * NSEC_PER_MSEC, &powerHoldDelta);
 #endif
     for (;;) {
-        uint32_t mask = pressed();
+        bool reliable;
+        uint32_t mask = pressed(reliable);
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         const bool physicalPower = (mask & kReportPower) != 0;
         if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
@@ -203,13 +266,16 @@ void buttonsThread(void *, wait_result_t) {
 #endif
         int swallow = __atomic_load_n(&gSwallowPower, __ATOMIC_ACQUIRE);
         if (swallow) {
+            reliable = false;
             if (!sheng_sleep_swallow(&swallow, (mask & kReportPower) != 0)) mask &= ~kReportPower;
             __atomic_store_n(&gSwallowPower, swallow, __ATOMIC_RELEASE);
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
             powerHoldUntil = 0;
 #endif
         }
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_IPADOS27_BUTTONS
+        release.before(mask, reliable);
+#elif defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         const uint64_t nowAbs = mach_absolute_time();
         if (!swallow) {
             if ((mask & kReportPower) && !(last & kReportPower)) {
@@ -222,11 +288,25 @@ void buttonsThread(void *, wait_result_t) {
         }
 #endif
         if (mask != last) {
-            last = mask;
             native_buttons_stats[3] = (int32_t)mask;
+#if SHENG_IPADOS27_BUTTONS
+            release.report(last, mask, reliable);
+#else
             void (*sink)(void *, uint32_t) = __atomic_load_n(&gSink, __ATOMIC_ACQUIRE);
             if (sink) {sink(gSinkContext, mask); native_buttons_stats[2] = native_buttons_stats[2] + 1;}
+#endif
+            last = mask;
         }
+#if SHENG_IPADOS27_BUTTONS
+        // An IRQ wins a resample. A pure timeout releases without reading the PMIC again.
+        while (release.pending) {
+            if (__atomic_load_n(&gEvents, __ATOMIC_ACQUIRE) != seen) break;
+            if (mach_absolute_time() >= release.until) {release.finish(); break;}
+            assert_wait_deadline((event_t)&gEvents, THREAD_UNINT, release.until);
+            if (__atomic_load_n(&gEvents, __ATOMIC_ACQUIRE) != seen) clear_wait(current_thread(), THREAD_AWAKENED);
+            else thread_block(THREAD_CONTINUE_NULL);
+        }
+#endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (powerHoldUntil && (last & kReportPower) && !physicalPower) {
             assert_wait_deadline((event_t)&gEvents, THREAD_UNINT, powerHoldUntil);

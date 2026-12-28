@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build and re-read EFI for an existing dual installation. No device transport or partition writer."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "tools/dual-menu"))
+import menu_payload as menu
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def sha(item):
+    with item.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def read_adt(raw):
+    """Return the small set of ADT nodes for a comparison in memory only."""
+    check(8 <= len(raw) <= 2 << 20, "invalid board tree length")
+    result = {}
+
+    def node(cursor, parent):
+        check(cursor + 8 <= len(raw) and len(parent) < 32, "truncated or nested board tree")
+        count, children = struct.unpack_from("<II", raw, cursor)
+        cursor += 8
+        check(0 < count < 2048 and children < 2048, "invalid node dimensions")
+        properties = {}
+        for _ in range(count):
+            check(cursor + 36 <= len(raw), "truncated property")
+            name, size = struct.unpack_from("<32sI", raw, cursor)
+            cursor += 36
+            label = name.rstrip(b"\0").decode("ascii")
+            check(label and b"\0" not in label.encode() and label not in properties
+                  and size <= len(raw) - cursor, "invalid or duplicate property")
+            properties[label] = raw[cursor:cursor + size]
+            cursor += (size + 3) & ~3
+        path = (*parent, properties["name"].rstrip(b"\0").decode("ascii"))
+        check(path not in result, "duplicate board tree path")
+        result[path] = properties
+        for _ in range(children):
+            cursor = node(cursor, path)
+        return cursor
+
+    check(node(0, ()) == len(raw), "unexpected board tree suffix")
+    return result
+
+
+def chosen(tree):
+    matches = [node for path, node in tree.items() if len(path) == 2 and path[-1] == "chosen"]
+    check(len(matches) == 1, "expected one chosen node")
+    return matches[0]
+
+
+def compare(before, after):
+    a, b = chosen(before), chosen(after)
+    for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
+        check(key in a and a[key] == b.get(key), "different device or volume: " + key)
+    check(a["random-seed"] != b["random-seed"] and len(b["random-seed"]) == 256,
+          "missing per-boot entropy")
+    # Values never go to the build log, including when a check fails.
+    check(before.keys() == after.keys(), "board node set changed")
+    allowed = {(("device-tree", "chosen"), "random-seed"),
+               (("device-tree", "defaults"), "kern.maxvnodes"),
+               (("device-tree", "product"), "product-soc-name")}
+    delta = {(path, k) for path in before for k in before[path].keys() | after[path].keys()
+             if before[path].get(k) != after[path].get(k)}
+    check(delta <= allowed, "unexpected changes to board properties")
+    check(after["device-tree", "defaults"].get("kern.maxvnodes") == struct.pack("<I", 32768)
+          and after["device-tree", "product"].get("product-soc-name") == b"Snapdragon 8 Gen 2\0",
+          "unexpected tablet product or vnode limit")
+    changes = sorted(k for _, k in delta)
+    return {"nodes": len(after), "changed_properties": changes}
+
+
+def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs):
+    menu.fsck(image)
+    meta = load(image.with_suffix(".json"))
+    check(sha(image) == meta["payload_sha256"] and meta["payload_bytes"] == image.stat().st_size,
+          "payload file differs from build report")
+    check(meta["kernel_sha256"] == sha(kernel) and not meta["skip_setup"]
+          and meta["panic_screen"] and not meta["hardware_tested"], "unexpected kernel or setup profile")
+    check(meta["kernel_args"] == bootargs and meta["data_ramdisk_sha256"] == seed_hash,
+          "boot line or Data drift")
+    with tempfile.TemporaryDirectory(prefix="tablet-efi-") as tmp:
+        subprocess.run(["mcopy", "-i", image, "-s", "::/EFI", tmp + "/"], check=True)
+        files = {str(p.relative_to(tmp)): p.read_bytes() for p in Path(tmp).rglob("*") if p.is_file()}
+    manifest = menu.validate_files(files, meta)
+    check(manifest[menu.KERNEL + ".vroot"] == root_hash, "vroot mismatch")
+    config = tomllib.loads(files[menu.CONFIG].decode())
+    check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
+    for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
+        check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]))
+    meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
+    image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
+    return meta
+
+
+def build(args):
+    sys.path.insert(0, str(args.unixnu / "scripts"))
+    from unixnu import cli, payload
+    from unixnu.config import Context
+    records = load(args.runtime_check)
+    proof = load(args.prelink)
+    generated = {k: Path(v).resolve(strict=True) for k, v in load(args.runtime / "generated.json").items()}
+    seed, trust, addon = (generated[k] for k in ("data_ramdisk", "trust_cache", "gpu_addon"))
+    check(addon.parent == trust.parent == args.runtime and records["build"] == "24A446" and
+          records["seed_bytes"] == 215 << 30 and records["exact_apple_modules"] == 3 and
+          records["verified_executables"] == 8 and records["matching_owner_entries"] == 9 and
+          records["files"] == 68 and records["firmware_files"] == 7 and
+          records["wallpaper_files"] == 42 and records["wallpaper_references"] == 612 and
+          records["cache_entries"] == 384 and
+          records["driver"] == "19d7e705ad716b3659908a7bc2eb7536de0b65e0", "unverified runtime")
+    check(sha(seed) == sha(args.previous / "scratch-data.img") == records["seed_sha256"],
+          "do not change the persistent Data seed")
+    check(sha(addon) == records["addon_sha256"] and sha(trust) == records["trust_sha256"],
+          "runtime changed after verification")
+    old = read_adt((args.previous / "kernel.macho.adt").read_bytes())
+    existing = chosen(old)["unique-chip-id"]
+    check(len(existing) == 8 and any(existing), "expected same tablet's existing board tree")
+    now = int(time.time())
+    cmd = ["build", "payload", "-D", str(args.device), "--os", "ipados-27",
+           "--owner-trust-cache", str(trust), "--data-ramdisk", str(seed), "--gpu-addon", str(addon),
+           "--uefi", str(args.uefi), "--kernel-arg", f"epoch={now}", "--kernel-arg", "log=0"]
+    ctx = Context(cli.parser().parse_args(cmd))
+    check(ctx.schema_version == 2 and ctx.board["os"]["name"] == "ipados-27.0.1-24A446",
+          "unsupported board or OS")
+    kernel = ctx.work / "kernel/kernel.macho"
+    check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
+          and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
+          and proof["page_size"] == 16384 and proof["reviewed_symbols"] == 13
+          and proof["closure_count"] == 57 and proof["missing"] <= 2 and proof["stubbed"] <= 6,
+          "kernel or map not reviewed")
+    menu.check_kernel(kernel.read_bytes())
+    spec = ctx.board["payload"]
+    check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
+          and spec["panic_screen"] and spec["adt"].get("persistent_data")
+          and spec["adt"].get("packed_data_ramdisk"), "unsafe EFI profile")
+    policy = Path(spec["root_policies"].format(tree=ctx.tree))
+    root_hash = sha(policy)
+    check(root_hash == sha(args.previous / "kernel.macho.vroot"), "different root policy bundle")
+    expected = [f"epoch={now}", "log=0"] + [value for value in spec["kernel_args"]
+                                           if value.split("=")[0] not in ("epoch", "log")]
+    line = payload.check_args(expected)
+    runpy.run_path(str(HERE / "check-apple-services.py"))["check_kernel"](kernel.read_bytes(), expected)
+    check({"build-tag=dual-r1", "gpu-power=9", "gpu-dcvs=1",
+           "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
+           "gpu-metal=1", "fb-gpu=1", "vsync=120", "log=0"} <= set(expected), "unexpected hardware profile")
+    ctx.uefi = args.uefi
+    check((ctx.uefi / "Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h").is_file(),
+          "missing sheng panic font")
+    # The version 2 core passes the tablet's existing value in memory to devicetree.generate.
+    # Do not log it, generate one, or take it from a different device.
+    ctx.args.unique_chip_id = existing[::-1].hex()
+    spec.update(timeout=1, title="iPadOS 27.0.1")
+    tree = ctx.tree
+    args.out.mkdir(mode=0o700)
+    ctx.work, ctx.tree, ctx.logs = args.out, tree, args.out / "logs"
+    ctx.logs.mkdir()
+    payload.begin_build(ctx)
+    image = payload.build(ctx, kernel)
+    meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line)
+    payload.finish_build(ctx)
+    payload.require_complete(ctx)
+    print("Verified the eight EFI files. ADT comparison:", meta["adt_comparison"])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ("unixnu", "device", "prelink", "runtime", "runtime-check", "uefi", "previous"):
+        p.add_argument("--" + name, type=lambda v: Path(v).resolve(strict=True), required=True)
+    p.add_argument("--out", type=lambda v: Path(v).absolute(), required=True)
+    args = p.parse_args()
+    check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
+          and not args.out.exists(), "use a fresh private output outside the device repo")
+    os.umask(0o077)
+    build(args)
+
+
+if __name__ == "__main__":
+    main()

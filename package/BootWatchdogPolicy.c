@@ -82,13 +82,33 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // are split at spaces.
 // ReportMemoryException is off: small daemons cross their advisory memory limits here, and it wrote a diagnostic for each
 // crossing at up to 62% of a CPU (macOS cd43/cd44).
+// iPadOS 27 uses the fuxi SM8550 scheduler, GPU input boost and thermal defaults
+// from Kerfand/UniXNU-fuxi 5449614. Keep the tablet's rails, clocks and panel.
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_POLICY 1
+#else
+#define SHENG_IPADOS27_POLICY 0
+#endif
 char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 "
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     "disable-jobs=com.apple.ReportMemoryException "
+#elif SHENG_IPADOS27_POLICY
+    // Use the same full service set as fuxi. This Wi-Fi board lacks its modem and camera stack.
+    "disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException "
 #else
     "disable-jobs=com.apple.cameracaptured,com.apple.ReportMemoryException "
 #endif
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040"
+#if SHENG_IPADOS27_POLICY
+    " thermal=1 thermal-ms=100 cpufreq-boost=1 cpufreq-boost-max-c=75"
+    " gpu-ifpc=0 gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1"
+    " armcpu-psci-idle=2 armcpu-edge=1 edge-pe-spill=1"
+    " timebase-hz=24000000 vm_compression_limit=163840 jetsam-min-mb=256"
+    " sheng-video=1"
+#endif
 #if XNU_TARGET_OS_OSX
     " timebase-user=1 cs-lazy=1 keyboard-lone=1 armcpu-edge=1 boot-payload-release=1 thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 acm_fastsim=1 exec-env=iconservicesagent:CI_ENABLE_MPS=0 vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,ControlCenter,wifip2pd,Weather,WeatherWidget"
     " gpu-owned-coherent=1 gpu-bundle-system=1 disable-watchdogd=1 offline-legacy-cpu-present=1 platform-sleep=1 gop-timed-present=1 kernel_stack_pages=2"
@@ -132,6 +152,28 @@ static int append_job_state(const char **cursor,int disabled) {
 
 static int append_job(const char **cursor) {return append_job_state(cursor,1);}
 
+#if SHENG_IPADOS27_POLICY
+// Restore the launchd defaults for a small, cumulative set of original jobs.
+// Do not force a start or write a second value for the same key. Keep the
+// local hardware exclusions and the caller's explicit overrides independent.
+static int native_job_default(const char **cursor,int level) {
+ static const char *const selected[]={
+  "com.apple.amsengagementd", "com.apple.adid",
+  "com.apple.identityservicesd", "com.apple.familycircled"
+ };
+ if(level<1 || (unsigned)level>sizeof(selected)/sizeof(selected[0]))return 0;
+ for(int i=0;i<level;++i) {
+  const char *p=*cursor,*q=selected[i];
+  while(*q && *p==*q){++p;++q;}
+  if(!*q && (!*p || *p==',')) {
+   *cursor=*p?p+1:p;
+   return 1;
+  }
+ }
+ return 0;
+}
+#endif
+
 static int job_in_list(const char *list,const char *start,size_t len) {
  for(const char *p=list;*p;) {
   const char *q=p;while(*q && *q!=',')++q;
@@ -173,7 +215,16 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  if(!enabled && !jobs[0] && !enable_jobs[0] && !lite && !has_macos_defaults)return 0;
  policy[0]=0;if(strlcat(policy,policy_head,sizeof(policy))>=sizeof(policy))return EINVAL;
  if(enabled && strlcat(policy,policy_watchdogd,sizeof(policy))>=sizeof(policy))return EINVAL;
- if(lite)for(const char *c=lite_jobs;*c;) {if((error=append_job(&c)))return error;}
+#if SHENG_IPADOS27_POLICY
+ int svc=0;
+ if(lite==1 && !PE_parse_boot_argn("svc",&svc,sizeof(svc)))svc=0;
+#endif
+ if(lite)for(const char *c=lite_jobs;*c;) {
+#if SHENG_IPADOS27_POLICY
+  if(svc && native_job_default(&c,svc))continue;
+#endif
+  if((error=append_job(&c)))return error;
+ }
  if(lite==2) {
   const char *icon_agent="com.apple.iconservices.iconservicesagent";
   if((error=append_job(&icon_agent)))return error;

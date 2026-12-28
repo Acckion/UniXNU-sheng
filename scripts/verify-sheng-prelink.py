@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Repeat a sheng 24A446 prelink without reusing any candidate or mapping."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+
+def require(value, message):
+    if not value:
+        raise SystemExit(message)
+
+
+def sha(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def verify(ctx, kernel, directory):
+    first = ctx.work / "kernel"
+    a = load(first / "kernel.json")
+    policy = load(ctx.device / "scripts/sheng-prelink/24A446-limits.json")
+    require(a["inputs"]["kernelcache_sha256"] == policy["kernelcache_sha256"], "Wrong iPadOS build")
+    require(a["page_size"] == 16384, "Expected a 16 KiB build")
+    abi = sha(ctx.tree / "drivers/Adreno740/NativeAdrenoABI.h")
+    require(a["adreno_abi_sha256"] == abi, "Adreno ABI drift")
+    kernel.check_prelink_regressions(a, policy)
+    require(not any(directory.iterdir()), "Prelink test must start in an empty directory")
+    old_tree = ctx.tree
+    ctx.work, ctx.tree, ctx.logs = directory, old_tree, directory / "logs"
+    ctx.logs.mkdir()
+    kernel.prelink(ctx, abi)
+    second = directory / "kernel"
+    b = load(second / "kernel.json")
+    for attr in ("adreno_abi_sha256", "inputs", "candidate_sha256", "candidate_bytes", "reference_sha256",
+                 "stubbed", "missing", "matcher_signature", "closure", "statistics", "page_size",
+                 "mapping_complete", "loadable", "runtime_qualified"):
+        require(a[attr] == b[attr], "Different prelink result for " + attr)
+    for name in ("kernel.macho", "kernel.map.json"):
+        require(sha(first / name) == sha(second / name), name + " depends on a cached map")
+    require(sha(first / "kernel.macho") == a["candidate_sha256"], "Candidate has changed")
+    symbols = load(ctx.device / "scripts/sheng-prelink/fileset-24A446-sheng-symbols.json")["functions"]
+    mapping = load(second / "kernel.map.json")["functions"]
+    require(len(symbols) == 13 and all(mapping[item["original"]]["name"] == item["native_symbol"]
+                                        for item in symbols), "J820AP binding drift")
+    counts = {key: sum(sum(refs.values()) for refs in a[key].values()) for key in ("missing", "stubbed")}
+    return dict(independent_prelink=True, candidate_sha256=a["candidate_sha256"],
+                candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),
+                adreno_abi_sha256=abi, page_size=a["page_size"], reviewed_symbols=len(symbols),
+                closure_count=len(a["closure"]), mapping_complete=a["mapping_complete"],
+                runtime_qualified=a["runtime_qualified"], loadable=a["loadable"], **counts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("unixnu", "device", "kernelcache", "out"):
+        parser.add_argument("--" + arg, required=True, type=Path)
+    args = parser.parse_args()
+    sys.path.insert(0, str(args.unixnu.resolve(strict=True) / "scripts"))
+    from unixnu import cli, kernel
+    from unixnu.config import Context
+    ctx = Context(cli.parser().parse_args(["build", "prelink", "-D", str(args.device.resolve(strict=True)),
+                                           "--os", "ipados-27", "--kernelcache", str(args.kernelcache.resolve(strict=True)),
+                                           "--gpu-backend", "native"]))
+    with tempfile.TemporaryDirectory(prefix="prelink-24A446-") as directory:
+        result = verify(ctx, kernel, Path(directory))
+    with args.out.open("x") as output:
+        print(json.dumps(result, indent=2), file=output)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

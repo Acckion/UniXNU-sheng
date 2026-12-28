@@ -32,6 +32,19 @@ static const QcomPdDomain kDomainsAls[] = {
     {"msm/adsp/sensor_pd", 74, kSensors},   {"msm/cdsp/root_pd", 76, NULL},  {"msm/modem/root_pd", 180, kGps},
 };
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_QSH_OBSERVE 1
+#else
+#define SHENG_QSH_OBSERVE 0
+#endif
+
+#if SHENG_QSH_OBSERVE
+extern void sheng_als_link_down(void) __attribute__((weak_import));
+#endif
 extern void sheng_als_attach(void) __attribute__((weak_import));
 extern int sheng_als_enabled(void) __attribute__((weak_import));
 extern void sheng_tftp_attach(void) __attribute__((weak_import));
@@ -103,6 +116,10 @@ static void locator(void *context, QcomQrtr *q, uint32_t port, uint32_t node, ui
 static void linkState(void *context, int up)
 {
     (void)context;
+#if SHENG_QSH_OBSERVE
+    /* GLINK may reconnect at the same node and port without a QRTR BYE. */
+    if (&sheng_als_link_down) sheng_als_link_down();
+#endif
     if (up) {
         native_qrtr_stats[10]++;
         /* a fresh link: forget the old one's hello and services, keep ours */

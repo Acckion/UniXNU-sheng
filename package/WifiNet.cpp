@@ -39,7 +39,24 @@ extern "C" {
 #include "nw_control_endpoint.h"
 #include "WifiScan.h"
 #include "WifiScanResult.h"
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_TABLET_WIFI_27 1
+#include <IOKit/IOLocks.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <kern/clock.h>
+#include <sys/kauth.h>
+#include <net/if_dl.h>
+#include "WifiAwdlIoucRing.h"
+#include "WifiAwdlCore.h"
+#include "fuxi-wifi/WifiStateMachine.h"
+#include "WifiProtocol.h"
+#else
+#define SHENG_TABLET_WIFI_27 0
 #include "WifiScanPolicy.h"
+#endif
 #include "WifiLink.h"
 #include "ShengPowerPolicy.h"
 static_assert(SHENG_WIFI_SCAN_FREQUENCIES == NW_WIFI_SCAN_FREQUENCIES_MAX, "the frequencies a scan request carries");
@@ -58,6 +75,10 @@ extern "C" ifnet_t sheng_ethernet_ifnet(void);
 #define SHENG_WIFI_ETHERNET 0
 #endif
 extern "C" void sheng_wifi_awdl_radio_power(int on) __attribute__((weak_import));
+#if SHENG_TABLET_WIFI_27
+extern "C" void sheng_wifi_awdl_start(const uint8_t mac[6]);
+extern "C" void sheng_wifi_awdl_interface_power(int on);
+#endif
 extern "C" void native_wifi_logf(int level, const char *fmt, ...);
 extern "C" int sheng_wifi_file(const char *name, const uint8_t **data, size_t *size);
 extern "C" void sheng_wifi_wake(void);   // WifiProbe.cpp: the WiFi thread sends the queued frame now
@@ -177,7 +198,9 @@ uint32_t gConnectionId, gLastCleanedConnectionId;
 uint32_t gVirtualIfState[5];
 volatile uint32_t gPowerSaveMode;   // Apple80211 kPowerSave setting (0 disabled, 1 802.11 PS, 2 vendor/max PS, ..., 7 max throughput)
 uint64_t gLastPsScanMs;
+#if !SHENG_TABLET_WIFI_27
 unsigned gScanCursor, gScanning;
+#endif
 // When the channels were last scanned on the air and since when the link is up (WifiScanPolicy.h), in ms of the clock that counts sleep.
 sheng_wifi_air gAir;
 uint64_t gLinkUpMs;
@@ -236,12 +259,19 @@ void post_association_result() {
     post_event(kEvAssocDone, &event, sizeof event);
   } else post_event(kEvAssocDone, nullptr, 0);
 }
+#if SHENG_TABLET_WIFI_27
+#include "ShengWifiControl.inc"
+#endif
+
 void disconnect_user() {
   // The unattended test join (wifi-aj=2) keeps its network: the wireless daemon, which did not make this association, asks to
   // leave it within seconds (run108: joined three times, "link lost: reason 3" four times, no address).
   if (gKeepJoin) { log(6, "wifi-net: a disconnect request is not carried out (wifi-aj=2)"); return; }
   const bool pending = __atomic_exchange_n(&gJoinPending, false, __ATOMIC_ACQ_REL);
   gUserJoin = true; gLinkSuppressed = true; gAssocResult = kAssocFailed;
+#if SHENG_TABLET_WIFI_27
+  tabletDisconnect();
+#endif
   nw_wifi_disconnect();
   sheng_wifi_wake();
   // A requested disconnect suppresses the station's link_lost callback. Notify
@@ -256,7 +286,12 @@ int wait_teardown() {
   // Do not replace its one-slot DISCONNECT request with CONNECT before teardown drains.
   for (unsigned waited = 0; waited < 2000; waited += 10) {
     nw_wifi_status current; nw_wifi_status_get(&current);
-    if (current.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) { gLinkSuppressed = false; return 0; }
+    if (current.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) {
+#if SHENG_TABLET_WIFI_27
+      tabletTeardownDone();
+#endif
+      gLinkSuppressed = false; return 0;
+    }
     IOSleep(10);
   }
   log(4, "wifi-net: disconnect did not drain within 2000 ms");
@@ -268,7 +303,12 @@ int drain_disconnect() {
 }
 void visible_status(nw_wifi_status &st) {
   nw_wifi_status_get(&st);
-  if (gPower && gLinkSuppressed && st.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) gLinkSuppressed = false;
+  if (gPower && gLinkSuppressed && st.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) {
+#if SHENG_TABLET_WIFI_27
+    tabletTeardownDone();
+#endif
+    gLinkSuppressed = false;
+  }
   if (!gPower || gLinkSuppressed) {
     st.state = NW_STA_IDLE; st.ssid_len = 0; memset(st.ssid, 0, sizeof st.ssid);
     memset(st.bssid, 0, sizeof st.bssid); st.freq_mhz = 0; st.signal_dbm = 0;
@@ -276,16 +316,23 @@ void visible_status(nw_wifi_status &st) {
 }
 
 // ---- what the module tells us ----
+#if SHENG_TABLET_WIFI_27
+void on_scan_done() { tabletAirDone(); }
+#else
 void on_scan_done() { __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE); gScanCursor = 0; post_event(kEvScanDone, nullptr, 0); }
 // A scan answered from the cache finishes after the time a short scan takes: answered at once, the daemon asks again straight away.
 thread_call_t gCachedScan;
 void cached_scan_done(thread_call_param_t, thread_call_param_t) { on_scan_done(); }
+#endif
 void on_connect_done(int result) {
   if (!gPower || gLinkSuppressed) {
     log(6, "wifi-net: ignore join completion after explicit disconnect: %d", result);
     return;
   }
   nw_wifi_status snapshot; nw_wifi_status_get(&snapshot);
+#if SHENG_TABLET_WIFI_27
+  if (!tabletLinkComplete(result, snapshot)) return;
+#endif
   if (result == NW_RES_OK && snapshot.state != NW_STA_UP) {
     log(6, "wifi-net: ignore authorization without an active link"); return;
   }
@@ -304,9 +351,16 @@ void on_connect_done(int result) {
   }
 }
 void on_link_lost(int reason) {
+#if SHENG_TABLET_WIFI_27
+  if (!gPower || gLinkSuppressed || !tabletLinkLost(reason)) return;
+  const bool pending = __atomic_exchange_n(&gJoinPending, false, __ATOMIC_ACQ_REL);
+#endif
   log(6, "wifi-net: link lost: reason %d", reason);
   gAssocResult = kAssocFailed;
   post_link_down(true, reason);
+#if SHENG_TABLET_WIFI_27
+  if (pending) post_association_result();
+#endif
 }
 void on_link_update(const nw_wifi_status *status) {
   if (!gPower || gLinkSuppressed || status->state != NW_STA_UP) return;
@@ -678,7 +732,7 @@ int copy_association(const apple80211req &rq, assoc_parameters &out) {
   memset(&wire, 0, sizeof wire);
   return error;
 }
-unsigned gResultsShown;
+[[maybe_unused]] unsigned gResultsShown;
 // The regulatory country as the access points announce it (802.11d: the Country element, id 7, of the strongest network that has one),
 // falling back to the firmware/wiphy regulatory alpha2 when set, else "XX".
 void country(char cc[3]) {
@@ -703,6 +757,12 @@ uint32_t effective_power_save() {
 
 int map_state(unsigned s) { switch (s) { case NW_STA_SCANNING: return 1; case NW_STA_AUTH: return 2; case NW_STA_ASSOC: case NW_STA_KEYS: return 3; case NW_STA_UP: return 4; default: return 0; } }
 
+#if SHENG_TABLET_WIFI_27
+bool gAwdlReady;
+bool tabletAwdlReady() { return __atomic_load_n(&gAwdlReady, __ATOMIC_ACQUIRE); }
+int tabletVirtualRequest(apple80211req &rq);
+#endif
+
 int apple80211(bool set, apple80211req &rq) {
   nw_wifi_status st; visible_status(st);
   const int type = rq.req_type;
@@ -716,12 +776,33 @@ int apple80211(bool set, apple80211req &rq) {
   uint32_t *w = reinterpret_cast<uint32_t *>(out.raw);
   if (set) {
     switch (type) {
-    case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; const bool next = in[2] != 0; gUserJoin = true; nw_wifi_status raw; nw_wifi_status_get(&raw); if (next == gPower && (!next || raw.state != NW_STA_OFF)) { log(6, "wifi-net: power set %u (unchanged, state %u)", in[2], raw.state); post_event(kEvPowerChanged, nullptr, 0); return 0; } gPower = next; log(6, "wifi-net: power set %u", in[2]); if (!gPower) disconnect_user(); nw_wifi_power(gPower); if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(gPower ? 1 : 0); sheng_wifi_wake(); post_event(kEvPowerChanged, nullptr, 0); return 0; }
+#if SHENG_TABLET_WIFI_27
+    case SHENG_A80211_VIRTUAL_IF_CREATE:
+    case SHENG_A80211_VIRTUAL_IF_DELETE:
+    case SHENG_A80211_AWDL_GATEWAY_MAC:
+      return tabletVirtualRequest(rq);
+    case 564: { // APPLE80211_IOC_EVENT_FILTER
+      if (rq.req_len != sizeof(WifiAppleEventFilter) || !rq.req_data) return EINVAL;
+      WifiAppleEventFilter filter{};
+      if (copy_in(rq, &filter, sizeof filter)) return EFAULT;
+      if (filter.enable > 1) return EINVAL;
+      tabletSetFilter(filter);
+      return 0;
+    }
+#endif
+    case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; const bool next = in[2] != 0; gUserJoin = true; nw_wifi_status raw; nw_wifi_status_get(&raw); if (next == gPower && (!next || raw.state != NW_STA_OFF)) { log(6, "wifi-net: power set %u (unchanged, state %u)", in[2], raw.state); post_event(kEvPowerChanged, nullptr, 0); return 0; } gPower = next; log(6, "wifi-net: power set %u", in[2]); if (!gPower) disconnect_user();
+#if SHENG_TABLET_WIFI_27
+      tabletRadioPower(gPower);
+#endif
+      nw_wifi_power(gPower); if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(gPower ? 1 : 0); sheng_wifi_wake(); post_event(kEvPowerChanged, nullptr, 0); return 0; }
     case kScanReq: case kScanReqMultiple: {
       if (!gPower) return ENETDOWN;
       if (gLinkSuppressed) {
         nw_wifi_status current; nw_wifi_status_get(&current);
         if (current.state >= NW_STA_AUTH || nw_wifi_teardown_pending()) return EBUSY; // preserve pending teardown
+#if SHENG_TABLET_WIFI_27
+        tabletTeardownDone();
+#endif
         gLinkSuppressed = false;
       }
       // The channels asked for go with it (WifiScan.h sheng_wifi_scan_frequencies): every band took longer than the scan is waited for.
@@ -747,6 +828,9 @@ int apple80211(bool set, apple80211req &rq) {
         scanType = names->scan_type; sheng_wifi_scan_multiple_target(names, &ssid, &ssidLength);
       }
       { static unsigned said; if (said++ < 16) log(6, "wifi-net: scan request: scan type %u, ssid length %u, %d networks held", scanType, ssidLength, nw_wifi_bss_count()); }
+#if SHENG_TABLET_WIFI_27
+      return tabletRequestScan(scanType, ssid, ssidLength, mhz, frequencies, st, effective_power_save());
+#else
       // The held results are asked for: the list is read from its start and no scan runs (none held yet: a scan, as for the other types).
       if (scanType == kScanTypeCached && nw_wifi_bss_count() > 0) { gScanCursor = 0; gResultsShown = 24; return 0; }
       // A join under way or a new link keeps the channel: off it the access point's handshake frames and the DHCP answers are missed. On
@@ -773,7 +857,9 @@ int apple80211(bool set, apple80211req &rq) {
         sheng_wifi_air_mark(&gAir, mhz, frequencies, now);
         gLastPsScanMs = now;
       }
-      sheng_wifi_wake(); return 0; }
+      sheng_wifi_wake(); return 0;
+#endif
+    }
     case kAssociate: {
       assoc_parameters a{};
       struct Clear { assoc_parameters &p; ~Clear() { memset(&p, 0, sizeof p); } } clear{a};
@@ -805,13 +891,22 @@ int apple80211(bool set, apple80211req &rq) {
       // cipher 6: the daemon already derived the pairwise master key (32 bytes); the module takes it as 64 hex digits
       unsigned keyLength = a.key_length;
       if (hasKey && a.key_cipher == 6 && a.key_length == 32) { static const char hex[] = "0123456789abcdef"; for (int i = 0; i < 32; i++) { pass[2 * i] = hex[a.key[i] >> 4]; pass[2 * i + 1] = hex[a.key[i] & 15]; } keyLength = 64; }
+#if SHENG_TABLET_WIFI_27
+      uint32_t generation = 0;
+      if (!tabletJoining(rq.req_len == sizeof(assoc_request27), generation)) return ENETDOWN;
+#endif
       gAssocResult = kAssocPending; gAssocModern = rq.req_len == sizeof(assoc_request27);
       gUserJoin = true; gLinkSuppressed = false;
       __atomic_store_n(&gJoinPending, true, __ATOMIC_RELEASE);
       log(6, "wifi-net: join: layout %u, ssid length %u, bssid given %d, key length %u cipher %u", rq.req_len, a.ssid_length, hasBssid, a.key_length, a.key_cipher);
       gKeyed = hasKey; int r = nw_wifi_connect(a.ssid, a.ssid_length, hasBssid ? a.bssid : nullptr, hasKey ? pass : nullptr, hasKey ? keyLength : 0);
       if (!r) sheng_wifi_wake();
-      else { gAssocResult = kAssocFailed; __atomic_store_n(&gJoinPending, false, __ATOMIC_RELEASE); }
+      else {
+#if SHENG_TABLET_WIFI_27
+        if (tabletSubmitFailed(generation))
+#endif
+        { gAssocResult = kAssocFailed; __atomic_store_n(&gJoinPending, false, __ATOMIC_RELEASE); }
+      }
       memset(pass, 0, sizeof pass); memset(&a, 0, sizeof a);
       return r ? EINVAL : 0; }
     case kDisassociate: case kDeauth: log(6, "wifi-net: leave"); disconnect_user(); return 0;
@@ -833,9 +928,17 @@ int apple80211(bool set, apple80211req &rq) {
       log(6, "wifi-net: powersave set %u (pm=%u)", mode, sheng_power_read_mode());
       return 0;
     }
-    case kScanCacheClear: memset(&gAir, 0, sizeof gAir); gLastPsScanMs = 0; return 0;
+    case kScanCacheClear:
+#if SHENG_TABLET_WIFI_27
+      tabletClearScanCache();
+#endif
+      memset(&gAir, 0, sizeof gAir); gLastPsScanMs = 0; return 0;
     case kLocale: case kCountryCode: case kAuthType: case kCipherKey: return 0;
-    case kAbortScan: return 0;   // accepted; a running scan still runs to its end (seconds) and reports it
+    case kAbortScan:
+#if SHENG_TABLET_WIFI_27
+      tabletCancelScan();
+#endif
+      return 0;
     case kVirtualIfState: {
       // Verified 26C5035r setVIRTUAL_IF_STATE: 20-byte apple80211_virtual_if_state
       // ({isActive, type, apple80211_channel}) sent by wifip2pd on en0 when awdl0 activates.
@@ -864,11 +967,30 @@ int apple80211(bool set, apple80211req &rq) {
   case kOpMode: return answer_value(rq, 1);   // station
   case kAuthType: w[0] = 1; w[1] = 1; w[2] = gKeyed ? 0x10 : 0; w[3] = 0; return copy_out(rq, w, 16);   // {version, lower: open system, upper: WPA2 personal, extension}
   case kPowerSave: return answer_value(rq, effective_power_save());
-  case kCardCaps: sheng_wifi_caps_fill(out.raw); return answer_bytes(rq, out.raw, SHENG_WIFI_CAPS_BYTES);   // WifiScan.h
+  case kCardCaps:
+    sheng_wifi_caps_fill(out.raw);
+#if SHENG_TABLET_WIFI_27
+    // Keep sheng's 12-byte reply. AWDL capability bit 32 is live only after attachment.
+    if (tabletAwdlReady()) out.raw[4] |= 1u;
+#endif
+    return answer_bytes(rq, out.raw, SHENG_WIFI_CAPS_BYTES);
   case kPhyMode: w[0] = 1; w[1] = SHENG_APPLE80211_SUPPORTED_MODES; w[2] = st.state == NW_STA_UP ? sheng_wifi_apple_phy_mode(st.phy_mode, st.freq_mhz) : 0; return copy_out(rq, w, 12);
   case kSsid: if (st.state < NW_STA_ASSOC) return ENOENT; return answer_bytes(rq, st.ssid, st.ssid_len);
   case kBssid: if (st.state < NW_STA_ASSOC) return ENOENT; return answer_bytes(rq, st.bssid, 6);
   case kChannel: if (st.state < NW_STA_AUTH) return ENOENT; w[0] = 1; fill_channel(*reinterpret_cast<channel *>(out.raw + 4), st.freq_mhz, st.bw_code); return copy_out(rq, w, 16);
+#if SHENG_TABLET_WIFI_27
+  case 106: { // APPLE80211_IOC_RSSI_BOUNDS
+    if (rq.req_len < sizeof(WifiAppleRssiBounds) || !rq.req_data) return EINVAL;
+    WifiAppleRssiBounds bounds{};
+    wifi_proto_fill_rssi_bounds(&bounds);
+    return copy_out(rq, &bounds, sizeof bounds);
+  }
+  case kLocale: {
+    char cc[3];
+    country(cc);
+    return answer_value(rq, wifi_proto_locale_from_country(cc));
+  }
+#endif
   case kRssi: case kNoise: {   // {version, radios, unit (0: dBm), per chain[4], aggregate, extension per chain[4], its aggregate}
     if (type == kRssi && st.state != NW_STA_UP) return ENOENT;
     const uint32_t v = static_cast<uint32_t>(type == kRssi ? static_cast<int32_t>(st.signal_dbm) : -95);
@@ -885,6 +1007,12 @@ int apple80211(bool set, apple80211req &rq) {
     for (size_t i = 0; i < count; ++i) { fill_channel(*reinterpret_cast<channel *>(&out.chans.list[n]), known[i]); out.chans.list[n].flags |= SHENG_APPLE80211_C_FLAG_ACTIVE; n++; }
     out.chans.count = n; return copy_out(rq, &out.chans, sizeof out.chans); }
   case kScanResult: {
+#if SHENG_TABLET_WIFI_27
+    nw_bss_info b;
+    const int error = tabletNextBss(b);
+    if (error) return error;
+    fill_result(out.res, b, rq.req_len);
+#else
     // A held network that has not been heard for a minute is passed over (WifiScanPolicy.h).
     nw_bss_info b; const int count = nw_wifi_bss_count();
     do {
@@ -893,6 +1021,7 @@ int apple80211(bool set, apple80211req &rq) {
     } while (sheng_wifi_held_stale(b.age_ms));
     fill_result(out.res, b, rq.req_len);
     if (gResultsShown < 24) { ++gResultsShown; log(6, "wifi-net: scan result %u: %u MHz, %d dBm, %.*s", gScanCursor, b.freq_mhz, b.signal_dbm, b.ssid_len, reinterpret_cast<const char *>(b.ssid)); }
+#endif
     return copy_out(rq, &out.res, sizeof out.res); }
   case kCurrentNetwork: {
     if (st.state < NW_STA_ASSOC) return ENOENT;
@@ -968,7 +1097,23 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
     m->ifm_active = IFM_IEEE80211 | IFM_AUTO; m->ifm_count = 1;
     return 0;
   }
-  case SIOCSIFFLAGS: case SIOCSIFMTU: case SIOCADDMULTI: case SIOCDELMULTI: case SIOCSIFADDR: case SIOCSIFMEDIA: return 0;
+  case SIOCSIFMTU: {
+#if !SHENG_WIFI_ETHERNET && defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+    // XNU updates routes, IPv6 ND and transmit queues when it observes a changed if_mtu.
+    if (!ifp || ifp == kKernelRequest || !data) return EINVAL;
+    if (ifp != gIf) return ENXIO;
+    const int requested = static_cast<const struct ifreq *>(data)->ifr_mtu;
+    // Keep the dual-stack Wi-Fi interface within the IPv6 minimum and Ethernet payload limit.
+    if (requested < 1280 || requested > 1500) return EINVAL;
+    return ifnet_set_mtu(ifp, static_cast<uint32_t>(requested));
+#else
+    return 0;
+#endif
+  }
+  case SIOCSIFFLAGS: case SIOCADDMULTI: case SIOCDELMULTI: case SIOCSIFADDR: case SIOCSIFMEDIA: return 0;
   default: { static unsigned said; if (said++ < 16) log(6, "wifi-net: interface request %lx not handled", cmd); return EOPNOTSUPP; }
   }
 }
@@ -1000,12 +1145,19 @@ volatile uint32_t sheng_wifi_sleep_stats[6];
 static bool gSleepRadioOff;
 static bool gSleepM3;
 extern "C" void sheng_wifi_sleep_radio(int sleeping) {
+#if SHENG_TABLET_WIFI_27
+  if (!tabletStateLock) return;
+  tabletDisplayPower(!sleeping);
+#endif
   if (sleeping) {
     const uint32_t level = __atomic_load_n(&sheng_wifi_sleep_off_enabled, __ATOMIC_ACQUIRE);
     if (!level || gSleepRadioOff) return;
     if (!gPower) { sheng_wifi_sleep_stats[2] = sheng_wifi_sleep_stats[2] + 1; return; }
     log(6, "wifi-net: radio off for sleep");
     disconnect_user();
+#if SHENG_TABLET_WIFI_27
+    tabletRadioPower(false);
+#endif
     nw_wifi_power(0);
     if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(0);
     sheng_wifi_wake();
@@ -1042,6 +1194,9 @@ extern "C" void sheng_wifi_sleep_radio(int sleeping) {
   gSleepM3 = false;
   if (!gPower) return;
   log(6, "wifi-net: radio on after sleep");
+#if SHENG_TABLET_WIFI_27
+  tabletRadioPower(true);
+#endif
   nw_wifi_power(1);
   if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(1);
   sheng_wifi_wake();
@@ -1096,6 +1251,10 @@ class IONetworkStack : public IOService {
 };
 OSDefineMetaClassAndStructors(IONetworkStack, IOService);
 
+#if SHENG_TABLET_WIFI_27
+#include "ShengWifiAwdl.inc"
+#endif
+
 namespace {
 
 IOService *publish(IOService *service, IOService *provider, const char *name) {
@@ -1120,7 +1279,13 @@ void publish_registry(const char *ifname) {
   if (OSNumber *n = OSNumber::withNumber(static_cast<unsigned long long>(IFT_ETHER), 32)) { wlan->setProperty("IOInterfaceType", n); n->release(); }
   if (OSNumber *n = OSNumber::withNumber(0ULL, 32)) { wlan->setProperty("IOInterfaceUnit", n); n->release(); }
   wlan->setProperty("IOBuiltin", true); wlan->setProperty("IOPrimaryInterface", true); wlan->setProperty("IO80211InterfaceRole", "Infrastructure");
-  if (!publish(wlan, controller, "ShengWLAN")) log(3, "wifi-net: the interface service did not start"); else wlan->release();
+  if (!publish(wlan, controller, "ShengWLAN")) log(3, "wifi-net: the interface service did not start");
+  else {
+    wlan->release();
+#if SHENG_TABLET_WIFI_27
+    tabletAwdlStart(controller);
+#endif
+  }
   controller->release();
 }
 
@@ -1227,6 +1392,9 @@ void trafficLog(void *, wait_result_t) {
   for (unsigned second = 1;; ++second) {
     IOSleep(1000); nw_wifi_status st; nw_wifi_status_get(&st);
     age_rx_spares();
+#if SHENG_TABLET_WIFI_27
+    tabletScanTick();
+#endif
 #if SHENG_WIFI_ETHERNET
     if (!gIf) { gIf = sheng_ethernet_ifnet(); if (!gIf) continue; }
 #endif
@@ -1304,6 +1472,9 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
   if (gIf) return;
 #if SHENG_WIFI_ETHERNET
   if (gGrp) return;   // the ifnet comes later there
+#endif
+#if SHENG_TABLET_WIFI_27
+  if (!tabletStationInit()) { log(3, "wifi-net: no station lock"); return; }
 #endif
   memcpy(gMac, mac, 6);
   gGrp = lck_grp_alloc_init("wifi-net", LCK_GRP_ATTR_NULL); gLock = lck_mtx_alloc_init(gGrp, LCK_ATTR_NULL);

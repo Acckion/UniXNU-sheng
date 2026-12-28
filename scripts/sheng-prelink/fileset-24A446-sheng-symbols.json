@@ -1,0 +1,101 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000aec5fac",
+      "original_size": 52,
+      "original_sha256": "392c95f5d1bfc12d57b6fbd680d3630e803ff30d70dcc69e9ea12f0be46fb53b",
+      "native_symbol": "_ml_at_interrupt_context",
+      "evidence": "24A446 checks DAIF mask 0x1c0 before reading the current CPU interrupt state via TPIDR_EL1 and testing the pointer at +208. The native implementation calls ml_get_interrupts_enabled and obtains the CPU data before the same +208 test. Both return a boolean with no arguments; see osfmk/arm/machine_routines_common.c:ml_at_interrupt_context."
+    },
+    {
+      "original": "0xfffffe000ad53f60",
+      "original_size": 832,
+      "original_sha256": "9e5579a9584f8d1b091ec43f7bb9aa545718071c33b8df4782d4efc7a0a4e092",
+      "native_symbol": "_processor_info",
+      "evidence": "Five arguments; rejects null processor, dispatches info flavors 1/2/3, checks BASIC_INFO count 5 and emits CPU type/subtype. References realhost, matching kern/processor.c."
+    },
+    {
+      "original": "0xfffffe000ad6e204",
+      "original_size": 860,
+      "original_sha256": "7bda8e0b4f6cdc0985487571d01f178f6adebbc67f9bb2d24c3d951fa640b660",
+      "native_symbol": "_sched_disable_acc_rail",
+      "evidence": "Scheduler rail transition with spin lock and interrupt restoration, between sched_enable_acc_rail and suspend_cluster_powerdown in both kernels. The PMGR import sorts directly before sched_enable_acc_rail."
+    },
+    {
+      "original": "0xfffffe000ae14d08",
+      "original_size": 32,
+      "original_sha256": "5fb51dd740f43c93bdf2a80fe754b033423025c869862799b89c4b5b92f72325",
+      "native_symbol": "_vm_map_page_size",
+      "evidence": "Reads the map page shift, defaults for null map and returns one shifted by that value. Matches VM_MAP_PAGE_SIZE in vm/vm_map.c."
+    },
+    {
+      "original": "0xfffffe000aebcc3c",
+      "original_size": 352,
+      "original_sha256": "814c52a693f36b4ba9338e02c33484aabf1ebf2db1cfb91192330fc6430f8ce1",
+      "native_symbol": "_ml_arm_sleep",
+      "evidence": "ARMPlatform sleep path references topology_info and saves wake_abstime, the global read by the wake-timebase getter. Matches the boot CPU wait and timebase save in arm64/cpu.c."
+    },
+    {
+      "original": "0xfffffe000aebdee4",
+      "original_size": 16,
+      "original_sha256": "7a19bae6d03d743d2533c0a4a80daae82d83cc1f203fead056edf43aaab50ae4",
+      "native_symbol": "_cpu_number",
+      "evidence": "Reads a 16-bit current CPU value from the TPIDR_EL1 thread context. WatchdogTimer import between cpu_immediate_xcall and cpu_to_processor."
+    },
+    {
+      "original": "0xfffffe000aebdef4",
+      "original_size": 16,
+      "original_sha256": "560bda14a018312ca80f25649beeb2eefdb1d5017a37a5f8120001e903845c24",
+      "native_symbol": "_ml_get_wake_timebase",
+      "evidence": "Returns the 64-bit global written by ml_arm_sleep. ARMPlatform import between ml_get_max_cpu_number and ml_processor_register. See arm/cpu_common.c."
+    },
+    {
+      "original": "0xfffffe000aec5fe0",
+      "original_size": 72,
+      "original_sha256": "70c01cf568a210d3abd5353036159dfac4da5df7290c552ff007139d1bec104c",
+      "native_symbol": "_ml_stack_remaining",
+      "evidence": "Checks the local stack pointer against interrupt-stack bounds and subtracts the selected stack bottom, accounting for the thread red zone. See arm/machine_routines_common.c."
+    },
+    {
+      "original": "0xfffffe000b4ca260",
+      "original_size": 136,
+      "original_sha256": "e7be7e9dcd4d91a03f8b936a712c0714928f89905fd418777134b443f7553c75",
+      "native_symbol": "_IOCPURunPlatformQuiesceActions",
+      "evidence": "Walks queue with nested-callout flag 1 and first-error propagation. Queue is one queue_head_t before active, matching IOPlatformActions.cpp indices 2 and 3. Both imports in ARMPlatform."
+    },
+    {
+      "original": "0xfffffe000b4ca2e8",
+      "original_size": 136,
+      "original_sha256": "cf463d473fff64381f185a8f7df7a2cf2953d88c0aa6ab545427407b0cd4a113",
+      "native_symbol": "_IOCPURunPlatformActiveActions",
+      "evidence": "Same callback ABI with null arguments and nested callouts as quiesce; walks the adjacent queue one queue_head_t above it. ARMPlatform imports active then quiesce."
+    },
+    {
+      "original": "0xfffffe000b4b6724",
+      "original_size": 308,
+      "original_sha256": "c378259811821b6a5a228380edfe89cab21a3f9a336cd1a4d34a3409a129d92a",
+      "native_symbol": "__ZN18IOMemoryDescriptor26ktraceEmitPhysicalSegmentsEv",
+      "evidence": "Tests kdebug_debugid_enabled for 0x05410004, checks preparation ID and descriptor ID, returning kIOReturnBadArgument for invalid inputs; see IOMemoryDescriptor.cpp."
+    },
+    {
+      "original": "0xfffffe000ad94e9c",
+      "original_sha256": "15e9c81465efac6623f23e50ec9ccfe028aa75f4b8d009b2ad9962c2639727a8",
+      "original_size": 84,
+      "native_symbol": "_thread_set_allocation_name",
+      "evidence": "24A446 reference in wsl-b20add1b has identical bytes. Verified against osfmk/kern/thread.c, returning previous allocation_name and updating only when one value is null."
+    },
+    {
+      "original": "0xfffffe000b4ca1d0",
+      "native_symbol": "__ZN24IOCPUInterruptControllerC1Ev",
+      "original_size": 72,
+      "original_sha256": "03a03eca25252f3fcb080642f48a996c379ba573e30af495175395c21d7dcd3f",
+      "evidence": "J820AP complete-object constructor at the reference_original of XnuPrelink wsl-24A446-review40. Both earlier J820AP reference-order maps agree on C1, followed by C2 then IOCPURunPlatformQuiesceActions. The 72-byte J820AP body has its own digest, distinct from V57AP."
+    }
+  ],
+  "data": [],
+  "sites": []
+}

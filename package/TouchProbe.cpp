@@ -61,6 +61,18 @@ volatile int32_t native_touch_strokes[16][7];
 volatile uint32_t native_touch_stroke_count;
 volatile int32_t native_touch_extent[4] = {0x7fffffff, -1, 0x7fffffff, -1};
 extern volatile int native_hid_input_results[8] __attribute__((weak_import));
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_TOUCH_WAKE 1
+#else
+#define SHENG_IPADOS27_TOUCH_WAKE 0
+#endif
+#if SHENG_IPADOS27_TOUCH_WAKE
+void sheng_governors_touch_started(void) __attribute__((weak_import));
+#endif
 extern volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
 // Attachment state, status, IRQs, transfers, IRQ wakes, timeouts, total and maximum wait in us.
 volatile uint32_t native_touch_spi_wait[8];
@@ -387,19 +399,21 @@ void publish(unsigned count, const nvt_contact *c) {
     case TouchLidRelease: count = 0; break;
     case TouchLidPass: break;
     }
+    // Publish the same bounded snapshot to the stroke tracker and the HID consumer.
+    if (count > NVT_SLOTS) count = NVT_SLOTS;
     int ids[NVT_SLOTS], xs[NVT_SLOTS], ys[NVT_SLOTS];
-    for (unsigned i = 0; i < count && i < NVT_SLOTS; ++i) {
+    for (unsigned i = 0; i < count; ++i) {
+        // The panel's Y axis is mirrored. Preserve negative values for the out-of-range path.
         ids[i] = c[i].tracking_id; xs[i] = c[i].x; ys[i] = c[i].y < 0 ? c[i].y : (20319 - (c[i].y > 20319 ? 20319 : c[i].y));
     }
-    trackStrokes(count < NVT_SLOTS ? count : NVT_SLOTS, ids, xs, ys);
+    trackStrokes(count, ids, xs, ys);
     native_touch_seq = native_touch_seq + 1;
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_count = count;
-    for (unsigned i = 0; i < count && i < NVT_SLOTS; ++i) {
-        native_touch_xs[i] = c[i].x;
-        // Panel photograph (v94): X is correct and Y is mirrored, so publish Y from the other edge (axis maximum 20320).
-        native_touch_ys[i] = c[i].y < 0 ? c[i].y : (20319 - (c[i].y > 20319 ? 20319 : c[i].y));
-        native_touch_ids[i] = c[i].tracking_id;
+    for (unsigned i = 0; i < count; ++i) {
+        native_touch_xs[i] = xs[i];
+        native_touch_ys[i] = ys[i];
+        native_touch_ids[i] = ids[i];
     }
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_seq = native_touch_seq + 1;
@@ -1123,11 +1137,24 @@ static void touchThread(void *, wait_result_t) {
                 if (n > 0 || (n == 0 && !gScriptedDown)) {
                     native_touch_contacts = static_cast<uint32_t>(n);
                     if (n > 0) {native_touch_last_x = out[0].x; native_touch_last_y = out[0].y;}
+#if SHENG_IPADOS27_TOUCH_WAKE
+                    // Only a real Novatek onset can wake a waiting governor. Scripted
+                    // input, release, idle, retry and subsequent motion skip this path.
+                    const bool physicalStart = n > 0 && !hadContacts && !gScriptedDown;
+#endif
                     if (touch_should_publish(n, &hadContacts)) {
                         const auto reports = native_touch_hid_reports;
                         const auto begins = pathTrace.lock && &native_touch_edge_stats ? native_touch_edge_stats[1] : 0;
                         const auto edges = pathTrace.lock && &native_touch_edge_stats ? native_touch_edge_stats[2] : 0;
                         publish(static_cast<unsigned>(n), out);
+#if SHENG_IPADOS27_TOUCH_WAKE
+                        // NativeHidInput::touchNotify runs the sink synchronously.
+                        if (physicalStart && native_touch_hid_reports != reports &&
+                            &native_hid_input_results && native_hid_input_results[6] == 0 &&
+                            native_touch_count && !gScriptedDown && !touchResting() &&
+                            &sheng_governors_touch_started)
+                            sheng_governors_touch_started();
+#endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
                         if (n > 0 && !gScriptedDown) touchTickleUserActivity();
 #endif

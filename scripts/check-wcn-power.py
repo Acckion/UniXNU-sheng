@@ -6,6 +6,40 @@ root=Path(__file__).resolve().parents[1]
 source=(root/'package/WifiProbe.cpp').read_text()
 body=source[source.index('IOLock *gWcnLock;'):source.index('// The MEM window')]
 out=root/'drivers/QcaBluetooth/out/power-test';out.mkdir(parents=True,exist_ok=True)
+# Exercise the exact register write on a mock bank. No live MMIO.
+start=source.index('    // SM8550 TCS IRQ ownership.')
+irq=source[start:source.index('    __asm__ volatile("dsb sy"',start)]
+irq_test="""#include <cassert>
+#include <cstdint>
+static uint32_t vote(uint32_t previous) {
+    constexpr unsigned kRscTcs = 0;
+    volatile uint32_t r[] = {previous};
+""" + irq + """
+    return r[0];
+}
+int main() {
+    for (uint32_t i=0; i<65536u; ++i) {
+        uint32_t before=(i<<16) | (i^0xa55au);
+        uint32_t after=vote(before);
+        if (TABLET) {
+            assert((after&5u)==1u);
+            assert((after&~5u)==(before&~5u));
+            assert(vote(after)==after);
+        } else assert(after==7u);
+    }
+}
+"""
+(out/'irq.cpp').write_text(irq_test)
+for name,os_name,version,active in [('ios27','IOS',270000,1),('ios26','IOS',260502,0),
+                                    ('ios28','IOS',280000,0),('macos','OSX',270000,0)]:
+    binary=out/name
+    subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                    '-fno-sanitize-recover=all','-U__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__',
+                    '-D__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__='+str(version),
+                    '-DXNU_TARGET_OS_'+os_name+'=1','-DTABLET='+str(active),str(out/'irq.cpp'),
+                    '-o',str(binary)],check=True)
+    subprocess.run([binary],check=True)
+print('PASS: WCN IRQ mask, 65536 inputs per profile, iPadOS 27 and three control targets')
 prefix=r'''
 #include <cassert>
 #include <cerrno>

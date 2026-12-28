@@ -401,7 +401,12 @@ static void test_lifecycle(void)
     feed_ind_pb(5u, 0x10u, pb, n);
     n = build_als_event_pb(pb, sizeof pb, als, f32_bits(320.75f), 1);
     feed_ind_pb(5u, 0x10u, pb, n);
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     CHECK(gHidReports == 1u && gLastHidMlux == 320750u && gBlUpdates == 0u);
+#else
+    CHECK(gHidReports == 0u && gLastHidMlux == 0u && gBlUpdates == 1u);
+    CHECK(native_als_stats[8] == 320750 && native_als_stats[11] != 0);
+#endif
     gHidActive = 0;
 
     /* QMI RESP error extraction, error event decoding, and SUID mismatch telemetry */

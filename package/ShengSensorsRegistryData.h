@@ -7,7 +7,13 @@
 
 #include "ShengSensorsVfs.h"
 
-#if defined(__APPLE__) && defined(XNU_TARGET_OS_OSX)
+/* The 24A446 fileset leaves only 0x188000 bytes for __DATA_CONST.
+ * Place the two read-only firmware tables in the board's firmware section. */
+#if defined(__APPLE__) && (defined(XNU_TARGET_OS_OSX) || \
+    (defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+     defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000))
 #define SHENG_SNS_DC __attribute__((section("__DATA,__firmware")))
 #elif defined(__APPLE__)
 #define SHENG_SNS_DC __attribute__((section("__DATA_CONST,__const")))

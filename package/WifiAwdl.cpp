@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// macOS software AWDL (awdl0) kernel glue: attaches to ShengEthernet's awdl0
-// controller, bridges Apple80211 AWDL IOCTLs & BSD mbuf TX/RX to Ath12kWifi's
+// Software AWDL for macOS ShengEthernet and the optional iPadOS 27 BSD adapter.
+// Bridges Apple80211 AWDL IOCTLs and BSD mbuf TX/RX to Ath12kWifi's
 // nw_wifi_awdl_* ABI, propagates ch 6 BT coexistence to QcaBluetooth, and
 // guarantees synchronous (<50 ms) sleep quiesce on kIOMessageSystemWillSleep
 // and kPower(0).
 #include "WifiAwdl.h"
 
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_TABLET_AWDL_27 1
+#else
+#define SHENG_TABLET_AWDL_27 0
+#endif
+
+#if (defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) || SHENG_TABLET_AWDL_27
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/IOService.h>
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/pwr_mgt/RootDomain.h>
+#endif
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/kern_event.h>
@@ -43,7 +54,12 @@ extern "C" void sheng_ethernet_awdl_post_event(uint32_t code, const void *payloa
 extern "C" void native_wifi_logf(int level, const char *fmt, ...);
 extern "C" void sheng_wifi_wake(void);
 extern "C" int sheng_awdl_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
+#if SHENG_TABLET_AWDL_27
+// BluetoothProbe is part of every sheng 27 build, even when the radio is off.
+extern "C" void sheng_bt_set_awdl_coex(int active);
+#else
 extern "C" void sheng_bt_set_awdl_coex(int active) __attribute__((weak_import));
+#endif
 // KERNEL_PRIVATE in <net/kpi_interface.h>; signatures as in bsd/net/kpi_interface.c.
 extern "C" errno_t ifnet_notice_node_presence(ifnet_t ifp, struct sockaddr *sa, int32_t rssi, int lqm, int npm,
                                               u_int8_t srvinfo[48]);
@@ -64,6 +80,13 @@ static_assert(sizeof(apple80211req_awdl) == 40 && __builtin_offsetof(apple80211r
 
 IOLock *gAwdlLock;
 bool gAwdlStarted;
+#if SHENG_TABLET_AWDL_27
+// These power gates have different owners. Panel wake cannot re-enable a radio
+// turned off in Settings, and IFF_UP cannot undo a platform sleep transition.
+enum : uint32_t { kRadioOff = 1u, kPanelOff = 2u, kInterfaceOff = 4u };
+uint32_t gAwdlBlocks;
+bool tabletAwdlBlocked() { return __atomic_load_n(&gAwdlBlocks, __ATOMIC_ACQUIRE) != 0; }
+#endif
 sheng_awdl_ioctl_state *gAwdlState;
 // IPv6 neighbours on awdl0 (see struct sheng_awdl_nodes). gAwdlNodeLock may be taken while gAwdlLock is held
 // (POST_PRESENCE_DONE), never the other way round, and no driver call or KPI runs under it.
@@ -220,10 +243,15 @@ void drainAwdlNodes() {
     uint32_t cur = __atomic_load_n(&gAwdlNodeLogCount, __ATOMIC_RELAXED);
     if (cur < kAwdlDiagLogLimit &&
         __atomic_compare_exchange_n(&gAwdlNodeLogCount, &cur, cur + 1u, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+#if SHENG_TABLET_AWDL_27
+      awdlLog(6, "wifi-awdl: node event %u rc %d drops %u", static_cast<unsigned>(evs[i].kind),
+              static_cast<int>(rc), static_cast<unsigned>(drops));
+#else
       awdlLog(6, "wifi-awdl: node %s %02x:%02x:%02x:%02x:%02x:%02x rssi %d rc %d drops %u",
               evs[i].kind == SHENG_AWDL_NODE_PRESENT ? "presence" : "absence",
               evs[i].mac[0], evs[i].mac[1], evs[i].mac[2], evs[i].mac[3], evs[i].mac[4], evs[i].mac[5],
               static_cast<int>(evs[i].rssi), static_cast<int>(rc), static_cast<unsigned>(drops));
+#endif
     }
   }
 }
@@ -246,6 +274,9 @@ const sheng_awdl_ops kAwdlOps = {
 const sheng_awdl_errnos kAwdlErrnos = { EINVAL, EOPNOTSUPP };
 
 void onAwdlRx(const uint8_t *eth, size_t len) {
+#if SHENG_TABLET_AWDL_27
+  if (tabletAwdlBlocked()) return;
+#endif
   if (!eth || len < 14 || len > 1514) { gAwdlRxDrop++; return; }
   ifnet_t ifp = sheng_ethernet_awdl_ifnet();
   if (!ifp) { gAwdlRxDrop++; return; }
@@ -298,6 +329,9 @@ void onAwdlRx(const uint8_t *eth, size_t len) {
 }
 
 void onAwdlStateChanged(const struct nw_wifi_awdl_status *status) {
+#if SHENG_TABLET_AWDL_27
+  if (tabletAwdlBlocked()) return;
+#endif
   if (!status) return;
   uint32_t cur = __atomic_load_n(&gAwdlStateLogCount, __ATOMIC_RELAXED);
   if (cur < kAwdlDiagLogLimit &&
@@ -324,11 +358,19 @@ void onAwdlStateChanged(const struct nw_wifi_awdl_status *status) {
 }
 
 void onAwdlBtCoexChanged(int ch6_active) {
+#if SHENG_TABLET_AWDL_27
+  if (ch6_active && tabletAwdlBlocked()) return;
+  sheng_bt_set_awdl_coex(ch6_active);
+#else
   if (sheng_bt_set_awdl_coex) sheng_bt_set_awdl_coex(ch6_active);
+#endif
 }
 
 void onAwdlActionRx(const struct nw_wifi_awdl_action_meta *meta,
                     const uint8_t *action_body, size_t len) {
+#if SHENG_TABLET_AWDL_27
+  if (tabletAwdlBlocked()) return;
+#endif
   if (!meta || !action_body || len < 16u || len > SHENG_AWDL_AF_RX_MAX_BODY) {
     gAwdlAfRxDrop++;
     return;
@@ -364,7 +406,13 @@ int awdlOutput(mbuf_t m) {
   // Note: IONetworkInterface::dequeueOutputPackets already calls feedPacketOutputTap
   // before ShengEthernet::outputPacket(), so outbound frames are tapped without a
   // duplicate bpf_tap_out() here (same invariant as WifiNet.cpp SHENG_WIFI_ETHERNET).
+#if SHENG_TABLET_AWDL_27
+  if (tabletAwdlBlocked()) { mbuf_freem(m); return ENETDOWN; }
+#endif
   if (len >= 14 && len <= 1514) {
+#if SHENG_TABLET_AWDL_27
+    if (ifp) bpf_tap_out(ifp, DLT_EN10MB, m, nullptr, 0);
+#endif
     uint8_t *flat = static_cast<uint8_t *>(IOMallocData(len));
     if (!flat) {
       err = ENOMEM;
@@ -401,7 +449,11 @@ int dispatchAwdlRequest(unsigned long cmd, apple80211req_awdl *rq, void *kernelB
   uint8_t *buf = nullptr;
   uint32_t cap = 0;
   uint32_t reqLen = kernelBuf ? kernelLen : rq->req_len;
+#if SHENG_TABLET_AWDL_27
+  if (reqLen > kMaxBuf || (!kernelBuf && reqLen && !rq->req_data)) return EINVAL;
+#else
   if (reqLen > kMaxBuf) reqLen = kMaxBuf;
+#endif
 
   if (kernelBuf) {
     buf = static_cast<uint8_t *>(kernelBuf);
@@ -438,8 +490,14 @@ int dispatchAwdlRequest(unsigned long cmd, apple80211req_awdl *rq, void *kernelB
   bool logCtrlSet = false;
 
   IOLockLock(gAwdlLock);
-  rc = sheng_awdl_handle_ioctl(gAwdlState, &kAwdlOps, &kAwdlErrnos,
-                               isSet ? 1 : 0, rq->req_type, &reqVal, &outLen, buf, cap);
+#if SHENG_TABLET_AWDL_27
+  if (isSet && tabletAwdlBlocked()) rc = ENETDOWN;
+  else
+#endif
+  {
+    rc = sheng_awdl_handle_ioctl(gAwdlState, &kAwdlOps, &kAwdlErrnos,
+                                 isSet ? 1 : 0, rq->req_type, &reqVal, &outLen, buf, cap);
+  }
   if (isKeyCtrlSet && gAwdlCtrlLogCount < kAwdlDiagLogLimit) {
     gAwdlCtrlLogCount++;
     logCtrlSet = true;
@@ -486,6 +544,7 @@ int awdlKernelRequest(unsigned long cmd, void *rq, void *data, uint32_t length) 
   return dispatchAwdlRequest(cmd, static_cast<apple80211req_awdl *>(rq), data, length);
 }
 
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 IOReturn awdlSleepInterest(void *, void *, natural_t message, IOService *, void *, vm_size_t) {
   if (!gAwdlStarted || !gAwdlLock || !gAwdlState) return kIOReturnSuccess;
   if (message == kIOMessageSystemWillSleep) {
@@ -497,11 +556,12 @@ IOReturn awdlSleepInterest(void *, void *, natural_t message, IOService *, void 
   }
   return kIOReturnSuccess;
 }
+#endif
 
 }  // namespace
 
 extern "C" void sheng_wifi_awdl_sleep_quiesce(void) {
-  if (!gAwdlStarted || !gAwdlLock || !gAwdlState) return;
+  if (!__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE) || !gAwdlLock || !gAwdlState) return;
   IOLockLock(gAwdlLock);
   sheng_awdl_handle_sleep(gAwdlState, &kAwdlOps);
   IOLockUnlock(gAwdlLock);
@@ -514,9 +574,19 @@ extern "C" void sheng_wifi_awdl_sleep_quiesce(void) {
   awdlLog(6, "wifi-awdl: synchronous sleep quiesce complete");
 }
 
+#if SHENG_TABLET_AWDL_27
+static void tabletAwdlPower(uint32_t reason, int on) {
+  if (on) __atomic_fetch_and(&gAwdlBlocks, ~reason, __ATOMIC_ACQ_REL);
+  else __atomic_fetch_or(&gAwdlBlocks, reason, __ATOMIC_ACQ_REL);
+  if (!__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE)) return;
+  IOLockLock(gAwdlLock);
+  on = !tabletAwdlBlocked();
+  if (on == (gAwdlState->power_on && !gAwdlState->sleeping)) { IOLockUnlock(gAwdlLock); return; }
+#else
 extern "C" void sheng_wifi_awdl_radio_power(int on) {
   if (!gAwdlStarted || !gAwdlLock || !gAwdlState) return;
   IOLockLock(gAwdlLock);
+#endif
   sheng_awdl_handle_radio_power(gAwdlState, &kAwdlOps, on);
   IOLockUnlock(gAwdlLock);
   if (!on && gAwdlNodeLock && gAwdlNodes) {
@@ -527,14 +597,20 @@ extern "C" void sheng_wifi_awdl_radio_power(int on) {
   }
 }
 
+#if SHENG_TABLET_AWDL_27
+extern "C" void sheng_wifi_awdl_panel_power(int on) { tabletAwdlPower(kPanelOff, on); }
+extern "C" void sheng_wifi_awdl_radio_power(int on) { tabletAwdlPower(kRadioOff, on); }
+extern "C" void sheng_wifi_awdl_interface_power(int on) { tabletAwdlPower(kInterfaceOff, on); }
+#else
 extern "C" void sheng_wifi_awdl_panel_power(int on) {
   sheng_wifi_awdl_radio_power(on);
 }
+#endif
 
 extern "C" void sheng_wifi_awdl_start(const uint8_t primary_mac[6]) {
   unsigned enabled = 0;
   if (!PE_parse_boot_argn("awdl", &enabled, sizeof enabled) || enabled != 1) return;
-  if (gAwdlStarted || !primary_mac) return;
+  if (__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE) || !primary_mac) return;
 
   gAwdlLock = IOLockAlloc();
   if (!gAwdlLock) {
@@ -560,12 +636,14 @@ extern "C" void sheng_wifi_awdl_start(const uint8_t primary_mac[6]) {
     gAwdlNodeLock = nullptr;
     awdlLog(3, "wifi-awdl: neighbour table allocation failed");
   }
+#if !SHENG_TABLET_AWDL_27
   uint8_t ethMac[6];
   if (sheng_ethernet_awdl_mac(ethMac)) {
     memcpy(gAwdlState->mac, ethMac, 6);
   }
 
   nw_wifi_awdl_set_events(&kAwdlDriverEvents);
+#endif
   if (!sheng_ethernet_awdl_attach(awdlOutput, awdlIoctlRequest, awdlKernelRequest)) {
     if (gAwdlNodes) IOFreeData(gAwdlNodes, sizeof(*gAwdlNodes));
     if (gAwdlNodeLock) IOLockFree(gAwdlNodeLock);
@@ -575,18 +653,32 @@ extern "C" void sheng_wifi_awdl_start(const uint8_t primary_mac[6]) {
     gAwdlState = nullptr;
     IOLockFree(gAwdlLock);
     gAwdlLock = nullptr;
-    awdlLog(4, "wifi-awdl: awdl0 ShengEthernet controller not ready");
+    awdlLog(4, "wifi-awdl: awdl0 controller not ready");
     return;
   }
+#if SHENG_TABLET_AWDL_27
+  // Do not expose callbacks before the whole secondary interface can be used.
+  nw_wifi_awdl_set_events(&kAwdlDriverEvents);
+  __atomic_store_n(&gAwdlStarted, true, __ATOMIC_RELEASE);
+  tabletAwdlPower(0u, 1);
+#else
   gAwdlStarted = true;
   if (IOService::getPMRootDomain()) {
     (void)registerSleepWakeInterest(awdlSleepInterest, nullptr, nullptr);
   }
+#endif
   uint32_t avail = 1u;
+#if SHENG_TABLET_AWDL_27
+  if (tabletAwdlBlocked()) avail = 0u;
+#endif
   postAwdlEvent(nullptr, SHENG_A80211_EV_DRIVER_AVAILABLE, &avail, sizeof avail);
+#if SHENG_TABLET_AWDL_27
+  awdlLog(6, "wifi-awdl: started awdl0 on iPadOS");
+#else
   awdlLog(6, "wifi-awdl: started awdl0 mac=%02x:%02x:%02x:%02x:%02x:%02x",
           gAwdlState->mac[0], gAwdlState->mac[1], gAwdlState->mac[2],
           gAwdlState->mac[3], gAwdlState->mac[4], gAwdlState->mac[5]);
+#endif
 }
 
 #else

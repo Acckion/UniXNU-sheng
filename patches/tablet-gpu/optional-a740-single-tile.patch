@@ -1,0 +1,64 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Source: https://github.com/Kerfand/NativeMetal/commit/d747d5b737c8a6c2da2bfdb8071baf4c5117e240
+Base: https://github.com/UniXNU/NativeMetal/commit/19d7e705ad716b3659908a7bc2eb7536de0b65e0
+Optional sheng iPadOS 27 build only. A740 single-tile, non-layered UBWC BGRA8/RGBA8, clear-to-store.
+The upstream license and disclaimer are in LICENSE.
+
+--- a/cpp/pm4-a740/src/emitter.cpp
++++ b/cpp/pm4-a740/src/emitter.cpp
+@@ -115,12 +115,28 @@
+ std::atomic<int> g_a740_3d_sysmem_1x_override{-1};
+ std::atomic<int> g_a740_prefer_sysmem_1x_override{-1};
+ 
+-bool a740_gmem_clear_ubwc_enabled() {
++// Optional sheng iPadOS 27 build. Keep the explicit test override for stock
++// R6/P21 coverage. Runtime promotion is limited to a single full target tile,
++// even if a scissor reduces a large target to one active tile.
++bool a740_gmem_clear_ubwc_enabled(const NmRenderPassBeginPayload &rp,
++                                  uint32_t total_tiles, uint32_t draws,
++                                  bool simple_batch) {
+     const int ov = g_a740_gmem_clear_ubwc_override.load(std::memory_order_relaxed);
+     if (ov >= 0) return ov != 0;
++    if (!simple_batch || total_tiles != 1u || draws < 8u || draws > 128u ||
++        rp.color_count != 1u || rp.has_depth_stencil || rp.sample_count != 1u ||
++        rp.reserved > 1u || uint64_t(rp.render_width) * rp.render_height < 512u * 512u)
++        return false;
++    const auto &att = rp.colors[0];
++    if (!att.va || att.flags != 0u || att.sample_count > 1u ||
++        att.width != rp.render_width || att.height != rp.render_height ||
++        att.layout != NM_LAYOUT_UBWC_4 || att.load_action != NM_LOAD_ACTION_CLEAR ||
++        att.store_action != NM_STORE_ACTION_STORE ||
++        (att.pixel_format != NM_FMT_BGRA8_UNORM && att.pixel_format != NM_FMT_RGBA8_UNORM))
++        return false;
+     static const bool enabled = []() {
+         const char *env = std::getenv("NATIVE_METAL_ENABLE_A740_GMEM_CLEAR_UBWC");
+-        return env && env[0] != '\0' && env[0] != '0';
++        return !env || env[0] == '\0' || env[0] == '1';
+     }();
+     return enabled;
+ }
+@@ -4721,7 +4737,10 @@
+                                 }
+                                 const bool a740_gmem_clear_ubwc =
+                                     (limits.chip_id == NM_ADRENO740_CHIP_ID) &&
+-                                    a740_gmem_clear_ubwc_enabled() &&
++                                    a740_gmem_clear_ubwc_enabled(
++                                        rp, plan.total_tiles, early_draw_count,
++                                        limits.skip_reloc_tables && hdr.reloc_count == 0u &&
++                                        !facts.scissor && !facts.general_barrier && !facts.unsafe_multitile_gmem) &&
+                                     has_tiled_or_ubwc && !has_stored_linear_color &&
+                                     any_clear && !any_load && !has_indirect_draw &&
+                                     ((plan.total_tiles <= 4u && early_draw_count <= 2048u) ||
+@@ -6189,7 +6208,10 @@
+                         }();
+                         bool post_a740_gmem_clear_ubwc = false;
+                         if (limits.chip_id == NM_ADRENO740_CHIP_ID &&
+-                            a740_gmem_clear_ubwc_enabled() &&
++                            a740_gmem_clear_ubwc_enabled(
++                                rp, plan.total_tiles, pass_draw_count,
++                                limits.skip_reloc_tables && hdr.reloc_count == 0u &&
++                                !merged.scissor && !merged.general_barrier && !merged.unsafe_multitile_gmem) &&
+                             !preferGmem1x &&
+                             (rp.sample_count ? rp.sample_count : 1u) == 1u &&
+                             !is_fb_fetch_pass && !pass_has_indirect_draw) {

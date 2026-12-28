@@ -1,0 +1,76 @@
+--- a/drivers/ShengUfs/tests/RootLayout.cpp
++++ b/drivers/ShengUfs/tests/RootLayout.cpp
+@@ -13,7 +13,7 @@
+ constexpr unsigned kDataMax=131072;
+ static UfsRootDiagnostics gRootDiagnostic;
+ static uint8_t header[4096],entries[16384],manifest[4096];
+-static uint64_t userdata=8;
++static uint64_t userdata=190636800;
+ static unsigned reads;
+ static bool failRead;
+ static IOReturn hostRead4k(uint8_t,uint64_t lba,uint32_t blocks,void *out) {
+@@ -34,12 +34,12 @@
+ }
+ static void fixture() {
+   memset(header,0,sizeof(header)); memset(entries,0,sizeof(entries)); memset(manifest,0,sizeof(manifest));
+-  reads=0; failRead=false; userdata=8;
++  reads=0; failRead=false; userdata=190636800;
+   memcpy(header,"EFI PART",8); put32(header+8,0x10000);put32(header+12,92);
+-  put64(header+24,1);put64(header+32,511);put64(header+40,6);put64(header+48,506);
++  put64(header+24,1);put64(header+32,257745919);put64(header+40,6);put64(header+48,257745663);
+   put64(header+72,2);put32(header+80,32);put32(header+84,128);
+-  entries[0]=1; entries[16]=2;put64(entries+32,8);put64(entries+40,506);
+-  for(unsigned i=0;i<8;++i)entries[56+2*i]="userdata"[i];
++  entries[0]=1; entries[16]=2;put64(entries+32,userdata);put64(entries+40,257745663);
++  for(unsigned i=0;i<6;++i)entries[56+2*i]="darwin"[i];
+   memcpy(manifest,"SHNGROOT",8);put32(manifest+8,1);put32(manifest+12,2);put64(manifest+16,65536);
+   for(unsigned i=0;i<2;++i) {
+     uint8_t *e=manifest+24+i*128;strcpy(reinterpret_cast<char *>(e),i?"SystemOS":"OS");
+@@ -56,6 +56,38 @@
+ int main(int argc,char **argv) {
+   assert(rootCrc32(reinterpret_cast<const uint8_t *>("123456789"),9)==0xcbf43926);
+   expect([]{},true,0);
++  expect([]{for(int i=0;i<8;++i) entries[56+2*i]="userdata"[i];},false,0);
++  assert(reads==2);
++  expect([]{entries[56+12]='x';},false,0);
++  assert(reads==2);
++  expect([]{entries[57]=1;},false,0);
++  assert(reads==2);
++  expect([]{entries[56+26]='x';},false,0);
++  assert(reads==2);
++  expect([]{entries[16]=0;},false,0);
++  assert(reads==2);
++  expect([]{put64(entries+32,3094592);},false,0);
++  assert(reads==2);
++  expect([]{put64(entries+40,257745662);},false,0);
++  assert(reads==2);
++  expect([]{
++    memcpy(entries+128,entries,128);put64(entries+32,3094592);put64(entries+40,190636799);
++    for(int i=0;i<8;++i) entries[56+2*i]="userdata"[i];
++  },false,0);
++  assert(reads==2);
++  expect([]{
++    memcpy(entries+128,entries,128);put64(entries+32,3094592);put64(entries+40,190636799);entries[16]=3;
++    for(int i=0;i<8;++i) entries[56+2*i]="userdata"[i];
++  },true,0);
++  assert(reads==3);
++  // A second darwin at a non-overlapping position has a different GUID.
++  expect([]{
++    memcpy(entries+128,entries,128);
++    put64(entries+160,3094592);put64(entries+168,190636799);entries[144]=3;
++  },false,0);
++  assert(reads==2);
++  expect([]{put64(entries+32,190636801);},false,0);
++  assert(reads==2);
+   expect([]{header[16]^=1;},false,0,false);
+   expect([]{entries[16]^=1;},false,0,false);
+   expect([]{put32(header+12,4097);},false,0);
+@@ -112,8 +144,6 @@
+   }
+   if(argc==2) {
+     fixture();std::ifstream f(argv[1],std::ios::binary);f.read(reinterpret_cast<char *>(manifest),4096);assert(f.gcount()==4096);
+-    userdata=0x2f3840;put64(entries+32,userdata);put64(entries+40,0x3d0abfa);
+-    put64(header+32,0x3d0abff);put64(header+48,0x3d0abfa);
+     // Only the synthetic GPT is rechecksummed. Preserve the actual on-host manifest hash.
+     put32(header+88,rootCrc32(entries,4096));put32(header+16,rootCrc32(header,92,true));
+     RootLayout layout;const char *why=nullptr;

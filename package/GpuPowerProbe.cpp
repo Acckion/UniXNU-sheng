@@ -2060,6 +2060,15 @@ void publishMetal() {
     // the original profiles name no class of this driver, and any Metal client (the wallpaper's poster extensions, widgets, icons) runs the plugin.
     accelerator->setProperty("NativeSandboxGrantProcess", "*");
     accelerator->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+    // Kerfand/UniXNU-fuxi 2ae5faa. Advertise the system GLES-to-Metal renderer to libGFXShared.
+    accelerator->setProperty("IOGLESBundleName", "AppleMetalGLRenderer");
+    accelerator->setProperty("IOGLESMetalBundleName", "AppleMetalGLRenderer");
+    accelerator->setProperty("IOGLESDefaultUseMetal", kOSBooleanTrue);
+#endif
     accelerator->setProperty("IOGLBundleName", "AppleMetalOpenGLRenderer");
     gMetalStage = 4;
     IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
@@ -2746,6 +2755,15 @@ void gpuStart() {
 // native_gpu_dcvs_windows[4] is the measured length of the longest job, which decides whether the span rule applies to a load.
 constexpr uint32_t kGpuMHz[9] = {0, 220, 295, 348, 401, 475, 550, 615, 680};
 constexpr unsigned kGpuTop = 8;
+// Only the iPadOS 27 board uses the fuxi slow-poll adjustment.
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_GPU_SPAN 1
+#else
+#define SHENG_IPADOS27_GPU_SPAN 0
+#endif
 constexpr unsigned kGpuSpanMax = 8;   // `gpu-dcvs-span` at most
 constexpr unsigned kGpuKeep = 16;     // windows whose busiest span decides a step down
 extern "C" {
@@ -2785,6 +2803,25 @@ void sheng_gpu_note_display_wait(void);
 }
 uint64_t gDcvsLastDisplayWait = 0, gDcvsPendingDisplayWait = 0;
 uint32_t gDcvsArmed = 0;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_IPADOS27_TOUCH_WAKE 1
+#else
+#define SHENG_IPADOS27_TOUCH_WAKE 0
+#endif
+#if SHENG_IPADOS27_TOUCH_WAKE
+// Kerfand/UniXNU-fuxi 5449614 GpuPowerProbe.cpp (BSD-2-Clause-Patent).
+// Keep real touch separate from display wait timestamps and their boost statistics.
+uint32_t gDcvsTouchPending;
+extern "C" void sheng_gpu_touch_started(void) {
+    __atomic_store_n(&gDcvsTouchPending, 1u, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&gDcvsArmed, __ATOMIC_SEQ_CST))
+        thread_wakeup(event_t(&gDcvsArmed));
+}
+#endif
 bool gDcvsDisplayWake = true;
 IOLock *gGpuHfiLock = nullptr;
 volatile uint32_t gGpuHfiReady = 0;
@@ -2810,7 +2847,11 @@ bool waitForGpuDemand(bool eligible, unsigned sleepMs, uint64_t lastT) {
         return false;
     __atomic_store_n(&gDcvsArmed, 1u, __ATOMIC_SEQ_CST);
     bool early = true;
-    if (__atomic_load_n(&gDcvsPendingDisplayWait, __ATOMIC_SEQ_CST))
+    if (__atomic_load_n(&gDcvsPendingDisplayWait, __ATOMIC_SEQ_CST)
+#if SHENG_IPADOS27_TOUCH_WAKE
+        || __atomic_load_n(&gDcvsTouchPending, __ATOMIC_SEQ_CST)
+#endif
+    )
         clear_wait(current_thread(), THREAD_AWAKENED);
     else
         early = thread_block(THREAD_CONTINUE_NULL) == THREAD_AWAKENED;
@@ -2823,6 +2864,11 @@ bool waitForGpuDemand(bool eligible, unsigned sleepMs, uint64_t lastT) {
     if (now - lastT < minAbs &&
         assert_wait_deadline(event_t(&gDcvsPendingDisplayWait), THREAD_UNINT, lastT + minAbs) == THREAD_WAITING)
         thread_block(THREAD_CONTINUE_NULL);
+#if SHENG_IPADOS27_TOUCH_WAKE
+    if (__atomic_load_n(&gDcvsTouchPending, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&gDcvsPendingDisplayWait, __ATOMIC_ACQUIRE))
+        return true;
+#endif
     __atomic_fetch_add(&native_gpu_dcvs_extra[1], 1u, __ATOMIC_RELAXED);
     return true;
 }
@@ -2930,8 +2976,15 @@ void gpuDcvsThread(void *, wait_result_t) {
     const unsigned keep = span > 1 ? kGpuKeep : 1;
     native_gpu_dcvs_windows[7] = span;
     // The last `span` windows (busy time, length, busy time x MHz), one bit per window that had work, and the last `keep` span needs.
+#if !SHENG_IPADOS27_GPU_SPAN
     uint64_t spanBusy[kGpuSpanMax] = {}, spanNs[kGpuSpanMax] = {}, spanWork[kGpuSpanMax] = {}, kept[kGpuKeep] = {};
     unsigned spanAt = 0, keptAt = 0, spanActive = 0;
+#else
+    ShengGpuDcvsSpan dcvsSpan = {};
+    sheng_gpu_dcvs_span_init(&dcvsSpan, span);
+    uint64_t kept[kGpuKeep] = {};
+    unsigned keptAt = 0;
+#endif
     uint32_t seen = 0, seenBusy = 0, seenFaint = 0, seenRing = 0, longestUs = 0, longestMHz = 0;
     uint64_t boostAbs = 0, touchEnd = 0, wakeEnd = 0, wakeAbs = 0;
     nanoseconds_to_absolutetime((uint64_t)bootArg("gpu-dcvs-boost-ms", 0) * 1000000, &boostAbs);
@@ -2977,6 +3030,9 @@ void gpuDcvsThread(void *, wait_result_t) {
             cur = native_gpu_perf_vote[0] ? native_gpu_perf_vote[0] : 1u;
             native_gpu_dcvs[1] = cur;
             dcvsState.down = 0;
+#if SHENG_IPADOS27_GPU_SPAN
+            sheng_gpu_dcvs_span_reset(&dcvsSpan);
+#endif
             lastBusy = gpuBusyTicks();
             lastT = mach_absolute_time();
             idleSince = lastT;
@@ -2984,6 +3040,9 @@ void gpuDcvsThread(void *, wait_result_t) {
             lastSubmits = gpuSubmits();
         }
         (void)waitForGpuDemand(eligible, sleepMs, lastT);
+#if SHENG_IPADOS27_TOUCH_WAKE
+        (void)__atomic_exchange_n(&gDcvsTouchPending, 0u, __ATOMIC_ACQ_REL);
+#endif
         (void)__atomic_exchange_n(&gDcvsPendingDisplayWait, uint64_t(0), __ATOMIC_ACQ_REL);
         if (&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE))
             continue;
@@ -3021,6 +3080,7 @@ void gpuDcvsThread(void *, wait_result_t) {
         } else if (active) {
             ++seenRing;
         }
+#if !SHENG_IPADOS27_GPU_SPAN
         spanBusy[spanAt] = busyNs; spanNs[spanAt] = ns; spanWork[spanAt] = busyNs * kGpuMHz[cur];
         spanAt = (spanAt + 1) % span;
         spanActive = (spanActive << 1 | (active ? 1u : 0u)) & ((1u << span) - 1);
@@ -3029,6 +3089,16 @@ void gpuDcvsThread(void *, wait_result_t) {
         __atomic_store_n(&sheng_gpu_busy_pm, sumNs ? (uint32_t)(sumBusy * 1000ull / sumNs) : 0u, __ATOMIC_RELAXED);
         // The MHz that would have kept the span 50 % busy, and the highest such value of the last `keep` windows.
         const uint64_t need = sumWork * 2 / sumNs;
+#else
+        const ShengGpuDcvsSpanSample spanSample =
+            sheng_gpu_dcvs_span_record(&dcvsSpan, busyNs, ns, kGpuMHz[cur], active);
+        const uint64_t sumBusy = spanSample.sum_busy;
+        const uint64_t sumNs = spanSample.sum_ns;
+        const unsigned spanActive = spanSample.span_active;
+        __atomic_store_n(&sheng_gpu_busy_pm, spanSample.busy_pm, __ATOMIC_RELAXED);
+        // The MHz that would have kept the span 50 % busy, and the highest such value of the last `keep` windows.
+        const uint64_t need = spanSample.need_mhz;
+#endif
         kept[keptAt] = need;
         keptAt = (keptAt + 1) % keep;
         uint64_t peak = 0;

@@ -1,0 +1,443 @@
+diff --git a/cpp/air-to-nir/src/air_metadata.cpp b/cpp/air-to-nir/src/air_metadata.cpp
+index 1af7269..311f632 100644
+--- a/cpp/air-to-nir/src/air_metadata.cpp
++++ b/cpp/air-to-nir/src/air_metadata.cpp
+@@ -523,6 +523,37 @@ void parse_entry_list(AirModule &mod, const std::string &named_key, AirStage sta
+ 
+ } // namespace
+ 
++// air.global_bindings supplies the Metal argument metadata for module-level
++// resource handles. Resolve the exact Value reference, never the symbol name.
++bool air_global_texture(const AirModule &mod, uint32_t id, AirArgMeta &out) {
++    const auto bindings = mod.named_metadata.find("air.global_bindings");
++    if (bindings == mod.named_metadata.end()) return false;
++    const auto *global = mod.lookup_global(id);
++    if (!global || !global->is_const || global->addr_space != 2u) return false;
++    bool found = false;
++    for (uint32_t ref : bindings->second) {
++        const AirMetadata *node = get_md(mod, ref);
++        if (!node || node->kind != MdKind::Node || node->operands.size() != 3u) continue;
++        const auto *value = get_md(mod, node->operands[1]);
++        if (!value || value->kind != MdKind::Value || value->val_id != id) continue;
++        std::string key;
++        if (found || !md_is_string(mod, node->operands[0], key) || key != "air.global_binding") return false;
++        const auto *info = get_md(mod, node->operands[2]);
++        if (!info || info->kind != MdKind::Node) return false;
++        AirArgMeta arg = parse_arg_node(mod, *info);
++        if (arg.kind != AirArgKind::Texture || arg.arg_index != UINT32_MAX ||
++            !arg.has_location_index || arg.location_index >= 128u || arg.array_length != 1u ||
++            arg.location_index_global_val_id != UINT32_MAX || arg.array_length_global_val_id != UINT32_MAX ||
++            arg.fc_pred_global_val_id != UINT32_MAX || arg.unused || arg.access != 1u ||
++            arg.type_name.rfind("texture2d<", 0) != 0 || arg.tex_dim != 2u || arg.tex_array || arg.tex_depth) {
++            return false;
++        }
++        out = std::move(arg);
++        found = true;
++    }
++    return found;
++}
++
+ bool parse_air_metadata(AirModule &mod, std::string &err) {
+     (void)err;
+     mod.entries.clear();
+diff --git a/cpp/air-to-nir/src/air_to_nir.cpp b/cpp/air-to-nir/src/air_to_nir.cpp
+index 360e292..30256c8 100644
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -16,6 +16,8 @@
+ 
+ namespace nm::air {
+ 
++bool air_global_texture(const AirModule &, uint32_t, AirArgMeta &);
++
+ #ifdef NM_AIR_HAS_MESA
+ 
+ namespace {
+@@ -4150,6 +4152,59 @@ private:
+         return true;
+     }
+ 
++    // Metal and the A740 constrain both the slot count and scalar count.
++    // Only compact over-limit, generated interfaces with unqualified float
++    // lanes. Keep declared locations, interpolation qualifiers and ordinary
++    // <=32-varying shaders completely unchanged.
++    struct FloatVaryingGroup {
++        std::string tag;
++        std::vector<std::string> names;
++    };
++    static std::vector<FloatVaryingGroup> float_varying_plan(const AirEntryPointMeta &entry) {
++        uint32_t total = 0;
++        if (entry.stage == AirStage::Vertex) {
++            for (const auto &out : entry.outputs) total += out.kind == AirOutputKind::VertexOutput;
++        } else if (entry.stage == AirStage::Fragment) {
++            for (const auto &in : entry.inputs) total += in.kind == AirArgKind::FragmentInput;
++        }
++        if (total <= 32u || total > 128u) return {};
++        std::set<std::string> seen;
++        std::vector<std::string> scalars;
++        auto add = [&](const std::string &tag, const std::string &type) {
++            if (!starts_with(tag, "generated(") || !seen.insert(tag).second) return false;
++            if (type == "float") scalars.push_back(tag);
++            else if (type != "float2" && type != "float3" && type != "float4") return false;
++            return true;
++        };
++        if (entry.stage == AirStage::Vertex) {
++            for (const auto &out : entry.outputs) {
++                if (out.kind != AirOutputKind::VertexOutput) continue;
++                if (out.fc_pred_global_val_id != UINT32_MAX || !add(out.stage_io_tag, out.type_name)) return {};
++            }
++        } else {
++            for (const auto &in : entry.inputs) {
++                if (in.kind != AirArgKind::FragmentInput) continue;
++                if (in.has_location_index || in.location_index_global_val_id != UINT32_MAX ||
++                    in.fc_pred_global_val_id != UINT32_MAX || in.interp != AirInterpMode::Smooth ||
++                    in.centroid_interp || in.sample_interp || !add(in.stage_io_tag, in.type_name)) return {};
++            }
++        }
++        if (total - scalars.size() + (scalars.size() + 3u) / 4u > 32u) return {};
++        std::sort(scalars.begin(), scalars.end());
++        std::vector<FloatVaryingGroup> groups;
++        for (size_t i = 0; i < scalars.size(); i += 4u) {
++            FloatVaryingGroup group;
++            group.tag = "generated(pack32:";
++            for (size_t j = i; j < scalars.size() && j < i + 4u; ++j) {
++                group.tag += std::to_string(scalars[j].size()) + ":" + scalars[j];
++                group.names.push_back(scalars[j]);
++            }
++            group.tag += ")";
++            groups.push_back(std::move(group));
++        }
++        return groups;
++    }
++
+     bool bind_entry_args(const AirFunction &fn, std::unordered_map<uint32_t, AirVal> &vals) {
+         uint32_t next_frag_var = 0;
+         uint32_t next_vert_attr = 0;
+@@ -4244,6 +4299,44 @@ private:
+         // and reserves all fixed bindless buffer/array slots before compacting scalar samplers/textures).
+         // Pass 1: scalar samplers (highest priority for <16 CAT5_BINDLESS_IMM).
+         // Pass 2: scalar textures (second priority for <16 CAT5_BINDLESS_IMM).
++        if (entry_.stage == AirStage::Fragment) {
++            // Every group uses default, center-sampled perspective interpolation.
++            // The group name carries the complete ordered interface for strict linkage.
++            const auto groups = float_varying_plan(entry_);
++            for (const auto &group : groups) {
++                if (next_frag_var >= 32u) return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, "packed varying overflow");
++                const uint32_t loc = next_frag_var++;
++                const uint32_t slot = VARYING_SLOT_VAR0 + loc;
++                meta_.input_name_by_slot[slot] = group.tag;
++                meta_.input_interp_by_slot[slot] = 0u;
++                struct _nir_load_barycentric_pixel_indices bi{};
++                bi.interp_mode = INTERP_MODE_SMOOTH;
++                nir_def *bary = _nir_build_load_barycentric_pixel(&b_, 32u, bi);
++                struct _nir_load_interpolated_input_indices idx{};
++                idx.base = static_cast<int>(loc);
++                idx.dest_type = nir_type_float32;
++                idx.io_semantics.location = slot;
++                idx.io_semantics.num_slots = 1;
++                nir_def *vec = _nir_build_load_interpolated_input(&b_, group.names.size(), 32u, bary, nir_imm_int(&b_, 0), idx);
++                b_.shader->num_inputs = std::max(b_.shader->num_inputs, loc + 1u);
++                for (uint32_t lane = 0; lane < group.names.size(); ++lane) {
++                    auto it = std::find_if(resolved_args.begin(), resolved_args.end(), [&](const ResolvedEntryArg &ra) {
++                        return ra.arg.kind == AirArgKind::FragmentInput && ra.arg.stage_io_tag == group.names[lane];
++                    });
++                    if (it == resolved_args.end() || it->tid >= cur_mod_->types.size() ||
++                        cur_mod_->types[it->tid].kind != TypeKind::Float)
++                        return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, "packed input must be a float");
++                    AirVal val{};
++                    val.type_id = it->tid;
++                    // Keep unused declarations in the same group on both sides.
++                    // The fragment stage never shifts later lanes into those holes.
++                    if (it->arg.unused) val = make_zero_val(it->tid);
++                    else val.ssa = nir_channel(&b_, vec, lane);
++                    vals[it->vid] = std::move(val);
++                    it->pass = 3u;  // already resolved; passes 0..2 handle the rest
++                }
++            }
++        }
+         for (uint8_t cur_pass = 0u; cur_pass <= 2u; ++cur_pass) {
+             for (const auto &ra : resolved_args) {
+                 if (ra.pass != cur_pass) continue;
+@@ -9605,7 +9698,36 @@ private:
+         };
+ 
+         if (ret_val.is_agg) {
++            std::set<std::string> packed;
++            if (entry_.stage == AirStage::Vertex) {
++                const auto groups = float_varying_plan(entry_);
++                for (const auto &group : groups) {
++                    nir_def *parts[4]{};
++                    AirVal joined{};
++                    for (uint32_t lane = 0; lane < group.names.size(); ++lane) {
++                        auto it = std::find_if(outputs_list.begin(), outputs_list.end(), [&](const AirOutputMeta &out) {
++                            return out.kind == AirOutputKind::VertexOutput && out.stage_io_tag == group.names[lane];
++                        });
++                        if (it == outputs_list.end() || it->struct_elem_index >= ret_val.agg.size())
++                            return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, "missing packed output");
++                        const AirVal &field = ret_val.agg[it->struct_elem_index];
++                        if (!field.ssa || field.ssa->num_components != 1u || field.ssa->bit_size != 32u ||
++                            field.type_id >= cur_mod_->types.size() || cur_mod_->types[field.type_id].kind != TypeKind::Float)
++                            return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, "packed output must be a float");
++                        parts[lane] = field.ssa;
++                        joined.type_id = field.type_id;
++                        packed.insert(group.names[lane]);
++                    }
++                    joined.ssa = nir_vec(&b_, parts, group.names.size());
++                    AirOutputMeta om{};
++                    om.kind = AirOutputKind::VertexOutput;
++                    om.stage_io_tag = group.tag;
++                    om.type_name = "float";
++                    if (!emit_one(om, joined)) return false;
++                }
++            }
+             for (const auto &om : outputs_list) {
++                if (!packed.empty() && om.kind == AirOutputKind::VertexOutput && packed.count(om.stage_io_tag)) continue;
+                 if (om.struct_elem_index < ret_val.agg.size()) {
+                     if (!emit_one(om, ret_val.agg[om.struct_elem_index])) return false;
+                 }
+@@ -10284,6 +10406,57 @@ private:
+                 return true;
+             }
+             case InstKind::Load: {
++                // A direct handle load of a module-scope texture is equivalent
++                // to a Metal texture argument, not a byte access to a UBO.
++                if (inst.type_id < cur_mod_->types.size() &&
++                    cur_mod_->types[inst.type_id].kind == TypeKind::Pointer &&
++                    cur_mod_->types[inst.type_id].addr_space == 1u) {
++                    uint32_t globalID = inst.operands[0];
++                    // Typed AIR emits a GEP(0, 0) through the one-field Metal
++                    // wrapper. Never fold pointer arithmetic or dynamic offsets.
++                    if (const auto *gep = cur_mod_->lookup_constant(&fn, globalID)) {
++                        if (gep->kind == ValueKind::ConstExprGep && gep->elems.size() == 3u) {
++                            const auto *base = cur_mod_->lookup_global(gep->elems[0]);
++                            auto isZero = [&](uint32_t i) {
++                                const auto *x = cur_mod_->lookup_constant(&fn, gep->elems[i]);
++                                return x && x->type_id < cur_mod_->types.size() &&
++                                    cur_mod_->types[x->type_id].kind == TypeKind::Integer &&
++                                    (x->kind == ValueKind::ConstNull ||
++                                     (x->kind == ValueKind::ConstInt && x->int_val == 0u));
++                            };
++                            if (base && base->value_type_id < cur_mod_->types.size() && isZero(1) && isZero(2)) {
++                                const auto &ty = cur_mod_->types[base->value_type_id];
++                                if (ty.kind == TypeKind::Struct && ty.fields.size() == 1u && ty.fields[0] == inst.type_id)
++                                    globalID = gep->elems[0];
++                            }
++                        }
++                    }
++                    AirArgMeta global;
++                    if (air_global_texture(*cur_mod_, globalID, global)) {
++                        // Reuse a descriptor if two globals alias a Metal index.
++                        const uint32_t set = stage_desc_set();
++                        for (const auto &bound : meta_.bindings) {
++                            if (bound.kind != NM_AIR_BIND_TEXTURE || bound.desc_set != set ||
++                                bound.metal_index != global.location_index) continue;
++                            if (bound.tex_dim != global.tex_dim || bound.tex_array || bound.access != global.access)
++                                return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "conflicting global texture bindings");
++                            res.type_id = inst.type_id;
++                            res.is_ptr = true;
++                            res.ptr.kind = PtrKind::Texture;
++                            res.ptr.desc_slot = bound.desc_slot;
++                            res.ptr.metal_index = global.location_index;
++                            res.ptr.tex_dim = global.tex_dim;
++                            res.ptr.access = global.access;
++                            vals[inst.value_id] = std::move(res);
++                            return true;
++                        }
++                        std::unordered_set<uint32_t> unused;
++                        uint32_t in = 0, attr = 0;
++                        if (!bind_single_entry_arg(global, inst.type_id, unused, in, attr, res, true)) return false;
++                        vals[inst.value_id] = std::move(res);
++                        return true;
++                    }
++                }
+                 AirVal pv = get_val(fn, vals, inst.operands[0]);
+                 if (!pv.is_ptr) return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "Load from non-pointer");
+                 if (!lower_load(pv.ptr, inst.type_id, inst.alignment, res, inst.value_id)) return false;
+@@ -10501,16 +10674,6 @@ private:
+                     if (inst.value_id != 0) vals[inst.value_id] = make_zero_val(inst.type_id);
+                     return true;
+                 }
+-                if (!fpv.is_ptr || fpv.ptr.kind != PtrKind::VisibleFuncPtr) {
+-                    return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "indirect/unknown function call");
+-                }
+-                auto vit = opts_.visible_function_tables.find(fpv.ptr.vft_location);
+-                if (vit == opts_.visible_function_tables.end() || vit->second.empty()) {
+-                    return fail(NM_AIR_ERR_MISSING_LINKED_FUNCTION,
+-                                "unbound visible_function_table at location_index=" +
+-                                    std::to_string(fpv.ptr.vft_location));
+-                }
+-                const auto &table = vit->second;
+                 struct VftResolved {
+                     const AirModule *mod = nullptr;
+                     const AirFunction *fn = nullptr;
+@@ -10519,30 +10682,76 @@ private:
+                     bool is_empty = false;
+                 };
+                 std::vector<VftResolved> targets;
+-                targets.reserve(table.size());
+-                for (size_t ti = 0; ti < table.size(); ++ti) {
+-                    if (table[ti].is_empty_slot) {
+-                        targets.push_back(VftResolved{nullptr, nullptr, nullptr, nullptr, true});
+-                        continue;
++                nir_def *local_dispatch_index = nullptr;
++                if (fpv.is_ptr && fpv.ptr.kind == PtrKind::Selected) {
++                    // A local, fully defined function array (as emitted by AIR
++                    // for material selection) is not an external visible table.
++                    // Keep the same branch tree as the pointer load. Only inline
++                    // defined targets of this exact non-variadic signature.
++                    const uint32_t tid = inst.aux_type_id;
++                    if (tid >= cur_mod_->types.size() || cur_mod_->types[tid].kind != TypeKind::Function ||
++                        cur_mod_->types[tid].is_vararg || cur_mod_->types[tid].elem_type != inst.type_id ||
++                        cur_mod_->types[tid].fields.size() != cargs.size()) {
++                        return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "unsupported selected function signature");
++                    }
++                    uint32_t visits = 0;
++                    auto select_target = [&](auto &self, const PointerRef &p, uint32_t depth) -> nir_def * {
++                        if (depth > 8u || ++visits > 31u || p.is_null_or_dead_const || p.null_tex_cond) return nullptr;
++                        if (p.kind == PtrKind::Selected) {
++                            if (!p.sel_cond || p.sel_cond->num_components != 1 || p.sel_cond->bit_size != 1 ||
++                                !p.sel_true || !p.sel_false) return nullptr;
++                            nir_def *yes = self(self, *p.sel_true, depth + 1u);
++                            nir_def *no = self(self, *p.sel_false, depth + 1u);
++                            return (yes && no) ? nir_bcsel(&b_, p.sel_cond, yes, no) : nullptr;
++                        }
++                        if (p.kind != PtrKind::FunctionRef || !p.fn_ref || p.fn_ref_mod != cur_mod_ ||
++                            p.fn_ref->is_declaration || p.fn_ref->func_type_id != tid ||
++                            p.fn_ref->arg_type_ids != cur_mod_->types[tid].fields || p.fn_ref == &fn) return nullptr;
++                        for (size_t k = 0; k < targets.size(); ++k)
++                            if (targets[k].fn == p.fn_ref) return nir_imm_int(&b_, static_cast<int>(k));
++                        if (targets.size() >= 8u) return nullptr;
++                        targets.push_back(VftResolved{cur_mod_, p.fn_ref, nullptr, nullptr, false});
++                        return nir_imm_int(&b_, static_cast<int>(targets.size() - 1u));
++                    };
++                    local_dispatch_index = select_target(select_target, fpv.ptr, 0u);
++                    if (!local_dispatch_index || targets.empty())
++                        return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "invalid local function selection");
++                } else {
++                    if (!fpv.is_ptr || fpv.ptr.kind != PtrKind::VisibleFuncPtr) {
++                        return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "indirect/unknown function call");
+                     }
+-                    if (!table[ti].stitched_symbol.empty()) {
+-                        auto sgit = opts_.stitched_functions.find(table[ti].stitched_symbol);
+-                        if (sgit == opts_.stitched_functions.end()) {
++                    auto vit = opts_.visible_function_tables.find(fpv.ptr.vft_location);
++                    if (vit == opts_.visible_function_tables.end() || vit->second.empty()) {
++                        return fail(NM_AIR_ERR_MISSING_LINKED_FUNCTION,
++                                    "unbound visible_function_table at location_index=" +
++                                        std::to_string(fpv.ptr.vft_location));
++                    }
++                    const auto &table = vit->second;
++                    targets.reserve(table.size());
++                    for (size_t ti = 0; ti < table.size(); ++ti) {
++                        if (table[ti].is_empty_slot) {
++                            targets.push_back(VftResolved{nullptr, nullptr, nullptr, nullptr, true});
++                            continue;
++                        }
++                        if (!table[ti].stitched_symbol.empty()) {
++                            auto sgit = opts_.stitched_functions.find(table[ti].stitched_symbol);
++                            if (sgit == opts_.stitched_functions.end()) {
++                                return fail(NM_AIR_ERR_MISSING_LINKED_FUNCTION,
++                                            "visible_function_table[" + std::to_string(fpv.ptr.vft_location) + "][" +
++                                                std::to_string(ti) + "] missing stitched graph: " + table[ti].stitched_symbol);
++                            }
++                            targets.push_back(VftResolved{nullptr, nullptr, nullptr, &sgit->second, false});
++                            continue;
++                        }
++                        const AirModule *tm = table[ti].module.get();
++                        const AirFunction *tf = tm ? tm->find_function_by_name(table[ti].entry_name) : nullptr;
++                        if (!tm || !tf || tf->is_declaration) {
+                             return fail(NM_AIR_ERR_MISSING_LINKED_FUNCTION,
+                                         "visible_function_table[" + std::to_string(fpv.ptr.vft_location) + "][" +
+-                                            std::to_string(ti) + "] missing stitched graph: " + table[ti].stitched_symbol);
++                                            std::to_string(ti) + "] missing definition: " + table[ti].entry_name);
+                         }
+-                        targets.push_back(VftResolved{nullptr, nullptr, nullptr, &sgit->second, false});
+-                        continue;
+-                    }
+-                    const AirModule *tm = table[ti].module.get();
+-                    const AirFunction *tf = tm ? tm->find_function_by_name(table[ti].entry_name) : nullptr;
+-                    if (!tm || !tf || tf->is_declaration) {
+-                        return fail(NM_AIR_ERR_MISSING_LINKED_FUNCTION,
+-                                    "visible_function_table[" + std::to_string(fpv.ptr.vft_location) + "][" +
+-                                        std::to_string(ti) + "] missing definition: " + table[ti].entry_name);
++                        targets.push_back(VftResolved{tm, tf, &table[ti].func_constants, nullptr, false});
+                     }
+-                    targets.push_back(VftResolved{tm, tf, &table[ti].func_constants, nullptr, false});
+                 }
+                 auto invoke_vft_target = [&](const VftResolved &t, AirVal &ret_out) -> bool {
+                     if (t.is_empty) {
+@@ -10554,7 +10763,8 @@ private:
+                     }
+                     return inline_call_target(*t.mod, *t.fn, cargs, inst.type_id, ret_out, t.fcs);
+                 };
+-                nir_def *idx_def = fpv.ptr.vft_index ? fpv.ptr.vft_index : nir_imm_int(&b_, 0);
++                nir_def *idx_def = local_dispatch_index ? local_dispatch_index :
++                    (fpv.ptr.vft_index ? fpv.ptr.vft_index : nir_imm_int(&b_, 0));
+                 uint64_t const_idx = 0;
+                 if (targets.size() == 1 || (eval_const_u64(idx_def, const_idx) && const_idx < targets.size())) {
+                     const size_t pick = (targets.size() == 1) ? 0u : static_cast<size_t>(const_idx);
+diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+index 716e402..6441bed 100644
+--- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
++++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+@@ -691,6 +691,7 @@ const char *nm_air_compiler_revision(void) {
+         if (early_preamble_disabled()) tag += "-noep";
+         if (a740_early_preamble_enabled() && !early_preamble_disabled()) tag += "-a740ep";
+         if (a740_preamble_consts_enabled() && !no_pre) tag += "-a740pre";
++        tag += "-earlyu32v1-relshuf1-poster2"; // Keep old writable caches out of this compiler's key space.
+         const size_t pos = base.find("-a750r3");
+         return (pos != std::string::npos) ? (tag + base.substr(pos)) : (tag + "-" + base);
+     }();
+diff --git a/cpp/air-to-nir/src/ir3_pipeline.cpp b/cpp/air-to-nir/src/ir3_pipeline.cpp
+index a9f979b..42d165e 100644
+--- a/cpp/air-to-nir/src/ir3_pipeline.cpp
++++ b/cpp/air-to-nir/src/ir3_pipeline.cpp
+@@ -5785,6 +5785,31 @@ bool run_frontend_nir_passes(nir_shader *nir, std::string &budget_err,
+     mark_readonly_global_loads(nir);
+     nir_lower_global_vars_to_local(nir);
+     nir_opt_deref(nir);
++    // The AIR reader emits one store per word of each global constant table.
++    // Large tables otherwise hit quadratic alias scans on every copy-prop pass.
++    // Use NIR's dominance and immutability checks, not a name-based rewrite.
++    // Keep scalar uint tables packed: vec4 stride would put a 49152-word table
++    // beyond the 15-bit vec4 count of the A740 UBO descriptor.
++    if (nir_function_impl *impl = nir_shader_get_entrypoint(nir)) {
++        constexpr unsigned minWords = 4096;
++        bool large = false;
++        nir_foreach_function_temp_variable(var, impl) {
++            if (glsl_type_is_array(var->type) && glsl_get_length(var->type) >= minWords &&
++                glsl_get_array_element(var->type) == glsl_uint_type()) {
++                large = true;
++                break;
++            }
++        }
++        if (large) {
++            // nir_opt_large_constants requires lowered copy_deref intrinsics.
++            nir_split_var_copies(nir);
++            nir_lower_var_copies(nir);
++            if (nir_opt_large_constants(nir, glsl_get_natural_size_align_bytes, 4u * minWords - 1u)) {
++                nir_lower_amul(nir, ir3_glsl_type_size);
++                nir_opt_dce(nir);
++            }
++        }
++    }
+     nir_opt_find_array_copies(nir);
+     nir_opt_copy_prop_vars(nir);
+     nir_opt_dead_write_vars(nir);
+@@ -12653,6 +12678,16 @@ LoweringResult compile_air_entry_to_ir3(void *mesa_ir3_compiler,
+         }
+     }
+ 
++    // Never silently truncate a shader constant allocation in A6XX_UBO_1_SIZE.
++    if (v->constant_data_size &&
++        (v->constant_data_size > 0x7fffu * 16u ||
++         v->info.constant_data_offset > v->info.size ||
++         v->constant_data_size > v->info.size - v->info.constant_data_offset)) {
++        res.status = NM_AIR_ERR_IR3_COMPILE_FAILED;
++        res.error_detail = "constant data exceeds the A740 UBO or IR3 binary";
++        ir3_shader_destroy(shader);
++        return res;
++    }
+     res.ir3_bytes.resize(v->info.size);
+     std::memcpy(res.ir3_bytes.data(), v->bin, v->info.size);
+ 

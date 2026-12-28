@@ -1,0 +1,80 @@
+# Rebuild the local sheng dual candidate
+
+The branch is for an existing Wi-Fi Xiaomi Pad 6S Pro 12.4 with 16 GiB RAM, 1 TB UFS, a matching HyperOS 4.0.4.0.XNXCNXM boot image and a separate 256 GiB darwin partition. The reference uses logical blocks 190636800 through 257745663 at 4096 bytes each. The legacy configuration key `userdata` supplies sizing to the core. Android userdata is **never** the iPadOS root or a destination for this branch. Stop if the device or layout differs. This is not a first-install procedure.
+
+## Inputs
+
+Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, arm64 cross tools, Python 3.12 or newer, Pillow, lz4, Git, mtools, dtc, CMake, Ninja, a compatible Rust toolchain and the [UniXNU prerequisites](https://unixnu.com/building). Set the following to absolute paths. Keep the output, build caches, local system volumes and all owner-specific files outside the Git checkout. Use a fresh output directory for every run. No step here flashes a device.
+
+| Variable | Required contents |
+| --- | --- |
+| D | This device checkout with its submodules at the committed gitlinks |
+| U | [UniXNU e839161](https://github.com/UniXNU/UniXNU/tree/e839161d2405ef2fcb4bea26ba72e6203aabc1bf) with the selected SoC, drivers, kits, board firmware inputs and build caches |
+| F | [Kerfand fuxi 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c), used only for comparisons |
+| M | Independent [NativeMetal 19d7e705](https://github.com/UniXNU/NativeMetal/tree/19d7e705ad716b3659908a7bc2eb7536de0b65e0) checkout |
+| UEFI | Matching legacy sheng source for the panic font, locally [b303410](https://github.com/UniXNU/uefi-sheng/tree/b303410c8e401fc9419ae65a024356ed09a438ef). The menu takes its actual firmware from IPADOS_BOOT. The companion pin in configs describes the upstream build. |
+| KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |
+| OS_ROOT | The owner's matching 24A446 J820AP OS volume mounted read-only, with accessible runtime resources |
+| PREVIOUS | The same tablet's prior private EFI Payloads folder with kernel.macho.adt, kernel.macho.vroot and scratch-data.img. The sparse seed describes 215 GiB. |
+| SHENG_B1_ENDPOINT | The matching display-only backboardd endpoint from the previous sheng build. The code verifies its digest. Never supply an account library. |
+| KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the known-good UniXNU UEFI intermediate. Preserve the existing AS1 recovery image separately. |
+| OUT | A fresh private directory for reports and images. Use a volume with enough space for the kernel build, intermediate graphics compiler and local verification. |
+
+Read [the source index](fuxi-port.md) for the boundaries of this migration. Building a kernel with the standard package workflow alone does not assemble a dual menu.
+
+## Build the kernel and runtime
+
+The reference build used a 16 KiB CPU page, 4 KiB GPU pages, the native backend and seven build jobs. A wall-clock hint and fresh per-boot entropy make separate EFI images differ. Independent prelinks from identical inputs should match.
+
+```sh
+set -eu
+umask 077
+mkdir "$OUT"
+export PYTHONDONTWRITEBYTECODE=1 SHENG_RAM_GB=16 UNIXNU_PAGE_SIZE=16384
+export UNIXNU_GPU_BACKEND=native SHENG_NATIVE_METAL_SOURCE="$M" SHENG_B1_ENDPOINT
+export NATIVE_METAL_DIR="$U/drivers/NativeMetal" UNIXNU_NATIVEMETAL_DIR="$U/drivers/NativeMetal"
+export XNU_EXTRA_CFLAGS="-Os -Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding"
+cd "$U"
+python3 ./unixnu defconfig sheng_ipados27_defconfig --device "$D" --os 27
+python3 ./unixnu status -D "$D" --os ipados-27 --json > "$OUT/status.json"
+python3 ./unixnu tree -D "$D" --os ipados-27
+T="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
+python3 ./unixnu build kernel -D "$D" --os ipados-27 --gpu-backend native --kernelcache "$KC" -j 7
+cd "$D"
+python3 scripts/verify-sheng-prelink.py --unixnu "$U" --device "$D" --kernelcache "$KC" --out "$OUT/prelink.json"
+python3 scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" --status "$OUT/status.json" --tree "$T"
+python3 scripts/build-mounted-runtime.py --tree "$T" --status "$OUT/status.json" --os-root "$OS_ROOT" \
+  --ipsw-cache "$CACHE" --seed "$PREVIOUS/scratch-data.img" --out "$OUT/runtime"
+python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --ipsw-cache "$CACHE" \
+  --seed "$PREVIOUS/scratch-data.img" --out "$OUT/runtime-check.json"
+```
+
+## Package, decode and verify
+
+```sh
+python3 scripts/pack-sheng-dual.py --unixnu "$U" --device "$D" --prelink "$OUT/prelink.json" \
+  --runtime "$OUT/runtime" --runtime-check "$OUT/runtime-check.json" --uefi "$UEFI" \
+  --previous "$PREVIOUS" --out "$OUT/efi"
+python3 tools/dual-menu/menu.py runtime --kshim "$KSHIM" --deps "$DEPS" --toolchain "$ARM_BIN" \
+  --out "$OUT/selector.bin"
+FAT="$OUT/efi/payload/payload.img"
+python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
+  --ipados-boot "$IPADOS_BOOT" --report "$OUT/efi/payload/payload.json" --payload "$FAT" \
+  --runtime "$OUT/selector.bin" --out "$OUT/menu.img" --pad-to-slot
+python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
+  --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --tree "$T" \
+  --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
+  --previous "$PREVIOUS" --out "$OUT/receipt.json"
+python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
+  --metal "$M" --os-root "$OS_ROOT" --out "$OUT/host"
+KSHIM_SOURCE="$KSHIM" STOCK_SAMPLE="$STOCK" MENU_SAMPLE="$OUT/menu.img" python3 -B tools/dual-menu/test_menu.py -v
+python3 -B tests/dual/test_service_sample.py
+```
+
+The combined check reads the compact FAT back out of the menu and matches all eight extracted files to the source. It compares the prelinked candidate with its map, checks the later EFI kernel including the panic display, validates the original OS resources and checks the signed archive. The boot parent is still B. Nothing here selects a slot, erases Android, formats a volume or changes TWRP.
+
+## Qualification boundary
+
+The candidate has a 57-entry closure and 13 reviewed symbol bindings. Two unresolved references (AppleARMWatchdogTimer and IOHIDFamily) and six stubs remain at the previous mapped sites. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets runtime_qualified and loadable to false and derives mapping_complete from missing references. All three are false here. Do not remove those fields or relax the [prelink policy](../scripts/sheng-prelink/24A446-limits.json) to claim success.
+
+The local build passed the 49-command host set, all seven menu tests and the separate service reducer fixtures. See [the recorded exceptions](fuxi-port.md) and [graphics limitations](tablet-graphics.md) for the unchanged upstream failures. Real use starts with the device's partition and recovery state, then a separately authorized temporary boot, display and input, network and time, service checks, and a HyperOS fallback check. A boot image rollback cannot reverse changes already made to Data by the running OS.

@@ -8,6 +8,7 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('component', type=Path)
 p.add_argument('output', type=Path)
 p.add_argument('--tree', type=Path, required=True)
+p.add_argument('--encoder', action='store_true', help='compile encoder and heap session tables together')
 a = p.parse_args()
 component, tree, out = a.component.resolve(), a.tree.resolve(), a.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -34,7 +35,10 @@ for source in sources:
             cmd.append(value)
         i += 1
     # -Os: the kernel's native text has little room left below the collection data.
-    cmd += ['-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only'] + ['-I' + str(d) for d in includes]
+    cmd += ['-Oz' if a.encoder else '-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
+    if a.encoder:
+        cmd += ['-DQCOM_IRIS_ENABLE_ENCODER=1', '-DQCOM_IRIS_HEAP_TABLES=1']
+    cmd += ['-I' + str(d) for d in includes]
     (out / (source.stem + '.command.json')).write_text(json.dumps(cmd, indent=2) + '\n')
     result = subprocess.run(cmd, cwd=recipe['directory'], text=True, capture_output=True)
     (out / (source.stem + '.log')).write_text(result.stdout + result.stderr)

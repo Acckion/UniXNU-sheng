@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Run offline sheng regressions. No device transport, installation or account data."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+DEVICE = Path(__file__).resolve().parents[1]
+HOST = """audio-client audio-command audio-enhancement audio-lifecycle audio-mic audio-stock audio-stream
+          audioreach battery charge-thermal display-standby gpu-dcvs-policy keyboard-cover keyboard-link
+          keyboard-service keyboard-trace panel-power qrtr qsh-als thermal-level thermal-policy touch-diag-export
+          touch touch-lid touch-wake wifi-awdl wifi-link wifi-log-export wifi-scan wifi-scan-policy wifi-scan-result"""
+BOARD = """boot-watchdog-policy wcn-power wifi-association tablet-awdl tablet-network tablet-battery
+           tablet-governors tablet-input tablet-sensors"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('unixnu', 'tree', 'fuxi', 'metal', 'os-root', 'out'):
+        parser.add_argument('--' + key, required=True, type=Path)
+    a = parser.parse_args()
+    out = a.out.resolve()
+    if out.is_relative_to(DEVICE) or out.exists():
+        parser.error('select a new log directory outside the source checkout')
+    out.mkdir(mode=0o700)
+    tests = [('scripts/check-' + name + '-host.py',) for name in HOST.split()]
+    tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
+    tests += [
+        ('tests/brightness/test_restore.py',),
+        ('tests/dual/test_release.py',),
+        ('scripts/check-sheng-dual-ufs.py', '--sanitize'),
+        ('scripts/check-tablet-clock.py', '--tree', a.tree),
+        ('scripts/check-tablet-io.py', '--unixnu', a.unixnu),
+        ('scripts/check-tablet-gpu.py', '--unixnu', a.unixnu, '--tree', a.tree, '--fuxi', a.fuxi, '--pm4'),
+        ('scripts/tablet-graphics/check.py', '--native-metal', a.metal, '--unixnu', a.unixnu,
+         '--fuxi', a.fuxi, '--os-root', a.os_root),
+        ('scripts/test-a740-single-tile.py', a.metal),
+        ('scripts/tablet-selfcheck/build.py', '--test', '--out', out/'selfcheck'),
+    ]
+    results = {}
+    for file, *args in tests:
+        # The stock touch harness resolves the SoC kit, SPI source and real
+        # Novatek image relative to the fully assembled tree.
+        path = (a.tree.resolve() if file == 'scripts/check-touch-host.py' else DEVICE) / file
+        if path != DEVICE / file and path.read_bytes() != (DEVICE / file).read_bytes():
+            raise ValueError('touch harness differs from the checkout')
+        dest = out / (file.replace('/', '-') + '.log')
+        command = [sys.executable, '-B', path, *(x.resolve(strict=False) if isinstance(x, Path) else x for x in args)]
+        start = time.monotonic()
+        with dest.open('xb') as stream:
+            status = subprocess.run(command, cwd=DEVICE, stdout=stream, stderr=subprocess.STDOUT,
+                                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).returncode
+        results[file] = dict(code=status, seconds=round(time.monotonic() - start, 2))
+        print('PASS' if status == 0 else 'FAIL', file, flush=True)
+        (out/'host.json').write_text(json.dumps(results, indent=2) + '\n')
+    failed = [name for name, result in results.items() if result['code']]
+    print(len(tests) - len(failed), 'of', len(tests), 'host test commands passed')
+    if failed:
+        raise SystemExit('Inspect individual logs for ' + ', '.join(failed))
+
+
+if __name__ == '__main__':
+    main()

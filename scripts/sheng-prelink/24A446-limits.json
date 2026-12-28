@@ -1,0 +1,25 @@
+{
+  "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+  "stubbed": {
+    "com.apple.driver.AppleARMPlatform": {
+      "0xfffffe000b433e68": 1
+    },
+    "com.apple.security.AppleImage4": {
+      "0xfffffe000b5a3ba8": 1
+    },
+    "com.apple.security.Image4": {
+      "0xfffffe000b2a1694": 1,
+      "0xfffffe000b2a170c": 1,
+      "0xfffffe000b2a1778": 1,
+      "0xfffffe000b2a1798": 1
+    }
+  },
+  "missing": {
+    "com.apple.driver.AppleARMWatchdogTimer": {
+      "0xfffffe00070446a8": 1
+    },
+    "com.apple.iokit.IOHIDFamily": {
+      "0xfffffe000b8b3ce8": 1
+    }
+  }
+}

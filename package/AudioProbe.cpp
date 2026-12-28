@@ -1955,7 +1955,14 @@ bool publishService() {
     // Pure-kernel IOAudio2Device path for iPadOS 27 (zero userspace HAL plugins).
     NativeIOA2Config cfg;
     native_ioa2_config_init_defaults(&cfg);
-    native_ioa2_config_set_slew_19_2mhz(&cfg);
+    // fuxi 5449614 selects slew from the actual Mach timebase. Restrict the
+    // correction to its calibrated 19.2 MHz clock, including equivalent fractions.
+    mach_timebase_info_data_t tb = {};
+    clock_timebase_info(&tb);
+    if (tb.numer && tb.denom && 1000000000ULL * tb.denom == 19200000ULL * tb.numer) {
+        native_ioa2_config_set_slew_19_2mhz(&cfg);
+    }
+    cfg.service_counters = native_audio_service;
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
     cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER | (gAudio.micReady ? NATIVE_IOA2_EP_MIC : 0u);
     cfg.speaker_channels = SHENG_AUDIO_OUT_CHANNELS;

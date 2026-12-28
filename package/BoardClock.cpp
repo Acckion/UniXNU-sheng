@@ -32,6 +32,18 @@
 #include <IOKit/IODeviceMemory.h>
 #include <pexpert/pexpert.h>
 #include "BoardClock.h"
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_BOOT_UTC 1
+#include <mach/mach_time.h>
+#include "BootTime.h"
+#include "ShengUtcAnchor.h"
+extern "C" volatile uint64_t armdt_platform_clock_floor;
+#else
+#define SHENG_BOOT_UTC 0
+#endif
 
 extern "C" {
 // ArmDTPlatform. Either function may be null.
@@ -61,6 +73,11 @@ uint32_t gMode;
 bool gModeRead, gOpened;
 uint32_t gOffset;                         // the offset in memory: 0 none
 volatile uint8_t gBusy;
+#if SHENG_BOOT_UTC
+// Mode 8 never maps PMIC registers, reads Android's RTC cell or writes SDAM.
+ShengUtcAnchor utcAnchor{};
+uint64_t uptimeSeconds() {return boot_mach_ns(mach_continuous_time()) / 1000000000ULL;}
+#endif
 
 void flag(uint32_t bit) {native_board_clock[0] = native_board_clock[0] | bit;}
 
@@ -76,6 +93,10 @@ uint32_t clockMode() {
     if (!gModeRead) {
         uint32_t value = 0;
         PE_parse_boot_argn("board-clock", &value, sizeof(value));
+#if SHENG_BOOT_UTC
+        // Only the RAM-backed mode is supported on this dual-boot target.
+        if (value != 8) value = 0;
+#endif
         gMode = value;
         gModeRead = true;
         native_board_clock[1] = value;
@@ -121,6 +142,22 @@ int clockRead(uint64_t *seconds) {
     const uint32_t m = clockMode();
     flag(kAsked);
     if (!m || !seconds || !enter()) return 1;
+#if SHENG_BOOT_UTC
+    if (m == 8) {
+        if (!utcAnchor.seconds) {
+            uint64_t utc = 0;
+            if (PE_parse_boot_argn("epoch", &utc, sizeof(utc)))
+                utcAnchor.initial(armdt_platform_clock_floor, utc);
+        }
+        const bool ok = utcAnchor.read(uptimeSeconds(), seconds);
+        if (native_board_clock[4] == BC_NOT_TRIED) {
+            native_board_clock[4] = ok ? BC_OK : 1;
+            if (ok) native_board_clock[7] = (uint32_t)*seconds;
+        }
+        leave();
+        return ok ? 0 : 1;
+    }
+#endif
     const bool first = native_board_clock[4] == BC_NOT_TRIED;
     uint32_t counter = 0, cell = 0;
     uint64_t now = 0;
@@ -153,6 +190,13 @@ void clockSet(uint64_t seconds) {
     native_board_clock[8] = native_board_clock[8] + 1;
     native_board_clock[9] = (uint32_t)seconds;
     if (!m || !enter()) return;
+#if SHENG_BOOT_UTC
+    if (m == 8) {
+        utcAnchor.update(seconds, uptimeSeconds());
+        leave();
+        return;
+    }
+#endif
     uint32_t counter = 0, offset = 0, cell = 0;
     int rc = openArbiter() ? bc_counter(gObs.va, &gArbiter, gRtc, &counter) : 1;
     native_board_clock[10] = counter;

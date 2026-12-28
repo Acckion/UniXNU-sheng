@@ -1,0 +1,171 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Source: https://github.com/UniXNU/NativeMetal/pull/139 by Kerfand
+Reviewed head: 5c0e930fcc813bda4cbf4852c4cb6711b082ccda
+Selected hunks: process-local MSL cache and one compile retry.
+The full license and disclaimer are in the repository LICENSE.
+
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -148,6 +148,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include <sys/sysctl.h>
+ #include <time.h>
+ #include <unistd.h>
++#include <list>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+@@ -45587,7 +45671,7 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+     BOOL metalNaming = NO;
+     NSString *cacheDir = nm_v2_msl_cache_dir(&metalNaming);
+     if (outMetalSandboxNaming) *outMetalSandboxNaming = metalNaming;
+-    if (!cacheDir || cacheDir.length == 0 || !sourceUtf8) return nil;
++    if (!sourceUtf8) return nil;
+     CC_SHA256_CTX ctx;
+     CC_SHA256_Init(&ctx);
+     static const char kTag[] = "nm-v2-msl-v2\0";
+@@ -45604,6 +45688,7 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+     if (outDigest) {
+         memcpy(outDigest, digest, CC_SHA256_DIGEST_LENGTH);
+     }
++    if (!cacheDir || cacheDir.length == 0) return nil;
+     if (metalNaming) {
+         // Match Chromium / macOS Seatbelt allow-metal-shader-cache regex:
+         //   ^<dir>/com\.apple\.metal/[^/]+/libraries[0-9]*\.data(\.tmp)?$
+@@ -45624,6 +45709,70 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+     return [cacheDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%s.mtlb", hex]];
+ }
+
++// Bounded in-memory LRU cache for compiled MSL -> MTLB payloads so repeated shaders
++// (e.g. ANGLE WebGL2 vertex/fragment shaders and WebGPU WGSL shaders inside strict
++// Seatbelt sandboxes like com.apple.WebKit.GPU) hit RAM in <0.05 ms with zero disk I/O
++// and zero extra CPU/GPU power.
++struct NMV2MslMemCache {
++    static constexpr size_t kMaxEntries = 256u;
++    static constexpr size_t kMaxTotalBytes = 16u * 1024u * 1024u;
++    using Key = std::array<uint8_t, CC_SHA256_DIGEST_LENGTH>;
++    struct KeyHash {
++        size_t operator()(const Key &k) const noexcept {
++            size_t h = 0;
++            memcpy(&h, k.data(), sizeof(h));
++            return h;
++        }
++    };
++    struct Entry {
++        Key key;
++        NSData *mtlb = nil;
++    };
++    std::mutex mu;
++    std::list<Entry> lru;
++    std::unordered_map<Key, std::list<Entry>::iterator, KeyHash> map;
++    size_t totalBytes = 0;
++
++    NSData *lookup(const uint8_t digest[CC_SHA256_DIGEST_LENGTH]) {
++        Key k{};
++        memcpy(k.data(), digest, CC_SHA256_DIGEST_LENGTH);
++        std::lock_guard<std::mutex> g(mu);
++        auto it = map.find(k);
++        if (it == map.end()) return nil;
++        lru.splice(lru.begin(), lru, it->second);
++        return it->second->mtlb;
++    }
++
++    void store(const uint8_t digest[CC_SHA256_DIGEST_LENGTH], NSData *mtlb) {
++        if (!mtlb || mtlb.length < 4u || mtlb.length > (2u * 1024u * 1024u)) return;
++        Key k{};
++        memcpy(k.data(), digest, CC_SHA256_DIGEST_LENGTH);
++        std::lock_guard<std::mutex> g(mu);
++        auto it = map.find(k);
++        if (it != map.end()) {
++            totalBytes -= it->second->mtlb.length;
++            it->second->mtlb = mtlb;
++            totalBytes += mtlb.length;
++            lru.splice(lru.begin(), lru, it->second);
++        } else {
++            lru.push_front(Entry{k, mtlb});
++            map.emplace(k, lru.begin());
++            totalBytes += mtlb.length;
++        }
++        while (lru.size() > kMaxEntries || (totalBytes > kMaxTotalBytes && lru.size() > 1u)) {
++            auto back = std::prev(lru.end());
++            totalBytes -= back->mtlb.length;
++            map.erase(back->key);
++            lru.pop_back();
++        }
++    }
++};
++
++static NMV2MslMemCache &nm_v2_msl_mem_cache(void) {
++    static NMV2MslMemCache *sCache = new NMV2MslMemCache();
++    return *sCache;
++}
++
+ static NSString *nm_v2_msl_cache_path(NSString *cacheKeyArgs, NSData *sourceUtf8) {
+     return nm_v2_msl_cache_path_and_digest(cacheKeyArgs, sourceUtf8, nullptr, nullptr);
+ }
+@@ -45724,6 +45873,16 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+         uint8_t cacheDigest[CC_SHA256_DIGEST_LENGTH] = {0};
+         BOOL metalNaming = NO;
+         NSString *cachePath = nm_v2_msl_cache_path_and_digest(cacheKeyArgs, srcUtf8, cacheDigest, &metalNaming);
++        if (NSData *memMtlb = nm_v2_msl_mem_cache().lookup(cacheDigest)) {
++            NSError *memErr = nil;
++            id<MTLLibrary> memLib = [self _newLibraryFromMetallibNSData:memMtlb error:&memErr];
++            if (memLib) {
++                if ([memLib isKindOfClass:[NMV2Library class]]) {
++                    nm_v2_library_adopt_compile_options((NMV2Library *)memLib, options);
++                }
++                return memLib;
++            }
++        }
+         if (cachePath.length > 0) {
+             // Read non-mmapped from writable cache dir to avoid SIGBUS on concurrent replacement.
+             NSData *cached = [NSData dataWithContentsOfFile:cachePath options:0 error:nil];
+@@ -45747,6 +45906,7 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+                     ? [self _newLibraryFromMetallibNSData:cachedMtlb error:&cacheErr]
+                     : nil;
+                 if (cachedLib) {
++                    nm_v2_msl_mem_cache().store(cacheDigest, cachedMtlb);
+                     if ([cachedLib isKindOfClass:[NMV2Library class]]) {
+                         nm_v2_library_adopt_compile_options((NMV2Library *)cachedLib, options);
+                     }
+@@ -45808,6 +45968,27 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+         } else {
+             metallib = nm_v2_mtlcompiler_codegen(13u, req, &warnings, &failure);
+         }
++        // If Clang failed while using a read-only shared -fmodules-cache-path (e.g. an exotic
++        // language version or macro combination whose PCM hash is not pre-populated), retry once
++        // without -fmodules-cache-path so compilation never fails on a read-only module cache.
++        if ((!metallib || metallib.length < 4u) &&
++            cacheKeyArgs.length > 0 && ![cacheKeyArgs isEqualToString:compileArgs]) {
++            const char *fallbackOptStr = cacheKeyArgs.UTF8String ?: "";
++            const uint64_t fbOptBytes = (uint64_t)strlen(fallbackOptStr) + 1ULL;
++            std::vector<uint8_t> fbReq((size_t)(16ULL + sourceBytes + fbOptBytes), 0u);
++            memcpy(fbReq.data(), &sourceBytes, 8);
++            memcpy(fbReq.data() + 8, &fbOptBytes, 8);
++            memcpy(fbReq.data() + 16, srcUtf8.bytes, srcUtf8.length);
++            memcpy(fbReq.data() + 16 + sourceBytes, fallbackOptStr, (size_t)fbOptBytes);
++            NSString *fbWarn = nil;
++            NSString *fbFail = nil;
++            NSData *fbMtlb = nm_v2_mtlcompiler_codegen(13u, fbReq, &fbWarn, &fbFail);
++            if (fbMtlb && fbMtlb.length >= 4u) {
++                metallib = fbMtlb;
++                warnings = fbWarn;
++                failure = nil;
++            }
++        }
+         if (metallib && metallib.length >= 4u) {
+             id<MTLLibrary> lib = [self _newLibraryFromMetallibNSData:metallib error:error];
+             if (lib) {
+@@ -45818,7 +45999,10 @@ static BOOL nm_v2_msl_options_supported_inprocess(MTLCompileOptions *options) {
+                     nm_v2_diag_logf("newLibraryWithSource warnings (in-process MTLCompiler): %.240s",
+                                     warnings.UTF8String ?: "");
+                 }
+-                // Publish to disk cache strictly AFTER _newLibraryFromMetallibNSData: validates.
++                // Populate in-memory cache and publish to disk cache strictly AFTER validation.
++                if (memcmp(metallib.bytes, "MTLB", 4) == 0) {
++                    nm_v2_msl_mem_cache().store(cacheDigest, metallib);
++                }
+                 if (memcmp(metallib.bytes, "MTLB", 4) == 0 && cachePath.length > 0) {
+                     const char *finalFs = cachePath.fileSystemRepresentation;
+                     if (metalNaming) {

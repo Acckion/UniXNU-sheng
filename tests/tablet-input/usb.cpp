@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Exercise the board's USB entry with no hardware or kernel services.
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+using thread_t = void *;
+using wait_result_t = int;
+using OSReturn = int;
+constexpr int KERN_SUCCESS = 0, kOSReturnSuccess = 0, kOSKextReturnStartStopError = 1;
+static struct { const char *name = "host"; } g_kernel_kmod_info;
+static volatile uint32_t native_usb_stats[54];
+static unsigned arg, published, hostLoads, diagnostics, workers;
+static int loadStatus;
+static bool ready = true;
+static bool PE_parse_boot_argn(const char *key, void *p, size_t size) {
+    assert(strcmp(key, "usb") == 0 && size == sizeof(arg));
+    *static_cast<unsigned *>(p) = arg;
+    return true;
+}
+static void IOSleep(unsigned ms) {assert(ms == 3000);}
+static bool qcom_dwc3_bring_up() {return ready;}
+static int OSKextLoadKextWithIdentifier(const char *name) {
+    if (strcmp(name, "com.apple.driver.AppleUSBXDCI") == 0) return loadStatus;
+    assert(strcmp(name, "com.apple.driver.usb.AppleUSBXHCI") == 0);
+    return 0;
+}
+static void qcom_dwc3_host_load(int status) {assert(!status); ++hostLoads;}
+static void qcom_dwc3_static_init() {}
+static void qcom_dwc3_publish() {++published;}
+static void qcom_dwc3_diag(bool) {++diagnostics;}
+struct OSMetaClass {
+    static void *preModLoad(const char *) {return &arg;}
+    static int postModLoad(void *p) {assert(p == &arg); return 0;}
+};
+struct End {};
+static thread_t current_thread() {return &arg;}
+static void thread_terminate(thread_t) {throw End{};}
+static int kernel_thread_start(void (*worker)(void *, int), void *p, thread_t *thread) {
+    ++workers;
+    *thread = &arg;
+    try {worker(p, 0); assert(false);} catch (End &) {}
+    return 0;
+}
+static void thread_deallocate(thread_t t) {assert(t == &arg);}
+#include "usb.inc"
+
+int main() {
+    sheng_usb_probe();
+    assert(workers == 0);
+    arg = 1;
+    ready = false;
+    sheng_usb_probe();
+    assert(workers == 1 && !published);
+    ready = true;
+    loadStatus = -1;
+    sheng_usb_probe();
+    assert(!published && !hostLoads && native_usb_stats[0] == (uint32_t)-9);
+    loadStatus = 0;
+    sheng_usb_probe();
+    assert(published == 1 && hostLoads == 1 && !diagnostics);
+    loadStatus = kOSKextReturnStartStopError;
+    sheng_usb_probe();
+    assert(published == 2 && hostLoads == 2 && !diagnostics);
+    puts("PASS USB board entry: disabled, bring-up error, XDCI load error, normal publication");
+}

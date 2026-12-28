@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Use fuxi's NativeMetal packer within the regular sheng 24A446 runtime build."""
+import argparse
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+# Keep the core submodule at the core's own revision. Only this tablet
+# runtime tracks the later upstream A740 fixes, including GMEM promotion.
+RUNTIME_METAL = "19d7e705ad716b3659908a7bc2eb7536de0b65e0"
+POSTERS = (
+    "System/Library/ExtensionKit/Extensions/MercuryPosterExtension.appex",
+    "System/Library/ExtensionKit/Extensions/GradientBackgroundPosterExtension.appex",
+    "System/Library/ExtensionKit/Extensions/DynamicBackgroundPosterExtension.appex",
+    "System/Library/PrivateFrameworks/HelloPosterFramework.framework",
+)
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def metal_sources(tree, work):
+    """Apply the tablet AIR and function-cache fixes in a private archive export."""
+    repo = (tree / "drivers/NativeMetal").resolve(strict=True)
+    pins = tomllib.loads((HERE.parent / "configs/companion-pins.toml").read_text())
+    pin = pins["companion"]["nativemetal"]["commit"]
+    git = ["git", "-C", str(repo)]
+    if subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip() != pin:
+        raise ValueError("assemble the pinned NativeMetal component first")
+    pin = RUNTIME_METAL
+    location = os.environ.get("SHENG_NATIVE_METAL_SOURCE")
+    if location:
+        git = ["git", "-C", str(Path(location).resolve(strict=True))]
+    else:
+        checkout = work / "upstream"
+        subprocess.run(["git", "init", "--quiet", checkout], check=True)
+        git = ["git", "-C", str(checkout)]
+        subprocess.run([*git, "fetch", "--quiet", "--no-tags", "--depth", "1",
+                        "https://github.com/UniXNU/NativeMetal.git", pin], check=True)
+    if subprocess.check_output([*git, "rev-parse", pin + "^{commit}"], text=True).strip() != pin:
+        raise ValueError("unexpected 24A446 NativeMetal revision")
+    source = work / "NativeMetal"
+    source.mkdir()
+    stream = subprocess.check_output([*git, "archive", "--format=tar", pin])
+    with tarfile.open(fileobj=io.BytesIO(stream)) as archive:
+        archive.extractall(source, filter="data")
+    patches = [HERE.parent / "patches/tablet-gpu" / name
+               for name in ("sheng-functions.patch", "sheng-air.patch", "air-empty-blocks.patch")]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(source.parent.resolve())
+    def apply_checked(patch):
+        subprocess.run(["git", "apply", "--no-index", "--whitespace=error", patch],
+                       cwd=source, env=env, check=True)
+        subprocess.run(["git", "apply", "--no-index", "--reverse", "--check", patch],
+                       cwd=source, env=env, check=True)
+    for patch in patches:
+        apply_checked(patch)
+    msl = load(HERE / "tablet-graphics/metal_cache.py", "sheng_msl")
+    implementation = source / msl.FILE
+    implementation.write_text(msl.apply(implementation.read_text()))
+    patches.append(msl.PATCH)
+    # Narrow A740 specializations of #134 and #147. Keep CPU-visible surfaces
+    # and the full display on the tablet layout. Apply to this archive only.
+    for name, checksum in (
+        ("optional-a740-single-tile.patch", "42cfd54c876a762774899d1897574d8ed304bc8149351a28857cc9f1ee56974f"),
+        ("a740-private-sampling.patch", "a95a2d373555c06287a849a4f67faa1d71586d98181b87c4cff32f772a173e31"),
+    ):
+        patch = HERE.parent / "patches/tablet-gpu" / name
+        if hashlib.sha256(patch.read_bytes()).hexdigest() != checksum:
+            raise ValueError("unreviewed A740 change: " + name)
+        apply_checked(patch)
+        patches.append(patch)
+    if hashlib.sha256(implementation.read_bytes()).hexdigest() != \
+            "65090eff346419b79f8395e2dd25ddb225aff90117904b59d28ea959e1c33642":
+        raise ValueError("unexpected A740 private texture implementation")
+    (source / ".driver-rev").write_text(pin + "\n")
+    receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                          for p in patches})
+    (work / "sources.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    return source
+
+
+def plugin(tree, root, work):
+    info = plistlib.loads((root / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
+    if info.get("ProductBuildVersion") != "24A446":
+        raise ValueError("expected iPadOS 27.0.1 (24A446)")
+    if work.exists() or work.is_symlink():
+        raise ValueError("choose a new plugin output directory")
+    work.mkdir(parents=True)
+    source = metal_sources(tree, work)
+    fuxi = load(HERE / "fuxi/metal.py", "fuxi_metal")
+    fuxi.ROOT = work
+
+    def compile_bundle(name, *args):
+        if name != "build-native-metal-plugin.py":
+            raise ValueError(f"unexpected compiler {name}")
+        path = tree / "scripts" / name
+        builder = load(path, "sheng_native_metal")
+        if os.environ.get("UNIXNU_IOS_AIR_CACHE", "1") == "1":
+            for poster in POSTERS:
+                if not any((root / poster).glob("*.metallib")):
+                    raise ValueError("missing poster shaders in " + poster)
+            builder.CORE_IOS_FRAMEWORK_RELPATHS = tuple(dict.fromkeys(
+                (*builder.CORE_IOS_FRAMEWORK_RELPATHS, *POSTERS)))
+        saved = sys.argv
+        try:
+            sys.argv = [str(path), *map(str, args), "--source", str(source)]
+            builder.main()
+        finally:
+            sys.argv = saved
+
+    fuxi.script = compile_bundle
+    previous = os.environ.get("UNIXNU_NATIVEMETAL_DIR")
+    os.environ["UNIXNU_NATIVEMETAL_DIR"] = str(source)
+    try:
+        result = fuxi.build_native_metal("ios27", 16384, HERE.parent, root)
+    finally:
+        if previous is None:
+            os.environ.pop("UNIXNU_NATIVEMETAL_DIR", None)
+        else:
+            os.environ["UNIXNU_NATIVEMETAL_DIR"] = previous
+    bundle = result / "NativeAdrenoMetal.bundle"
+    if os.environ.get("UNIXNU_IOS_AIR_CACHE", "1") == "1":
+        pack = bundle / "air-cache.nmpack"
+        with pack.open("rb") as stream:
+            if stream.read(8) != b"NMAIRPK1" or pack.stat().st_size <= 32:
+                raise ValueError("empty or invalid packed AIR cache")
+        if any(bundle.rglob("*.nmir3")):
+            raise ValueError("unexpected loose shader files after packing")
+    subprocess.run(["codesign", "--verify", "--strict", bundle], check=True)
+    return result
+
+
+def runtime(tree, request, os_root=None):
+    from tablet_runtime import install, receipt
+    settings = json.loads(request.read_text())
+    if tree != Path(settings["tree"]).resolve(strict=True):
+        raise ValueError("runtime request and assembled tree differ")
+    core = load(tree / "scripts/build-boot-runtime.py", "sheng_boot_runtime")
+    with tempfile.TemporaryDirectory(prefix="sheng-24A446-") as scratch:
+        report = install(core, tree, settings, Path(scratch), plugin, os_root)
+        saved = sys.argv
+        try:
+            sys.argv = [str(core.__file__), "--request", str(request)]
+            core.main()
+        finally:
+            sys.argv = saved
+        receipt(report, Path(settings["output"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tree", type=Path, default=Path.cwd())
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--request", type=Path)
+    mode.add_argument("--os-root", type=Path, help="build only graphics from a mounted 24A446 OS")
+    parser.add_argument("--out", type=Path, help="new temporary directory for the standalone build")
+    parser.add_argument("--mounted-os", type=Path,
+                        help="use a verified read-only J820AP system on a local OS build")
+    args = parser.parse_args()
+    if args.mounted_os and (not args.request or not os.statvfs(args.mounted_os).f_flag & os.ST_RDONLY):
+        parser.error("--mounted-os needs --request and a read-only system mount")
+    tree = args.tree.resolve(strict=True)
+    if args.request:
+        if args.out:
+            parser.error("the runtime request already specifies the output directory")
+        runtime(tree, args.request.resolve(strict=True), args.mounted_os)
+    else:
+        if not args.out:
+            parser.error("--os-root requires --out")
+        print(plugin(tree, args.os_root.resolve(strict=True), args.out.absolute()))
+
+
+if __name__ == "__main__":
+    main()

@@ -1006,7 +1006,26 @@ extern "C" int sheng_display_standby_control(int set, int value) {
     return 0;
 }
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_TABLET_BATTERY_NOTIFY 1
+#else
+#define SHENG_TABLET_BATTERY_NOTIFY 0
+#endif
+
+#if SHENG_TABLET_BATTERY_NOTIFY
+// Invalidate the battery's display-only voltage sample even if an entire
+// off/on cycle falls between refreshes or the physical standby worker is off.
+extern "C" { uint32_t sheng_battery_panel_epoch; }
+#endif
+
 extern "C" void sheng_display_standby_notify(bool off) {
+#if SHENG_TABLET_BATTERY_NOTIFY
+    __atomic_add_fetch(&sheng_battery_panel_epoch, 1u, __ATOMIC_RELEASE);
+#endif
     StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
     if (!st || !st->lock || !st->workerStarted) return;
     IOLockLock(st->lock);
@@ -1045,6 +1064,9 @@ extern "C" bool sheng_display_standby_mmio_ready(void) {
 }
 
 extern "C" void sheng_display_standby_sleep_quiesce(void) {
+#if SHENG_TABLET_BATTERY_NOTIFY
+    __atomic_add_fetch(&sheng_battery_panel_epoch, 1u, __ATOMIC_RELEASE);
+#endif
     StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
     if (!st || !st->lock || !st->workerStarted) return;
     uint64_t timeoutAbs = 0;
@@ -1081,6 +1103,9 @@ extern "C" void sheng_display_standby_sleep_quiesce(void) {
 }
 
 extern "C" void sheng_display_standby_wake_async(void) {
+#if SHENG_TABLET_BATTERY_NOTIFY
+    __atomic_add_fetch(&sheng_battery_panel_epoch, 1u, __ATOMIC_RELEASE);
+#endif
     StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
     if (!st || !st->lock || !st->workerStarted) return;
     IOLockLock(st->lock);

@@ -1,0 +1,76 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -318,9 +318,10 @@
+         const char *name,
+         bool adoptRtPolicy = true,
+         qos_class_t qos = QOS_CLASS_USER_INTERACTIVE,
+-        int32_t fixedImportance = -1) {
++        int32_t fixedImportance = -1,
++        size_t minimumStack = 0) {
+         std::shared_ptr<RealtimeExecutor> e(new RealtimeExecutor(name, adoptRtPolicy, qos, fixedImportance));
+-        if (!e->start()) return nullptr;
++        if (!e->start(minimumStack)) return nullptr;
+         return e;
+     }
+ 
+@@ -378,9 +379,17 @@
+           qos_(qos),
+           fixedImportance_(fixedImportance) {}
+ 
+-    bool start() {
++    bool start(size_t minimumStack) {
+         pthread_attr_t attr;
+         if (pthread_attr_init(&attr) != 0) return false;
++        // Only the submit worker enters Rust's nested batch builder. Darwin's
++        // default pthread stack can hit its guard there in debug builds.
++        size_t stackBytes = 0;
++        if (minimumStack && (pthread_attr_getstacksize(&attr, &stackBytes) != 0 ||
++            (stackBytes < minimumStack && pthread_attr_setstacksize(&attr, minimumStack) != 0))) {
++            pthread_attr_destroy(&attr);
++            return false;
++        }
+         (void)pthread_attr_set_qos_class_np(&attr, qos_, 0);
+         (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+ #if NM_V2_HOST_TEST
+@@ -24703,6 +24712,10 @@
+     fn->_stitchData = src->_stitchData;
+     fn->_constantValuesSnapshot = src->_constantValuesSnapshot;
+     NMV2_LOCK(src) {
++#if NM_V2_HAS_AIR_COMPILER
++        fn->_binningVariant = src->_binningVariant;
++        fn->_binningVariantAttempted = src->_binningVariantAttempted;
++#endif
+         fn->_appleFunction = src->_appleFunction;
+         fn->_glirData = src->_glirData;
+         fn->_glirPluginData = src->_glirPluginData;
+@@ -24778,6 +24791,11 @@
+     fn->_argbufTpPtrCount = src->_argbufTpPtrCount;
+     memcpy(fn->_directUbos, src->_directUbos, sizeof(fn->_directUbos));
+     fn->_directUboCount = src->_directUboCount;
++    // A cached compiled function must carry the same specialization as a cold compile.
++    fn->_uboSpecCount = src->_uboSpecCount;
++    memcpy(fn->_uboSpecSlots, src->_uboSpecSlots, sizeof(fn->_uboSpecSlots));
++    memcpy(fn->_uboSpecOffsets, src->_uboSpecOffsets, sizeof(fn->_uboSpecOffsets));
++    memcpy(fn->_uboSpecValues, src->_uboSpecValues, sizeof(fn->_uboSpecValues));
+     fn->_directUboRefBufMask = src->_directUboRefBufMask;
+     fn->_uboSlotMask = src->_uboSlotMask;
+     memcpy(fn->_uboSlotSizes, src->_uboSlotSizes, sizeof(fn->_uboSlotSizes));
+@@ -46643,7 +46661,8 @@
+     }
+     dispatch_queue_set_specific(q->_submitQueue, &kNMV2SubmitQueueKey, (__bridge void *)q, nullptr);
+     if (st && st->_useRealtimeExecutors) {
+-        q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create("org.blu-sharky.NativeAdrenoMetalV2.rt-submit");
++        q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create(
++            "org.blu-sharky.NativeAdrenoMetalV2.rt-submit", true, QOS_CLASS_USER_INTERACTIVE, -1, 2u << 20);
+         q->_rtCallbackExecutor = nm_v2_rt_sync::RealtimeExecutor::create("org.blu-sharky.NativeAdrenoMetalV2.rt-callback");
+     } else {
+         // v413: Dedicated fixed-priority non-decaying submit pthread (base 31 + 17 = PRI 48R)
+@@ -46659,7 +46678,7 @@
+         }();
+         if (sSubmitFixedImp >= -1) {
+             q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create(
+-                "org.blu-sharky.NativeAdrenoMetalV2.submit", false, QOS_CLASS_USER_INTERACTIVE, sSubmitFixedImp);
++                "org.blu-sharky.NativeAdrenoMetalV2.submit", false, QOS_CLASS_USER_INTERACTIVE, sSubmitFixedImp, 2u << 20);
+         }
+     }
+     q->_maxCommandBufferCount = 64;

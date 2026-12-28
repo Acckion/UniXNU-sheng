@@ -1,6 +1,21 @@
-# UniXNU sheng
+# Xiaomi Pad 6S Pro 12.4 · iPadOS 27 dual boot
 
 [中文](README.zh-CN.md)
+
+**ipados27-dual / R1** targets an existing 1 TB sheng dual installation with HyperOS on the default menu entry and iPadOS 27.0.1 (24A446) on a separate darwin partition. The working branch builds and verifies a private B-slot image. The tablet has not booted this revision yet.
+
+| Need | Start here |
+| --- | --- |
+| What changed from Xiaomi 13 | [Feature map](docs/fuxi-port.md) · [291 source entries](docs/fuxi-files.tsv) |
+| Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
+| Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
+| Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
+
+The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.
+
+**Use only the R1 build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
+
+## Upstream macOS reference
 
 Part of [UniXNU](https://github.com/UniXNU/UniXNU). Xiaomi Pad 6S Pro 12.4 (`sheng`, SM8550), based on [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common).
 

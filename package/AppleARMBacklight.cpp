@@ -4,7 +4,8 @@
 // both get the same 11-bit level in BL_BRT_LSB (0x04, bits 2:0) and BL_BRT_MSB (0x05), as the mainline ktz8866 driver writes it.
 // The engines run the GENI I2C firmware the boot loaders left loaded and clocked; this code votes their clocks on again, keeps the clock
 // and SCL timing the boot loader set and only issues FIFO transfers through the event-driven core in GeniI2c.c.
-// Transfers never wait: each engine's interrupt (SPI 354 for a, SPI 466 for b, level) only reads and clears the engine's status, records
+// iPadOS 27 uses one work-loop timer for both engines while transfers are active. On macOS
+// each engine's interrupt (SPI 354 for a, SPI 466 for b, level) only reads and clears the engine's status, records
 // it and signals the service's work loop, which advances the transfer. Until the interrupts are attached (the GIC driver may start
 // later; attaching is retried every 250 ms from a timer) the work loop polls the status every millisecond while a transfer runs. A step
 // that gets no answer within 25 ms is cancelled, then aborted. A newer level replaces one not yet written, so a fade never queues up.
@@ -45,6 +46,8 @@ extern "C" {extern volatile int32_t native_backlight_stats[16];}
 // The last brightness asked for: [0] level, [1] fade in milliseconds; [2] request timer runs, [3] fades begun from a request; [4] interrupts
 // with no status bit set, [5] the last status an interrupt saw.
 extern "C" {volatile int32_t native_backlight_request[6];}
+// iPadOS confirmed DBVs (-1 unknown or in flight), delayed retries and exhausted attempts.
+extern "C" {volatile int32_t native_backlight_pair[4] = {-1, -1, 0, 0};}
 // Stage 1A KTZ8866A/B BL_EN (0x08 bit 6) gating telemetry: [0] gate enabled, [1] eng A readback,
 // [2] eng B readback, [3] disable writes ok, [4] enable writes ok, [5] live enabled mask (bit 0/1).
 extern "C" {volatile uint32_t native_backlight_bl_en[6];}
@@ -108,6 +111,15 @@ static const int32_t kMacMarketingTable[17] SHENG_BL_RO_CONST = {
 };
 #endif
 constexpr uint32_t kStepMs = 16, kPollMs = 1, kStepDeadlineMs = 25, kAttachMs = 250, kAttachTries = 240;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+constexpr bool kPairedPolling = true;
+#else
+constexpr bool kPairedPolling = false;
+#endif
 
 struct Window {IOMemoryMap *map; volatile uint32_t *va;};
 Window gGcc, gSe[2];
@@ -248,9 +260,10 @@ class ShengBacklight : public IOService {
         uint8_t lsb, blEnBase, writeRetries;
         int32_t written;
         uint32_t sending;
-        uint64_t deadline;
+        uint64_t deadline, retryAt;
     };
     Engine engine[2] = {};
+    uint64_t scheduled = 0;
     IOWorkLoop *loop = nullptr;
     IOTimerEventSource *fade = nullptr, *tick = nullptr, *attachTimer = nullptr, *request = nullptr, *lid = nullptr, *wake = nullptr;
     IOInterruptEventSource *inbox = nullptr;
@@ -260,14 +273,41 @@ class ShengBacklight : public IOService {
     static uint64_t now() {return mach_absolute_time();}
     static uint64_t after(uint32_t ms) {uint64_t delta = 0; nanoseconds_to_absolutetime((uint64_t)ms * NSEC_PER_MSEC, &delta); return now() + delta;}
 
+    void confirmPair() {
+        native_backlight_pair[0] = engine[0].written;
+        native_backlight_pair[1] = engine[1].written;
+        if (engine[0].written >= 0 && engine[0].written == engine[1].written)
+            native_backlight_stats[2] = engine[0].written;
+    }
+    // Restart at the low byte. A partial write may have changed the panel.
+    void retryPair(unsigned i) {
+        Engine &e = engine[i];
+        e.step = StepNone;
+        e.written = -1;
+        confirmPair();
+        if (e.writeRetries < 2) {
+            e.retryAt = after(8u * ++e.writeRetries);
+            native_backlight_pair[2] = native_backlight_pair[2] + 1;
+            return;
+        }
+        if (!e.started) {
+            e.started = true;
+            native_backlight_stats[3 + i] = -1;
+        }
+        e.writeFailed = true;
+        native_backlight_pair[3] = native_backlight_pair[3] + 1;
+    }
     // Starts the engine's next transfer when it is free.
     void kick(unsigned i) {
         Engine &e = engine[i];
         if (!e.usable || geni_i2c_busy(&e.bus)) return;
+        // A quick initial read must never write a default zero before its peer finishes.
+        if (kPairedPolling && (e.retryAt || e.writeFailed || (e.started && !published))) return;
         int rc = 0;
         if (!e.started) {e.step = StepReadLsb; rc = geni_i2c_start_read(&e.bus, kBrtLsb);}
         else if (e.written != (int32_t)target) {
             e.sending = target;
+            if (kPairedPolling) {e.written = -1; confirmPair();}
             if (e.sending > 0 && blEnGate && e.blEnValid && !e.blEnabled) {
                 e.step = StepWriteBlEnPre;
                 rc = geni_i2c_start_write(&e.bus, kBlEn, sheng_ktz8866_bl_en_value(e.blEnBase, 1));
@@ -277,7 +317,11 @@ class ShengBacklight : public IOService {
             }
         }
         else {e.step = StepNone; return;}
-        if (rc) {e.step = StepNone; return;}
+        if (rc) {
+            if (kPairedPolling) {noteFailure(i); retryPair(i);}
+            else e.step = StepNone;
+            return;
+        }
         e.deadline = after(kStepDeadlineMs);
     }
     void noteFailure(unsigned i) {
@@ -293,6 +337,7 @@ class ShengBacklight : public IOService {
         const bool ok = result == GeniDone;
         if (!ok) noteFailure(i);
         else bump(15);
+        if (kPairedPolling && !ok) {retryPair(i); return;}
         int rc = 0;
         switch (e.step) {
         case StepReadLsb:
@@ -302,7 +347,7 @@ class ShengBacklight : public IOService {
         case StepReadMsb:
             e.written = ok ? (int32_t)(((uint32_t)e.bus.data << 3) | (e.lsb & 7)) : -1;
             native_backlight_stats[3 + i] = e.written;
-            if (ok) {
+            if (ok && (!kPairedPolling || blEnGate)) {
                 rc = geni_i2c_start_read(&e.bus, kBlEn);
                 if (!rc) {e.step = StepReadBlEn; break;}
             }
@@ -340,13 +385,19 @@ class ShengBacklight : public IOService {
             break;
         case StepWriteMsb:
             if (ok) {
-                e.writeRetries = 0;
+                // With optional BL_EN gating, a failed post-write must consume the
+                // same retry budget as the byte pair that preceded it.
+                if (!kPairedPolling) e.writeRetries = 0;
                 e.writeFailed = false;
                 e.written = (int32_t)e.sending;
-                native_backlight_stats[2] = (int32_t)e.sending;
+                if (!kPairedPolling) native_backlight_stats[2] = (int32_t)e.sending;
                 if (e.sending == 0 && target == 0 && blEnGate && e.blEnValid && e.blEnabled) {
                     rc = geni_i2c_start_write(&e.bus, kBlEn, sheng_ktz8866_bl_en_value(e.blEnBase, 0));
-                    if (!rc) {e.step = StepWriteBlEnPost; break;}
+                    if (!rc) {
+                        if (kPairedPolling) e.written = -1;
+                        e.step = StepWriteBlEnPost;
+                        break;
+                    }
                 }
             } else if (e.writeRetries < kMaxWriteRetries) {
                 ++e.writeRetries;
@@ -358,6 +409,7 @@ class ShengBacklight : public IOService {
             break;
         case StepWriteBlEnPost:
             if (ok) {
+                if (kPairedPolling) e.written = (int32_t)e.sending;
                 e.blEnabled = false;
                 native_backlight_bl_en[3] = native_backlight_bl_en[3] + 1;
                 native_backlight_bl_en[5] = native_backlight_bl_en[5] & ~(1u << i);
@@ -367,9 +419,14 @@ class ShengBacklight : public IOService {
             break;
         }
         if (rc) noteFailure(i);
+        if (kPairedPolling && rc) {retryPair(i); return;}
         if (geni_i2c_busy(&e.bus)) {e.deadline = after(kStepDeadlineMs); return;}
         e.step = StepNone;
-        if (!published && engine[0].started && engine[1].started) publishFirst();
+        if (kPairedPolling) {e.writeRetries = 0; confirmPair();}
+        if (!published && engine[0].started && engine[1].started) {
+            publishFirst();
+            if (kPairedPolling) return;
+        }
         kick(i);
     }
     void advance(unsigned i, uint32_t status) {
@@ -381,22 +438,40 @@ class ShengBacklight : public IOService {
     void armTick() {
         bool busy = false;
         uint64_t soonest = UINT64_MAX;
-        for (const Engine &e : engine) if (geni_i2c_busy(&e.bus)) {busy = true; if (e.deadline < soonest) soonest = e.deadline;}
-        if (!busy) {tick->cancelTimeout(); return;}
-        if (!irqMode) {tick->setTimeoutMS(kPollMs); return;}
+        for (const Engine &e : engine) {
+            if (geni_i2c_busy(&e.bus)) {
+                busy = true;
+                if (e.deadline < soonest) soonest = e.deadline;
+            } else if (kPairedPolling && e.retryAt && e.retryAt < soonest) soonest = e.retryAt;
+        }
+        if (soonest == UINT64_MAX) {tick->cancelTimeout(); scheduled = 0; return;}
+        if (kPairedPolling) {
+            const uint64_t poll = after(kPollMs);
+            if (busy && poll < soonest) soonest = poll;
+            // A stream of slider requests must not postpone an earlier poll.
+            if (scheduled && scheduled <= soonest) return;
+            scheduled = soonest;
+        } else if (!irqMode) {tick->setTimeoutMS(kPollMs); return;}
         tick->wakeAtTime((AbsoluteTime)soonest);
     }
     // The work loop's view of the engines: what the interrupts gathered, in polling mode the status register itself, then deadlines.
     void service() {
         for (unsigned i = 0; i < 2; ++i) {
+            Engine &e = engine[i];
+            if (kPairedPolling && (!e.usable || (!geni_i2c_busy(&e.bus) && (!e.retryAt || now() < e.retryAt)))) continue;
             uint32_t status = __atomic_exchange_n(&gIrqStatus[i], 0u, __ATOMIC_ACQUIRE);
             if (!irqMode) {
                 const uint32_t direct = rd(gSe[i].va, GENI_M_IRQ_STATUS);
                 if (direct) wr(gSe[i].va, GENI_M_IRQ_CLEAR, direct);
                 status |= direct;
             }
+            if (kPairedPolling && e.retryAt) {
+                // Discard any status left over from the cancelled transfer.
+                e.retryAt = 0;
+                kick(i);
+                continue;
+            }
             if (status) advance(i, status);
-            Engine &e = engine[i];
             if (geni_i2c_busy(&e.bus) && now() >= e.deadline) {
                 const int result = geni_i2c_timeout(&e.bus);
                 native_backlight_stats[13] = (int32_t)(engine[0].bus.timeouts + engine[1].bus.timeouts);
@@ -404,6 +479,7 @@ class ShengBacklight : public IOService {
                 else e.deadline = after(kStepDeadlineMs);
             }
         }
+        if (kPairedPolling && !published && engine[0].started && engine[1].started) publishFirst();
         armTick();
     }
     static void inboxFired(OSObject *owner, IOInterruptEventSource *, int) {
@@ -420,7 +496,10 @@ class ShengBacklight : public IOService {
         if (request >> 63) {native_backlight_request[3] = native_backlight_request[3] + 1; self->beginFade((uint32_t)(request >> 16) & 0xffff, (uint32_t)request & 0xffff);}
     }
     static void tickFired(OSObject *owner, IOTimerEventSource *) {
-        if (ShengBacklight *self = static_cast<ShengBacklight *>(owner)) self->service();
+        if (ShengBacklight *self = static_cast<ShengBacklight *>(owner)) {
+            self->scheduled = 0;
+            self->service();
+        }
     }
     // The lid changed (sheng_backlight_lid): the level now shown is written again through the lid, dark or back to it.
     static void lidFired(OSObject *owner, IOTimerEventSource *) {
@@ -569,7 +648,7 @@ class ShengBacklight : public IOService {
         return kIOReturnSuccess;
     }
 #endif
-    void setLevel(uint32_t value) {
+    void setLevel(uint32_t value, bool fadeStepOnly = false) {
         const uint32_t scaled = sheng_backlight_lpm_scale(value, sheng_power_read_mode());
         const bool dark = lid_backlight_dark(
                               __atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) != 0,
@@ -580,6 +659,7 @@ class ShengBacklight : public IOService {
                               __atomic_load_n(&gDisplayOn, __ATOMIC_ACQUIRE) == 0);
         target = lid_backlight_level(scaled, dark);
         for (Engine &e : engine) {
+            if (kPairedPolling && (fadeStepOnly || !e.writeFailed)) continue;
             e.writeRetries = 0;
             if (e.writeFailed) {e.written = -1; e.writeFailed = false;}
         }
@@ -593,12 +673,17 @@ class ShengBacklight : public IOService {
         uint32_t next = self->to;
         if (elapsed < self->period)
             next = (uint32_t)((int64_t)self->from + ((int64_t)self->to - (int64_t)self->from) * (int64_t)elapsed / (int64_t)self->period);
-        if (next != self->level) {self->setLevel(next); self->level = next;}
+        if (next != self->level) {self->setLevel(next, true); self->level = next;}
         if (next != self->to) sender->setTimeoutMS(kStepMs);
     }
     // On the work loop: a fade from the level now shown to goal.
     void beginFade(uint32_t goal, uint32_t milliseconds) {
         fade->cancelTimeout();
+        if (kPairedPolling) {
+            // An explicit request may retry a parked engine, even at the same level.
+            for (Engine &e : engine) if (e.writeFailed) {e.writeFailed = false; e.writeRetries = 0;}
+            if (goal == level) setLevel(level);
+        }
         from = level;
         to = goal;
         start = now();
@@ -611,7 +696,7 @@ class ShengBacklight : public IOService {
         self->kick(0); self->kick(1);
         if (!self->published && self->engine[0].started && self->engine[1].started) self->publishFirst();
         self->armTick();
-        self->attachTimer->setTimeoutMS(1);
+        if (!kPairedPolling) self->attachTimer->setTimeoutMS(1);
         return kIOReturnSuccess;
     }
     void publish(uint32_t value) {
@@ -754,7 +839,9 @@ class ShengBacklight : public IOService {
         registerService();
         native_backlight_stats[0] = impersonated ? 4 : 3;
         // A lid closed (or Low Power Mode active) before the service was up: apply immediately while keeping level intact.
-        if (__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) || sheng_power_read_mode() == SHENG_PM_LOW_POWER) setLevel(level);
+        const bool mismatch = kPairedPolling && engine[0].written >= 0 && engine[1].written >= 0 &&
+                              engine[0].written != engine[1].written;
+        if (mismatch || __atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) || sheng_power_read_mode() == SHENG_PM_LOW_POWER) setLevel(level);
     }
 public:
     bool startBacklight(const bool usable[2]) {
@@ -778,12 +865,15 @@ public:
         if (!loop || !fade || !tick || !attachTimer || !inbox || !request || !lid || !wake) return false;
         if (loop->addEventSource(fade) || loop->addEventSource(tick) || loop->addEventSource(attachTimer) || loop->addEventSource(inbox) ||
             loop->addEventSource(request) || loop->addEventSource(lid) || loop->addEventSource(wake)) return false;
-        gLidTimer = lid;
-        gWakeTimer = wake;
+        if (!kPairedPolling) {
+            gLidTimer = lid;
+            gWakeTimer = wake;
+        }
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (!registerSleepWakeInterest(&sleepWake, nullptr, nullptr)) IOLog("sheng backlight: no sleep/wake interest\n");
 #endif
-        uint32_t blEnArg = 1;
+        // K2 on iPadOS 27 used the brightness registers alone. BL_EN remains opt-in.
+        uint32_t blEnArg = kPairedPolling ? 0u : 1u;
         PE_parse_boot_argn("backlight-bl-en", &blEnArg, sizeof blEnArg);
         blEnGate = (blEnArg != 0);
         native_backlight_bl_en[0] = blEnGate ? 1u : 0u;
@@ -801,7 +891,12 @@ public:
             engine[i].written = -1;
             if (!engine[i].usable) native_backlight_stats[3 + i] = -1;
         }
-        if (!engine[0].usable && !engine[1].usable) return false;
+        if (kPairedPolling) {
+            // Publish the wake timers only after both engines are ready.
+            if (!engine[0].usable || !engine[1].usable) return false;
+            gLidTimer = lid;
+            gWakeTimer = wake;
+        } else if (!engine[0].usable && !engine[1].usable) return false;
         gInbox = inbox;
         __atomic_store_n(&gBacklightInstance, this, __ATOMIC_RELEASE);
         native_backlight_stats[0] = 2;

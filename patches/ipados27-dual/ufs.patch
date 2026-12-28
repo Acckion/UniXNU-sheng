@@ -1,0 +1,238 @@
+--- a/drivers/ShengUfs/RootLayout.h
++++ b/drivers/ShengUfs/RootLayout.h
+@@ -1,10 +1,11 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+ #pragma once
++#include "ShengDualLayout.h"
+ // Shared production parser. Requires hostRead4k, SHA256, diagnostics and C memory primitives.
+ // ---- LUN 0 GPT and the root-image manifest -------------------------------------------------
+ struct RootWindow {
+   char name[32];
+-  uint64_t offset;   // bytes from the start of the userdata partition
++  uint64_t offset;   // bytes from the start of the darwin partition
+   uint64_t size;     // bytes
+   uint8_t sha256[32];
+ };
+@@ -56,7 +57,7 @@
+   return used != 0;
+ }
+
+-// Find the partition named "userdata" in LUN 0's primary GPT (4096-byte sectors), then read the
++// Find the partition named "darwin" in LUN 0's primary GPT (4096-byte sectors), then read the
+ // manifest at its first block. Read-only. Returns false only if the GPT itself is unusable.
+ static bool findRootLayout (RootLayout *layout, const char **why)
+ {
+@@ -105,7 +106,7 @@
+     *why = "GPT entries CRC";
+     return false;
+   }
+-  static const char wanted[] = "userdata";
++  static const char wanted[] = "darwin";
+   bool found = false;
+   for (uint32_t index = 0; index < count; index++) {
+     const uint8_t *entry = gScratch + index * 128;
+@@ -130,8 +131,26 @@
+       }
+     }
+     if (match) {
++      // An embedded NUL followed by extra UTF-16 data is not the exact label.
++      for (unsigned c = sizeof (wanted); c < 36; ++c) {
++        if (entry[56 + 2 * c] || entry[57 + 2 * c]) {
++          *why = "darwin label padding";
++          return false;
++        }
++      }
++      if (!rootEntryUsed (entry + 16)) {
++        *why = "darwin missing unique ID";
++        return false;
++      }
++      for (uint32_t j = 0; j < count; ++j) {
++        const uint8_t *other = gScratch + j * 128;
++        if (j != index && rootEntryUsed (other) && !memcmp (entry + 16, other + 16, 16)) {
++          *why = "darwin duplicate unique ID";
++          return false;
++        }
++      }
+       if (found) {
+-        *why = "duplicate userdata partition";
++        *why = "duplicate darwin partition";
+         return false;
+       }
+       layout->userdataFirst = le64 (entry + 32);
+@@ -140,7 +159,12 @@
+     }
+   }
+   if (!found || layout->userdataLast < layout->userdataFirst) {
+-    *why = "no userdata partition";
++    *why = "no darwin partition";
++    return false;
++  }
++  // Check the split before issuing any read outside the GPT.
++  if (!ShengDual::matches (layout->userdataFirst, layout->userdataLast)) {
++    *why = "darwin split mismatch";
+     return false;
+   }
+   gRootDiagnostic.first = layout->userdataFirst;
+@@ -148,7 +172,7 @@
+   gRootDiagnostic.stage = "root manifest";
+   // First block of the partition: manifest if the root image was flashed, ext4 otherwise.
+   if (hostRead4k (0, layout->userdataFirst, 1, gScratch) != kIOReturnSuccess) {
+-    *why = "userdata first block read";
++    *why = "darwin first block read";
+     return false;
+   }
+   layout->magic0 = le32 (gScratch);
+--- a/drivers/ShengUfs/RootCommands.h
++++ b/drivers/ShengUfs/RootCommands.h
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
++#include "ShengDualLayout.h"
+ // Shared production command path. Included inside the root transport namespace.
+ // The host harness replaces only MMIO, DMA synchronization, clock and lock primitives.
+ // One command slot (RootTransportLayout.h): its request list entry, command descriptor and data area.
+@@ -647,13 +648,14 @@
+
+ // ---- Persistent store and log windows ------------------------------------------------------------------------------
+ // The only place this driver writes. At most two windows of 4096-byte LBAs on LUN 0 (the Data store and the diagnostic log),
+-// each opened once by its integration after it has proved that the window lies inside the userdata partition and clear of the
++// each opened once by its integration after it has proved that the window lies inside the darwin partition and clear of the
+ // root image; every write is checked against them again here, so nothing outside them can be written even if a caller is wrong.
+ static bool gStoreOpen = false, gLogOpen = false;
+ static uint64_t gStoreFirst = 0, gStoreBlocks = 0, gLogFirst = 0, gLogBlocks = 0;
+
+ static bool hostLogOpen (uint64_t first, uint64_t blocks)
+ {
++  if (!ShengDual::canOpenLog (first, blocks)) return false;
+   if (gLogOpen || !blocks || first > 0xffffffffULL || blocks > 0xffffffffULL - first) return false;
+   if (gStoreOpen && first < gStoreFirst + gStoreBlocks && gStoreFirst < first + blocks) return false;
+   gLogFirst = first;
+@@ -670,6 +672,7 @@
+
+ static bool hostStoreOpen (uint64_t first, uint64_t blocks)
+ {
++  if (!ShengDual::canOpenStore (first, blocks)) return false;
+   if (gStoreOpen || !blocks || first > 0xffffffffULL || blocks > 0xffffffffULL - first) return false;
+   if (gLogOpen && first < gLogFirst + gLogBlocks && gLogFirst < first + blocks) return false;
+   gStoreFirst = first;
+--- a/drivers/ShengUfs/NativeUfs.cpp
++++ b/drivers/ShengUfs/NativeUfs.cpp
+@@ -1898,7 +1898,7 @@
+
+ // ---- Persistent Data store window (data-persist) ----------------------------------------------------------
+ // The only part of this driver that ever writes. The consumer (NativeRamBlock's overlay) asks for a window of the given
+-// size at the END of the userdata partition. Mode 1 (boot argument data-persist=1) only reads: it proves the window and
++// size at the END of the darwin partition. Mode 1 (boot argument data-persist=1) only reads: it proves the window and
+ // lets the consumer inspect its header. Mode 2 additionally opens the write window. A window is refused unless it lies inside
+ // the partition, clear of the flashed root image plus a 4 MiB guard, and is at most a quarter of the partition.
+ namespace {
+@@ -1909,13 +1909,13 @@
+ };
+ StoreGeometry gStoreGeometry;
+ uint64_t gStoreRegionFirst, gStoreRegionBlocks;
+-// The diagnostic log (log=1): always the last 32 MiB of userdata, so the Data store's place does not depend on logging.
++// The diagnostic log (log=1): always the last 32 MiB of darwin, so the Data store's place does not depend on logging.
+ constexpr uint64_t kLogReserveBlocks = 8192;
+ // The log's export region: the 256 MiB just below the log window (the render server's pipeline caches, kits/sheng BootLog.c). It is
+ // part of the log's write window, so the store ends below both.
+ constexpr uint64_t kExportBlocks = 65536;
+ uint64_t gLogRegionFirst, gLogRegionBlocks;
+-// The reserve at the end of userdata that the Data store stays clear of: the log and its export region sit inside it (log=1), the rest
++// The reserve at the end of darwin that the Data store stays clear of: the log and its export region sit inside it (log=1), the rest
+ // is unused. log-reserve=<MiB>, default 1024; 0 gives all the room to Data and is only accepted with the log off. The store's place
+ // depends on it, so an image keeps one value for its whole life (a different value moves the store: the old one is read as blank).
+ constexpr uint32_t kDefaultReserveMiB = 1024;
+@@ -2313,7 +2313,7 @@
+ }
+
+ // ---- Diagnostic log window (log=1) --------------------------------------------------------------------------
+-// The board's log writer (kits/sheng BootLog.c) gets the last kLogReserveBlocks of userdata and the kExportBlocks below them, refused
++// The board's log writer (kits/sheng BootLog.c) gets the last kLogReserveBlocks of darwin and the kExportBlocks below them, refused
+ // unless the partition holds them clear of the flashed root image plus a 4 MiB guard. Off without the boot argument.
+ static unsigned logMode (void)
+ {
+@@ -2519,7 +2519,7 @@
+   char *getVendorString () override { return const_cast<char *> ("Native"); }
+   char *getProductString () override { return label; }
+   char *getRevisionString () override { return const_cast<char *> ("1.0"); }
+-  char *getAdditionalDeviceInfoString () override { return const_cast<char *> ("UFS LUN 0 userdata window, read-only"); }
++  char *getAdditionalDeviceInfoString () override { return const_cast<char *> ("UFS LUN 0 darwin window, read-only"); }
+   IOReturn reportBlockSize (UInt64 *value) override { *value = 512; return kIOReturnSuccess; }
+   IOReturn reportEjectability (bool *value) override { *value = false; return kIOReturnSuccess; }
+   IOReturn reportMaxValidBlock (UInt64 *value) override { *value = bytes / 512 - 1; return kIOReturnSuccess; }
+@@ -3422,7 +3422,7 @@
+     adoptAndRead (probe);
+   }
+   if (probe == 10) {
+-    // Read-only check before anything is flashed: LUN 0 GPT -> "userdata" -> its first block.
++    // Read-only check before anything is flashed: LUN 0 GPT -> "darwin" -> its first block.
+     const char *why = "";
+     if (!hostBringUp (&why)) {
+       panic ("NATIVE_UFS root check: bring-up failed: %s", why);
+@@ -3432,7 +3432,7 @@
+       panic ("NATIVE_UFS root check: %s", why);
+     }
+     panic ("NATIVE_UFS root check\n"
+-           "userdata first=%llx last=%llx\n"
++           "darwin first=%llx last=%llx\n"
+            "block0 magic %08x %08x ext4magic=%04x ext4blocks=%u\n"
+            "manifest status=%u windows=%u",
+            layout->userdataFirst, layout->userdataLast, layout->magic0, layout->magic1,
+@@ -3460,7 +3460,7 @@
+       }
+     }
+     panic ("NATIVE_UFS root windows\n"
+-           "userdata first=%llx last=%llx manifest status=%u windows=%u\n"
++           "darwin first=%llx last=%llx manifest status=%u windows=%u\n"
+            "w0 %s off=%llx size=%llx gpt=%08x %08x read=%u\n"
+            "w1 %s off=%llx size=%llx gpt=%08x %08x read=%u\n"
+            "w0 sha %08x %08x %08x %08x\n"
+@@ -3532,7 +3532,7 @@
+   native_ufs_root_step = 3;
+   if (layout->manifestStatus != 0) {
+     rootDiagnosticFailure ("root manifest rejected");
+-    IOLog ("NativeUfs: no valid root manifest in userdata (status %u, magic %08x %08x)\n",
++    IOLog ("NativeUfs: no valid root manifest in darwin (status %u, magic %08x %08x)\n",
+            layout->manifestStatus, layout->magic0, layout->magic1);
+     IOFree (layout, sizeof (RootLayout));
+     return false;
+--- a/package/SourceStorage.cpp
++++ b/package/SourceStorage.cpp
+@@ -11,6 +11,7 @@
+ #include <IOKit/IOLib.h>
+ #include <kern/thread.h>
+ #include "BootTime.h"
++#include "ShengDualLayout.h"
+
+ extern kmod_info_t g_kernel_kmod_info;
+ extern "C" void source_storage_base_init(void) __asm__("__GLOBAL__sub_I_IOBlockStorageDevice.cpp");
+@@ -77,7 +78,7 @@
+
+ // ---- UFS benchmark (ufs-bench=1) ---------------------------------------------------------------------------------------
+ // The same tests as the Linux reader's ufsbench (fixed-seed xorshift per test and worker, so both read the same LBAs): random reads of
+-// 4 KiB to 1 MiB at queue depth 1, 8 and 32, then sequential reads, inside the flashed root image of userdata (from 1 MiB, 14304 MiB),
++// 4 KiB to 1 MiB at queue depth 1, 8 and 32, then sequential reads, inside the flashed root image of darwin (from 1 MiB, 14304 MiB),
+ // through the driver's partition read path (native_ufs_part_read: 128 KiB commands from the slot pool). Queue depth N = N kernel threads
+ // with one read each. It runs before the boot goes on, prints one line per test into the message buffer, reads the UniPro link
+ // attributes, waits for two log rounds to put it on UFS and then restarts into fastboot. Nothing is written.
+@@ -170,7 +171,11 @@
+   if (!&native_ufs_part_find || !&native_ufs_part_read) { printf("ufsbench: driver exports missing\n"); return; }
+   for (unsigned waited = 0; waited < 300 && !boot_log_rounds; ++waited) IOSleep(100);   // the log writer is running
+   uint32_t lun = 0; uint64_t part = 0, partBlocks = 0;
+-  if (!native_ufs_part_find("userdata", &lun, &part, &partBlocks)) { printf("ufsbench: no userdata\n"); return; }
++  if (!native_ufs_part_find("darwin", &lun, &part, &partBlocks) || lun != 0 ||
++      part != ShengDual::first || partBlocks != ShengDual::end - ShengDual::first) {
++    printf("ufsbench: darwin split mismatch\n");
++    return;
++  }
+   uint8_t *probe = static_cast<uint8_t *>(IOMallocAligned(4096, 4096));
+   if (!probe) return;
+   if (&native_ufs_dme_get) {
+@@ -185,7 +190,7 @@
+     }
+   }
+   const uint64_t first = part + (1ULL << 20) / 4096, blocks = (14304ULL << 20) / 4096;
+-  printf("ufsbench userdata lun=%u first=%llu blocks=%llu region=%llu+%llu\n", lun, (unsigned long long)part,
++  printf("ufsbench darwin lun=%u first=%llu blocks=%llu region=%llu+%llu\n", lun, (unsigned long long)part,
+          (unsigned long long)partBlocks, (unsigned long long)first, (unsigned long long)blocks);
+   BenchWorker *workers = static_cast<BenchWorker *>(IOMallocZero(sizeof(BenchWorker) * 32));
+   if (!workers) { printf("ufsbench: no memory\n"); return; }
