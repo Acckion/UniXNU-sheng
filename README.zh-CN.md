@@ -2,7 +2,9 @@
 
 [English](README.md)
 
-**R12** 只调整[一项开机服务](docs/r1-build.md#r12-usb-comparison)，用于验证 USB 是否能恢复。此版不提供 A2 媒体服务。菜单仍在 5 秒后启动 iPadOS，按音量加再短按电源可进入 Android。
+**R13** 加入[蓝牙并行搜索调度、环境光调光、USB-C 显示器检测和带唤醒保护的待机](docs/r1-build.md#r13-hardware-checks)。此版尚不输出外屏画面，休眠时启动核心保持供电。倒计时 5 秒后仍进 iPadOS。
+
+**R12** 已实测 USB 识别和沿用原信任重连，AirPods 在配对模式下可连接。通过 USB 请求重启时曾卡住一次。[服务策略](docs/r1-build.md#r12-usb-comparison) 继续停用当前不支持的 A2 服务。在菜单按音量加再短按电源可进 Android。
 
 **R10** 实机短按熄屏、亮屏稳定，音量条和实体音量键恢复，响度偏低。拔插后 Mac 仍看不到 iPad。Wi-Fi 开机可自动连接，出现过短时扫描失败。
 

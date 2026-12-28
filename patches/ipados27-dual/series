@@ -31,3 +31,4 @@ fuxi-window-memory-excluded-ranges.patch
 fuxi-kernel-timebase.patch
 sheng-display-only.patch
 sheng-job-visibility.patch
+sheng-tablet-sleep.patch

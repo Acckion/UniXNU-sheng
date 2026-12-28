@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// sheng's wake sources for macOS platform sleep (boot-arg platform-sleep=1), given to ArmCpu (drivers/ArmCpu, armcpu_sleep_register),
+// sheng's wake sources for platform sleep (boot-arg platform-sleep=1), given to ArmCpu (drivers/ArmCpu, armcpu_sleep_register),
 // which calls them on the boot core with interrupts masked while the other cores are off: the lid (TLMM GPIO 171 on the TLMM summary
 // interrupt) and the power key (ButtonProbe.cpp, sheng_buttons_sleep_check). The logic is ShengSleep.h's.
 // - prepare: saves the 210 pins' INTR_CFG, turns every enable off but the lid's (level high when the lid was closed as the sleep began).
@@ -16,7 +16,19 @@
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_TABLET_SLEEP 1
+#else
+#define SHENG_TABLET_SLEEP 0
+#endif
+#if SHENG_TABLET_SLEEP || (defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
+#define SHENG_PM_INTEREST 1
+#else
+#define SHENG_PM_INTEREST 0
+#endif
+#if SHENG_PM_INTEREST
 #include <IOKit/pwr_mgt/RootDomain.h>
 #endif
 extern "C" {
@@ -70,6 +82,17 @@ extern "C" {extern volatile int32_t native_keyboard_stats[17] __attribute__((wea
 // while asleep, [5] last registration answer, [6] will-sleep notifications, [7] has-powered-on notifications
 extern "C" {
 volatile int32_t sheng_sleep_stats[8];
+#if SHENG_TABLET_SLEEP
+// Published by the ipados27-dual root-domain patch. No board registration means no sleep.
+extern bool (*volatile sheng_tablet_sleep_ready)(void);
+extern volatile uint32_t native_legacy_panel_off;
+extern volatile uint32_t native_usb_stats[54];
+bool qcom_ucsi_connection(uint32_t *, uint32_t *);
+bool sheng_buttons_sleep_ready(void);
+void sheng_audio_sleep_resume(void);
+void sheng_bt_sleep_resume(void);
+volatile uint32_t sheng_tablet_sleep_block;
+#endif
 // 1 between kIOMessageSystemWillSleep and kIOMessageSystemHasPoweredOn/WillNotSleep so board governor threads quiesce MMIO/RPMh/HFI.
 volatile uint32_t sheng_system_sleeping;
 }
@@ -77,13 +100,13 @@ volatile uint32_t sheng_system_sleeping;
 namespace {
 // Strictly PM-owned sleep generation counter (monotonic non-zero) and packed 64-bit atomic state
 // combining active_sleep_gen (upper 32, 0 while awake) with pending_intent_gen (lower 32).
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_PM_INTEREST
 volatile uint32_t gSleepGenSeq;
 #endif
 volatile uint64_t gSleepGenState;
 volatile uint32_t gLidLatestClosed;
 
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_PM_INTEREST
 uint32_t nextSleepGen() {
     uint32_t prev = __atomic_load_n(&gSleepGenSeq, __ATOMIC_ACQUIRE);
     for (;;) {
@@ -118,7 +141,7 @@ extern "C" void sheng_sleep_note_lid_state(bool closed) {
 
 namespace {
 constexpr uint32_t kIo = 0x4, kIntrCfg = 0x8, kIntrStatus = 0xc;
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_PM_INTEREST
 constexpr IOOptionBits kWakeEventSource = 0x1;   // kIOPMWakeEventSource (IOPMPrivate.h)
 #endif
 
@@ -191,23 +214,69 @@ void tick() {
 
 const armcpu_sleep_board gBoard = {prepare, shouldWake, restore, kWakeSpis, sizeof kWakeSpis / sizeof kWakeSpis[0], tick, 10};
 
+#if !SHENG_TABLET_SLEEP
 // ArmCpu's deep wait (platform-sleep-psci): the tick above is the watchdog ping, so the watchdog goes off for the sleep instead.
 int tickSuspend() {return boot_reset_watchdog_sleep_suspend ? boot_reset_watchdog_sleep_suspend() : -1;}
 void tickResume() {if (boot_reset_watchdog_sleep_resume) boot_reset_watchdog_sleep_resume();}
+#endif
 
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if SHENG_PM_INTEREST
 // The wake sources a sleep can count on: the keyboard probe past its interrupt step (stage 5 and on) holds the TLMM summary, the
 // buttons armed (stage 3) hold the SPMI line.
 bool lidArmed() {return &native_keyboard_stats && native_keyboard_stats[0] >= 5;}
 bool powerArmed() {return &native_buttons_stats && native_buttons_stats[0] == 3 && sheng_buttons_sleep_check;}
+#if SHENG_TABLET_SLEEP
+// Called from the root domain. Use only cached state, never touch device registers or wait.
+// The host cable may carry diagnostics or storage. Leave it powered even when the panel blanks.
+unsigned gTabletUsb;
+uint32_t gSleepStartEntries;
+enum TabletSleepBlock : uint32_t {
+    SleepAllowed, SleepNoPowerKey, SleepKeyBusy, SleepPanelOn, SleepUsbUnknown, SleepUsbActive, SleepUnsafePsci, SleepWakeFault
+};
+uint32_t tabletSleepBlock() {
+    // A wake-after deadline is a safety net for bring-up. Do not cycle on the timer or
+    // re-enter after an unarmed wait, IRQ storm, or secondary-core failure this boot.
+    const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
+    if (st.cpu_off_failures || st.unarmed || st.masked ||
+        (st.entries && st.last_reason != SHENG_SLEEP_ARMCPU_SOURCE)) return SleepWakeFault;
+    if (!powerArmed()) return SleepNoPowerKey;
+    if (!sheng_buttons_sleep_ready()) return SleepKeyBusy;
+    if (!__atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE)) return SleepPanelOn;
+    if (armcpu_sleep_psci_control(0, 0) != 0) return SleepUnsafePsci;
+    if (gTabletUsb) {
+        uint32_t generation = 0, status = 0;
+        if (!qcom_ucsi_connection(&generation, &status)) return SleepUsbUnknown;
+        // QcomUcsi.h: bit 19 reports a partner. QcomDwc3.cpp: applied and requested roles in bits 0..15.
+        const uint32_t roles = __atomic_load_n(&native_usb_stats[44], __ATOMIC_ACQUIRE);
+        if ((status & (1u << 19)) || (roles & 0xffffu)) return SleepUsbActive;
+    }
+    return SleepAllowed;
+}
+bool tabletSleepReady() {
+    const uint32_t blocked = tabletSleepBlock();
+    __atomic_store_n(&sheng_tablet_sleep_block, blocked, __ATOMIC_RELEASE);
+    return blocked == SleepAllowed;
+}
+void resumeTabletWorkers() {
+    // The macOS driver notifiers are absent on the tablet. Pair each quiesce on abort and on wake.
+    sheng_audio_sleep_resume();
+    sheng_bt_sleep_resume();
+}
+#endif
 uint64_t counterMs(uint64_t ticks) {
     uint64_t hz;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
-    return hz ? ticks / (hz / 1000) : 0;
+    return hz >= 1000 ? ticks / (hz / 1000) : 0;
 }
 
 IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_size_t) {
     IOPMrootDomain *root = IOService::getPMRootDomain();
+#if SHENG_TABLET_SLEEP
+    const bool pending = sheng_sleep_state_active(__atomic_load_n(&gSleepGenState, __ATOMIC_ACQUIRE)) != 0u;
+    if ((message == kIOMessageSystemWillSleep && pending) ||
+        (!pending && (message == kIOMessageSystemWillNotSleep || message == kIOMessageSystemWillPowerOn ||
+                      message == kIOMessageSystemHasPoweredOn))) return kIOReturnSuccess;
+#endif
     switch (message) {
     case kIOMessageSystemWillSleep: {
         const uint32_t sleepGen = nextSleepGen();
@@ -228,11 +297,19 @@ IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_si
                                                   __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
             }
         }
+#if SHENG_TABLET_SLEEP
+        gSleepStartEntries = armcpu_sleep_stats.entries;
+        // B1 already blanked the compositor. Keep its saved level dark until a real post-wake frame.
+        if (sheng_backlight_reconcile_wake) sheng_backlight_reconcile_wake(sheng_display_standby_wake_gen());
+#endif
         if (sheng_audio_sleep_quiesce) sheng_audio_sleep_quiesce();
         if (sheng_bt_sleep_quiesce) sheng_bt_sleep_quiesce();
         if (sheng_gpu_sleep_quiesce) sheng_gpu_sleep_quiesce();
         if (sheng_cpufreq_sleep_quiesce) sheng_cpufreq_sleep_quiesce();
+#if !SHENG_TABLET_SLEEP
+        // On the tablet AWDL is already gated by panel and radio state. Its macOS wake notifier is absent.
         if (sheng_wifi_awdl_sleep_quiesce) sheng_wifi_awdl_sleep_quiesce();
+#endif
         if (sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(1);
         if (sheng_dp_sleep_quiesce) sheng_dp_sleep_quiesce();
         sheng_display_standby_sleep_quiesce_gen(sleepGen);
@@ -253,6 +330,9 @@ IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_si
         if (sheng_backlight_reconcile_wake) sheng_backlight_reconcile_wake(wakeGen);
         if (sheng_dp_sleep_wake) sheng_dp_sleep_wake();
         if (sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(0);
+#if SHENG_TABLET_SLEEP
+        resumeTabletWorkers();
+#endif
         // Resample live lid and WakeOnClamshell policy immediately before requesting user activity.
         const bool lidNowClosed = gTlmm ? (lidClosed() != 0) : (__atomic_load_n(&gLidLatestClosed, __ATOMIC_ACQUIRE) != 0u);
         const bool wakeOnLid = sheng_power_bit_enabled(SHENG_PM_BIT_WAKE_ON_CLAMSHELL);
@@ -278,6 +358,9 @@ IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_si
         if (sheng_backlight_reconcile_wake) sheng_backlight_reconcile_wake(wakeGen);
         if (sheng_dp_sleep_wake) sheng_dp_sleep_wake();
         if (sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(0);
+#if SHENG_TABLET_SLEEP
+        resumeTabletWorkers();
+#endif
         // Resample live lid and WakeOnClamshell policy immediately before requesting user activity (zero logging between).
         const bool lidNowClosed = gTlmm ? (lidClosed() != 0) : (__atomic_load_n(&gLidLatestClosed, __ATOMIC_ACQUIRE) != 0u);
         const bool wakeOnLid = sheng_power_bit_enabled(SHENG_PM_BIT_WAKE_ON_CLAMSHELL);
@@ -287,6 +370,12 @@ IOReturn sleepWake(void *, void *, natural_t message, IOService *, void *, vm_si
         }
         const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
         sheng_sleep_stats[7] = sheng_sleep_stats[7] + 1;
+#if SHENG_TABLET_SLEEP
+        if (st.entries == gSleepStartEntries) {
+            IOLog("sheng sleep: resumed before CPU wait, sleeps %u, unarmed %u\n", st.entries, st.unarmed);
+            break;
+        }
+#endif
         // asleep_ticks are counter ticks (CNTFRQ), not the Mach timebase.
         IOLog("sheng sleep: woke by %s (intid %u) after %llu ms; sleeps %u, spurious %u, masked %u, ticks %u, unarmed %u, cpu_off failures "
               "%u, phase %u (gen=%u intent=%d)\n", sheng_sleep_woke_by(st.last_reason, gSource), st.last_intid, counterMs(st.asleep_ticks),
@@ -311,24 +400,71 @@ void sleepThread(void *, wait_result_t) {
     }
     sheng_sleep_stats[5] = rc;
     if (rc) {sheng_sleep_stats[0] = -3; IOLog("sheng sleep: ArmCpu refused the wake sources (%d)\n", rc); return;}
+#if SHENG_TABLET_SLEEP
+    // Keep the watchdog tick and the boot CPU in WFI. A bounded virtual timer is independent
+    // of the optional cover and backs up the PMIC key. Refuse any boot-core power-down state.
+    unsigned deadline = 0;
+    PE_parse_boot_argn("platform-sleep-wake-after", &deadline, sizeof deadline);
+    PE_parse_boot_argn("usb", &gTabletUsb, sizeof gTabletUsb);
+    if (!deadline || deadline > 60 || !boot_reset_watchdog_ping || !&armcpu_sleep_stats ||
+        !armcpu_sleep_psci_control || armcpu_sleep_psci_control(0, 0) != 0) {
+        sheng_sleep_stats[0] = -6;
+        IOLog("sheng sleep: need WFI, watchdog and wake-after=1..60s\n");
+        return;
+    }
+#else
     if (armcpu_sleep_register_deep) (void)armcpu_sleep_register_deep(tickSuspend, tickResume);
     // Default platform-sleep PSCI deep wait to core-level 0x40000004 (cluster collapse 0x41000044 resets to fastboot on lid wake).
     uint32_t psciArg = 0;
     if (!PE_parse_boot_argn("platform-sleep-psci", &psciArg, sizeof psciArg) && armcpu_sleep_psci_control)
         (void)armcpu_sleep_psci_control(1, 0x40000004u);
-#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#endif
+#if SHENG_PM_INTEREST
     IONotifier *notifier = nullptr;
     for (unsigned tries = 0; tries <= 240 && !notifier; ++tries) {
-        if (IOService::getPMRootDomain()) notifier = registerSleepWakeInterest(sleepWake, nullptr, nullptr);
+        if (IOService::getPMRootDomain()) {
+#if SHENG_TABLET_SLEEP
+            // IOPMrootDomain notifies general clients on graphics loss, before its final
+            // sleep checks. Kernel priority clients run after the last veto, at CPU sleep.
+            notifier = registerPrioritySleepWakeInterest(sleepWake, nullptr, nullptr);
+#else
+            notifier = registerSleepWakeInterest(sleepWake, nullptr, nullptr);
+#endif
+        }
         if (!notifier) IOSleep(250);
     }
     if (!notifier) {sheng_sleep_stats[0] = -4; IOLog("sheng sleep: no sleep/wake interest\n"); return;}
 #endif
     sheng_sleep_stats[0] = 2;
+#if SHENG_TABLET_SLEEP
+    __atomic_store_n(&sheng_tablet_sleep_ready, &tabletSleepReady, __ATOMIC_RELEASE);
+    IOLog("sheng sleep: tablet WFI, timer %us, watchdog %us\n", deadline, gBoard.tick_s);
+#endif
     IOLog("sheng sleep: wake sources lid (intid %u) and power (intid %u)%s\n", SHENG_SLEEP_LID_INTID, SHENG_SLEEP_POWER_INTID,
           sheng_buttons_sleep_check ? "" : ", power key check missing");
 }
 }  // namespace
+
+#if SHENG_TABLET_SLEEP
+// A cached observation only. Called on the backlight work loop after wake.
+// Do not touch the PM root, the bus or any device register here.
+extern "C" bool sheng_tablet_sleep_snapshot(uint32_t *out, unsigned words) {
+    if (!out || !&armcpu_sleep_stats) return false;
+    const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
+    const uint32_t row[] = {
+        1, (uint32_t)sheng_sleep_stats[0], (uint32_t)sheng_sleep_stats[1],
+        (uint32_t)sheng_sleep_stats[2], (uint32_t)sheng_sleep_stats[3],
+        (uint32_t)sheng_sleep_stats[6], (uint32_t)sheng_sleep_stats[7],
+        __atomic_load_n(&sheng_tablet_sleep_block, __ATOMIC_ACQUIRE),
+        st.phase, st.entries, st.last_intid, st.last_reason, st.unarmed,
+        st.masked, st.cpu_off_failures, st.ticks,
+        (uint32_t)st.asleep_ticks, (uint32_t)(st.asleep_ticks >> 32)
+    };
+    if (words != sizeof row / sizeof row[0]) return false;
+    for (unsigned i = 0; i < words; i++) out[i] = row[i];
+    return true;
+}
+#endif
 
 extern "C" void sheng_sleep_probe(void) {
     if (sheng_power_policy_probe) sheng_power_policy_probe();

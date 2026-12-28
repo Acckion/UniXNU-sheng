@@ -107,7 +107,12 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchd
 #if SHENG_IPADOS27_POLICY
     " thermal=1 thermal-ms=100 cpufreq-boost=1 cpufreq-boost-max-c=75"
     " gpu-ifpc=0 gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1"
+    // These are read through PE_parse_boot_argn in ArmCpu::start. Retain both
+    // R12 values here so the explicit device opt-ins fit the loader limit.
+    " armcpu-spi-ipi=1 armcpu-self-ipi=1"
     " armcpu-psci-idle=2 armcpu-edge=1 edge-pe-spill=1"
+    // Only platform-sleep=1 on the loader line opts in. Keep the boot CPU in WFI with a timer wake.
+    " platform-sleep-psci=0 platform-sleep-wake-after=15"
     " timebase-hz=24000000 vm_compression_limit=163840 jetsam-min-mb=256"
     " sheng-video=1"
 #endif

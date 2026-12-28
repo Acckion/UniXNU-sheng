@@ -260,7 +260,8 @@ def check_kernel(image, args):
                  b'sheng_governors_touch_started', b'sheng-input-wake', b'sheng_gpu_touch_started',
                  b'qcom_iris_encoder_start_input', b'qcom_dwc3_usb_host_attached',
                  b'wifi-net: event subscription', b'armcpu-psci-idle=2',
-                 b'gpu-ifpc=0', b'edge-pe-spill=1', b'sheng-batt-notify'):
+                 b'gpu-ifpc=0', b'edge-pe-spill=1', b'sheng-batt-notify',
+                 b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ', b' platform-sleep-psci=0 platform-sleep-wake-after=15 '):
         require(text in image, 'missing tablet policy ' + text.decode())
     check_mount_probe(image)
     for text in (b'/private/var/ngpu/appsync/', b'libunixnu_ios_auth_compat.dylib',
@@ -274,10 +275,12 @@ def check_kernel(image, args):
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
                 'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '0',
-                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r12'}
+                'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2', 'build-tag': 'dual-r13',
+                'als': '2', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
     forbidden = {'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
-                 'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag'}
+                 'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag', 'armcpu-spi-ipi',
+                 'armcpu-self-ipi', 'platform-sleep-psci', 'platform-sleep-wake-after', 'dp-uor', 'qsh-ro'}
     require(not forbidden.intersection(selected), 'unexpected boot override')
     return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected, job_visibility_probe=tablet.LABEL,
                 unavailable_media_job='com.apple.fairplayd.A2',

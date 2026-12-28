@@ -8,6 +8,11 @@
 #include <random>
 #include <utility>
 #include <vector>
+#include "ShengKeyPath.h"
+
+#if SHENG_TABLET_KEY_PATH
+extern "C" bool sheng_buttons_sleep_ready(void);
+#endif
 
 using event_t = volatile uint32_t *;
 using wait_result_t = int;
@@ -59,6 +64,9 @@ static void irq() {
     assert(level.us >= now);
     now = level.us;
     gEvents = gEvents + 1;
+#if SHENG_TABLET_KEY_PATH
+    assert(!sheng_buttons_sleep_ready()); // An IRQ invalidates the previous release.
+#endif
     if (variant == Swallow && nextInput == 1) gSwallowPower = 1;
     waiting = false;
 }
@@ -77,6 +85,9 @@ static void clear_wait(int, int) {waiting = false; alarmAt = 0;}
 struct End {};
 static void thread_block(void *) {
     assert(waiting);
+#if SHENG_TABLET_KEY_PATH
+    if (alarmAt || level.mask || !level.reliable) assert(!sheng_buttons_sleep_ready());
+#endif
     if (variant == Spurious && alarmAt && !injected && now + 1 < alarmAt) {
         waiting = false;
         injected = true;
@@ -131,6 +142,9 @@ static void run(const std::vector<Event> &events, const char *arg = "175", Mode 
 #endif
     assert(nextInput == inputs.size() && samples == inputs.size() + 1);
     assert(native_buttons_stats[3] == (int32_t)level.mask && native_buttons_stats[2] == (int)output.size());
+#if SHENG_TABLET_KEY_PATH
+    assert(sheng_buttons_sleep_ready() == (!level.mask && level.reliable && gSink && !gSwallowPower));
+#endif
     if (mode == Swallow) {assert(output.empty() && !alarms); return;}
     if (mode == Replace || mode == Detach) {assert(output.size() == 1 && output[0].second == 2); return;}
 
@@ -194,6 +208,7 @@ int main() {
     assert(notices == 2);
     canWake = false;
     puts("PASS power-only edge timing, immediate down, K2 release and bounded history");
+    puts("PASS platform sleep waits for K2 release, reliable idle and a current event");
     puts("PASS wake notice after physical release, suppress chords and unreliable edges");
 #else
     static_assert(!SHENG_IPADOS27_BUTTONS, "key path not active on iPadOS 27");

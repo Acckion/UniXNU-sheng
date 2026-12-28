@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,7 +86,7 @@ for marker in ('sheng_dp_probe', 'sheng_external_display_static_init', 'sheng_ex
     if marker not in ldp_src:
         raise SystemExit(f'FAIL: LegacyDisplayProbe.cpp missing {marker!r}')
 
-# Verify Phase 3 DPU 9.0, INTF_0 IRQ, ShengExternalDisplay, and SMMU 8-slot invariants.
+# Verify Phase 3 DPU 9.0, INTF_0 IRQ, ShengExternalDisplay, and SMMU slot ownership.
 for marker in (
     'SHENG_DPU_CTL1',
     'SHENG_DPU_DMA4',
@@ -184,9 +185,14 @@ for marker in (
 ):
     if marker not in ext_src:
         raise SystemExit(f'FAIL: ShengExternalDisplay.cpp missing {marker!r}')
-board_toml = (ROOT / 'board.toml').read_text()
-if '"dp=3"' not in board_toml:
+board = tomllib.loads((ROOT / 'board.toml').read_text())
+overrides = board['os_overrides']
+if 'dp=3' not in overrides['macos-27.3-26C5035r']['payload']['kernel_args']:
     raise SystemExit('FAIL: board.toml macOS kernel_args missing "dp=3"')
+ios_args = overrides['ipados-27.0.1-24A446']['payload'].get('kernel_args', board['payload']['kernel_args'])
+ios_dp = [a for a in ios_args if a.startswith('dp=')]
+if ios_dp not in ([], ['dp=0'], ['dp=1']) or 'dp-uor=1' in ios_args:
+    raise SystemExit('FAIL: iPadOS shipping defaults may probe DP only, without automatic DR_Swap')
 cancel_fn = ext_src[ext_src.index('bool cancelSwapsAfterTimeout()'):ext_src.index('IOReturn collectCompletionReports(')]
 if 'return false;' not in cancel_fn or 'return true;' in cancel_fn:
     raise SystemExit('FAIL: ShengExternalDisplay::cancelSwapsAfterTimeout() (macOS are_timings_enabled) must return false')
@@ -201,8 +207,16 @@ for marker in ('ShengExternalDisplay.cpp', '__ZTV20ShengExternalDisplay', '__GLO
 ufs_path = ROOT / 'drivers/ShengUfs/NativeUfs.cpp'
 if ufs_path.is_file():
     ufs_src = ufs_path.read_text()
-    if 'kDpuSlots = 8' not in ufs_src:
-        raise SystemExit('FAIL: ShengUfs NativeUfs.cpp missing kDpuSlots = 8')
+    if 'kDpuSlots = kDpuSmmuSlots' not in ufs_src or 'kDpuSlotBytes = kDpuSmmuSlotBytes' not in ufs_src:
+        raise SystemExit('FAIL: ShengUfs display mapping must use SmmuTakeover.h')
+    subprocess.run(['c++', '-std=c++17', '-fsyntax-only', '-x', 'c++', '-I', str(ufs_path.parent), '-'],
+                   input="""#include <cstdint>
+#include <cstddef>
+#include "SmmuTakeover.h"
+static_assert(kDpuSmmuSlots > 7, "external DP needs slots 4..7");
+static_assert(kDpuSmmuSlotBytes >= 8192 * 4096, "external DP needs 32 MiB per slot");
+static_assert(kDpuSmmuWritebackSlot > 7 && kDpuSmmuWritebackSlot < kDpuSmmuSlots, "writeback overlaps DP");
+""", text=True, check=True)
 
 bde_src = (PACKAGE / 'BootDiagExport.c').read_text()
 for marker in ('unixnu_dp_status', 'unixnu_dp_ctrl', 'd_dp_status[] BDE_DC', 'd_dp_ctrl[] BDE_DC'):

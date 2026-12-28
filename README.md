@@ -2,7 +2,9 @@
 
 [中文](README.zh-CN.md)
 
-**R12** tests a [single board service change](docs/r1-build.md#r12-usb-comparison) for USB startup. The A2 media service is unavailable. After five seconds the menu starts iPadOS. Press volume up and then power for Android.
+**R13** adds [Bluetooth discovery pacing, ambient brightness, USB-C display detection and guarded suspend](docs/r1-build.md#r13-hardware-checks). Display output and boot-core power collapse are outside this build. The menu still defaults to iPadOS after five seconds.
+
+**R12** restored USB enumeration and trusted reconnection in device testing. AirPods paired in pairing mode. One USB reboot stalled. [Board service policy](docs/r1-build.md#r12-usb-comparison) keeps A2 unavailable. Select Android with volume up and power.
 
 **R10** restored reliable short presses for sleep and wake, the volume slider and hardware volume buttons in testing. The speaker sounded quiet. After cable reconnection the host still saw no iPad. Wi-Fi joined at startup and showed intermittent scan errors.
 

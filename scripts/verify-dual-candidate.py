@@ -137,6 +137,23 @@ def compare_r11(before, after):
     compare_usb_control(before, after, 'dual-r11', 'dual-r12')
 
 
+def compare_r12(before, after):
+    # Only these two default-on IPI controls moved to the compiled policy.
+    # Keep all other arguments ordered and compare the runtime byte for byte.
+    original = ['armcpu-spi-ipi=1', 'armcpu-self-ipi=1']
+    features = ['als=2', 'dp=1', 'platform-sleep=1']
+    args = after['kernel_args'].split()
+    require(len(after['kernel_args'].encode('ascii')) <= 1000, 'R13 command line overflow')
+    require(args.count('smp=1') == 1, 'missing R13 SMP argument')
+    pos = args.index('smp=1') + 1
+    require(args[pos:pos + len(features)] == features, 'wrong R13 board opt-ins')
+    require(not any(a.split('=')[0] in ('platform-sleep-psci', 'platform-sleep-wake-after',
+                                      'dp-uor', 'qsh-ro', 'armcpu-spi-ipi', 'armcpu-self-ipi')
+                    for a in args), 'R13 board override')
+    args[pos:pos + len(features)] = original
+    compare_usb_control(before, dict(after, kernel_args=' '.join(args)), 'dual-r12', 'dual-r13')
+
+
 def compare_usb_control(before, after, prior, current):
     compare_tablet(before, after, prior, current, (
         'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
@@ -170,7 +187,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11") else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -314,6 +331,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r12', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='compare tablet sensors, display link and suspend against R12')
     p.add_argument('--reference-r11', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the single board job difference against R11')
@@ -400,6 +420,16 @@ def main():
                 all(t in actual[payload.KERNEL] for t in (
                     b'[usb exits] ld=', b'[usb net] step=', b'[usb svc] t=', b'IONetworkStackUserClient')),
                 'missing R11 service observations')
+        require({'_sheng_bt_scan_snapshot', '_sheng_bt_scan_enable', '_sheng_als_enabled',
+                 '_native_als_stats', '_sheng_dp_probe', '_sheng_tablet_sleep_ready',
+                 '_sheng_tablet_sleep_snapshot', '_sheng_sleep_probe', '_sheng_buttons_sleep_ready',
+                 '_sheng_audio_sleep_resume', '_sheng_bt_sleep_resume', '_sheng_tablet_sleep_block'} <= names,
+                'missing R13 board hooks in the EFI kernel')
+        require(all(t in actual[payload.KERNEL] for t in
+                    (b'ShengALS\0', b'ShengDiscovery\0', b'ShengSleep\0',
+                     b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ',
+                     b' platform-sleep-psci=0 platform-sleep-wake-after=15 ')),
+                'missing R13 sensor, discovery or PM policy')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -424,16 +454,27 @@ def main():
         control = None
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
                 == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
-                == bool(a.reference_r10) == bool(a.reference_r11), 'provide all controls for a paired R12')
+                == bool(a.reference_r10) == bool(a.reference_r11)
+                == bool(a.reference_r12), 'provide all controls for a paired R13')
         if a.reference_r4:
             addon = actual[payload.KERNEL + '.gpuaddon']
+            r12_meta, r12_tree, control12 = verify_usb_control(
+                a, meta, w / 'control12', new, addon, a.reference_r12, 'R12', compare_r12)
+            r12_kernel = subprocess.check_output(
+                ['mtype', '-i', w / 'control12/verify.fat', '::/' + payload.KERNEL])
+            require(hashlib.sha256(r12_kernel).hexdigest() == r12_meta['firmware_files'][payload.KERNEL],
+                    'R12 control kernel mismatch')
+            control12.update(ipi_defaults='both-on', loader_opt_ins=['als=2', 'dp=1', 'platform-sleep=1'],
+                             platform_sleep='WFI-test', external_display='link-probe', services_changed=[])
             r11_meta, r11_tree, control11 = verify_usb_control(
-                a, meta, w / 'control11', new, addon, a.reference_r11, 'R11', compare_r11)
+                a, r12_meta, w / 'control11', r12_tree, addon, a.reference_r11, 'R11', compare_r11)
             prior_kernel = subprocess.check_output(
                 ['mtype', '-i', w / 'control11/verify.fat', '::/' + payload.KERNEL])
             require(hashlib.sha256(prior_kernel).hexdigest() == r11_meta['firmware_files'][payload.KERNEL],
                     'R11 control kernel mismatch')
+            check_usb_exclusions(prior_kernel, r12_kernel)
             check_usb_exclusions(prior_kernel, actual[payload.KERNEL])
+            del r12_kernel
             del prior_kernel
             r10_meta, r10_tree, control10 = verify_usb_control(
                 a, r11_meta, w / 'control10', r11_tree, addon, a.reference_r10, 'R10', compare_r10)
@@ -484,7 +525,9 @@ def main():
         summary['reference_r9i'] = control9
         summary['reference_r10'] = control10
         summary['reference_r11'] = control11
-        summary['new_unavailable_jobs'] = ['com.apple.fairplayd.A2']
+        summary['reference_r12'] = control12
+        summary['new_unavailable_jobs'] = []
+        summary['retained_board_exclusions_since_r12'] = ['com.apple.fairplayd.A2']
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

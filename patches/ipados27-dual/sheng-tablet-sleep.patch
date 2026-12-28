@@ -1,0 +1,39 @@
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -567,6 +567,11 @@
+ static uint32_t         gSleepDisabledFlag = 0;
+ #if defined(__arm64__)
+ extern "C" void (*arm64_platform_sleep_hook)(boolean_t boot_cpu); // osfmk/arm64/cpu.c (sheng board patch)
++// ArmCpu installs the CPU hook before the board can arm its wake sources.
++// Registration gates dark wake. Recheck the key, panel and cable at final sleep admission.
++extern "C" {
++__attribute__((used)) bool (*volatile sheng_tablet_sleep_ready)(void) = NULL;
++}
+ #endif
+ static uint32_t         gSwdPanic = 1;
+ static uint32_t         gSwdSleepTimeout = 0;
+@@ -7817,6 +7822,15 @@
+ 			break;
+ 		}
+ 
++#if defined(__arm64__)
++		if (arm64_platform_sleep_hook != NULL) {
++			auto ready = __atomic_load_n(&sheng_tablet_sleep_ready, __ATOMIC_ACQUIRE);
++			if (ready == NULL || (options != 0 && !ready())) {
++				err = kPMConfigPreventSystemSleep;
++				break;
++			}
++		}
++#endif
+ 		if (userDisabledAllSleep) {
+ 			err = kPMUserDisabledAllSleep; // 1. user-space sleep kill switch
+ 			break;
+@@ -8516,7 +8530,7 @@
+ 				uint32_t platformSleep = 0;
+ 				if (PE_parse_boot_argn("platform-sleep", &platformSleep, sizeof(platformSleep)) && platformSleep == 1) {
+ 					gSleepDisabledFlag = 0;
+-					IOLog("PMRD: sleep enabled by platform-sleep\n");
++					IOLog("PMRD: platform sleep subject to tablet readiness\n");
+ 				}
+ 			}
+ #endif

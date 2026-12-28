@@ -3,7 +3,9 @@
  * Controlled by boot-arg als=0|1|2 (default 0, completely disabled):
  *   als=0  disabled (zero QRTR port registration, zero ADSP traffic, servloc unchanged)
  *   als=1  observe-only (subscribes to ambient_light, logs lux & target nits, never writes backlight)
- *   als=2  closed-loop (drives AppleARMBacklight via sheng_backlight_set_als with EMA/hysteresis/override)
+ *   als=2  closed-loop (drives AppleARMBacklight via sheng_backlight_set_als)
+ * iPadOS 27 uses the board work loop for hysteresis, timed fades and user priority.
+ * QSH reports on change, so convergence cannot depend on future indications.
  *
  * iPadOS 27 only: qsh-ro=1 with als absent or zero subscribes to ambient_light
  * only when the existing DSP advertises svc 400. No sensor registry, FastRPC,
@@ -21,15 +23,15 @@
     defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
-#define SHENG_QSH_OBSERVE 1
+#define SHENG_TABLET_ALS 1
 #else
-#define SHENG_QSH_OBSERVE 0
+#define SHENG_TABLET_ALS 0
 #endif
 
 /* [0] mode (0 off, 1 observe, 2 active, 3 QRTR-only diagnostic), [1] stage (0 idle, 1 hooked, 2 svc400 seen, 3 suid req sent,
  *     4 suid found, 5 enabled, 6 streaming, <0 error), [2] remote node, [3] remote port,
  * [4] rx indications, [5] parse errors, [6] samples accepted, [7] tx requests,
- * [8] last millilux, [9] smoothed millinits, [10] last target nits, [11] backlight updates applied,
+ * [8] last millilux, [9] filtered millinits (tablet: bounded target), [10] target nits, [11] accepted fades,
  * [12] suppressed samples (display off), [13] manual overrides, [14] display active, [15] tx errors. */
 volatile int32_t native_als_stats[16];
 /* [0] qmi resp count, [1] last qmi resp (result<<16|error), [2] als_suid.low lo32,
@@ -37,8 +39,12 @@ volatile int32_t native_als_stats[16];
  * [6] total sub-events seen, [7] last error event code, [8..15] ring of last 8 msg_ids. */
 volatile uint32_t native_als_ev_stats[16];
 char native_als_pkt_log[640];
+#if SHENG_TABLET_ALS
+extern void sheng_backlight_cancel_als(void) __attribute__((weak_import));
+#else
 static uint32_t gAlsPktPos;
 static uint32_t gAlsPktCount;
+#endif
 
 extern int PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_arg) __attribute__((weak_import));
 extern int sheng_qrtr_register_port(uint32_t service, uint32_t instance, uint32_t port, QcomQrtrReceive receive, void *context);
@@ -64,28 +70,32 @@ typedef struct {
     uint8_t has_suid;
     uint8_t sensor_enabled;
     QshSuid als_suid;
-    ShengAlsController ctrl;
     volatile uint32_t display_active;
+#if !SHENG_TABLET_ALS
+    ShengAlsController ctrl;
     volatile uint32_t manual_seq;
     volatile int32_t manual_nits;
     uint32_t seen_manual_seq;
+#endif
 } ShengAlsState;
 
 static ShengAlsState gAls;
 
-#if SHENG_QSH_OBSERVE
+#if SHENG_TABLET_ALS
 enum { kQrtrOnly = 3 }; /* internal only, never accepted through als= */
-static uint32_t gAlsObserverInstance;
+static uint32_t gAlsInstance;
 void sheng_als_link_down(void);
 void sheng_als_link_down(void)
 {
-    if (gAls.mode != kQrtrOnly) return;
+    if (!gAls.mode || !gAls.svc_up) return;
+    if (gAls.mode == 2u && &sheng_backlight_cancel_als) sheng_backlight_cancel_als();
     gAls.svc_up = gAls.suid_req_sent = gAls.has_suid = gAls.sensor_enabled = 0u;
     gAls.als_suid = (QshSuid){0};
     native_als_stats[1] = 1;
     native_als_stats[2] = native_als_stats[3] = native_als_stats[8] = -1;
+    native_als_stats[9] = native_als_stats[10] = 0;
 }
-#endif
+#else
 
 static void pkt_put_ch(char c)
 {
@@ -134,6 +144,8 @@ static void pkt_log_event(uint32_t msg_id, uint32_t src_lo, uint32_t plen, const
     gAlsPktCount++;
 }
 
+#endif
+
 static int str_eq(const char *a, const char *b)
 {
     while (*a && *b) {
@@ -144,10 +156,12 @@ static int str_eq(const char *a, const char *b)
     return *a == *b;
 }
 
+#if !SHENG_TABLET_ALS
 static uint64_t now_ms(void)
 {
     return &sheng_als_now_ms ? sheng_als_now_ms() : 0u;
 }
+#endif
 
 static int send_pb(const uint8_t *pb, size_t pb_len)
 {
@@ -170,7 +184,7 @@ static void send_suid_lookup(void)
 {
     uint8_t pb[160];
     const size_t n =
-#if SHENG_QSH_OBSERVE
+#if SHENG_TABLET_ALS
         /* QcomQshSensors 6fd6328 (BSD-2-Clause-Patent), SensorsSsc.c: APSS.
          * Retain the tablet's NO_WAKEUP policy for this measurement. */
         gAls.mode == kQrtrOnly ?
@@ -191,7 +205,7 @@ static void send_enable(void)
     uint8_t pb[128];
     if (!gAls.svc_up || !gAls.has_suid || gAls.sensor_enabled) return;
     const size_t n =
-#if SHENG_QSH_OBSERVE
+#if SHENG_TABLET_ALS
         /* QcomQshSensors 6fd6328 (BSD-2-Clause-Patent), SensorsSsc.c: APSS.
          * Retain the tablet's NO_WAKEUP policy for this measurement. */
         gAls.mode == kQrtrOnly ?
@@ -219,23 +233,25 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
     (void)node;
     (void)from_port;
     if (!gAls.mode || !data || !length) return;
-#if SHENG_QSH_OBSERVE
-    if (gAls.mode == kQrtrOnly && (!gAls.svc_up || !gAls.suid_req_sent ||
+#if SHENG_TABLET_ALS
+    if (!gAls.svc_up || !gAls.suid_req_sent ||
         port != SHENG_ALS_CLIENT_PORT || node != gAls.remote_node || from_port != gAls.remote_port ||
         length < 7u || length != 7u + (uint32_t)qsh_rd16(data + 5) ||
         (data[0] == QSH_QMI_TYPE_RESP && (qsh_rd16(data + 3) != QSH_SNS_CLIENT_REQ_MSG ||
-                                          qsh_rd16(data + 1) != gAls.txn)))) return;
+                                          qsh_rd16(data + 1) != gAls.txn))) return;
 #endif
     if (data[0] == QSH_QMI_TYPE_RESP) {
         uint32_t res_err = 0;
         native_als_ev_stats[0] = native_als_ev_stats[0] + 1u;
         if (qsh_qmi_extract_resp_err(data, length, &res_err) == 0) {
             native_als_ev_stats[1] = res_err;
-#if SHENG_QSH_OBSERVE
-            if (gAls.mode == kQrtrOnly && res_err) {
+#if SHENG_TABLET_ALS
+            if (res_err) {
+                if (gAls.mode == 2u && &sheng_backlight_cancel_als) sheng_backlight_cancel_als();
                 gAls.suid_req_sent = gAls.sensor_enabled = 0u;
                 native_als_stats[1] = -6;
                 native_als_stats[8] = -1;
+                native_als_stats[9] = native_als_stats[10] = 0;
             }
 #endif
         }
@@ -257,15 +273,13 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         native_als_stats[5]++;
         return;
     }
-#if SHENG_QSH_OBSERVE
-    if (gAls.mode == kQrtrOnly) {
-        /* Accept exactly one lookup result for this session, then only samples
-         * from its SUID. Never turn off a good subscription on a late reply. */
-        if (ev.has_suid_resp && (gAls.has_suid || ev.has_sensor_data || ev.error_code ||
-            ev.src_suid.low != QSH_SUID_LOOKUP_LOW || ev.src_suid.high != QSH_SUID_LOOKUP_HIGH ||
-            (ev.found_suid.low == QSH_SUID_LOOKUP_LOW && ev.found_suid.high == QSH_SUID_LOOKUP_HIGH))) return;
-        if (ev.has_sensor_data && (!gAls.sensor_enabled || ev.error_code || ev.accuracy > 3u)) return;
-    }
+#if SHENG_TABLET_ALS
+    /* Accept exactly one lookup result for this session, then only samples
+     * from its SUID. Never turn off a good subscription on a late reply. */
+    if (ev.has_suid_resp && (gAls.has_suid || ev.has_sensor_data || ev.error_code ||
+        ev.src_suid.low != QSH_SUID_LOOKUP_LOW || ev.src_suid.high != QSH_SUID_LOOKUP_HIGH ||
+        (ev.found_suid.low == QSH_SUID_LOOKUP_LOW && ev.found_suid.high == QSH_SUID_LOOKUP_HIGH))) return;
+    if (ev.has_sensor_data && (!gAls.sensor_enabled || ev.error_code || ev.accuracy > 3u)) return;
 #endif
     native_als_ev_stats[4] = (uint32_t)ev.src_suid.low;
     if (ev.error_code) native_als_ev_stats[7] = ev.error_code;
@@ -274,12 +288,13 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         const uint32_t seq = native_als_ev_stats[6];
         native_als_ev_stats[8u + (seq & 7u)] = ev.ev_msg_ids[i];
         native_als_ev_stats[6] = seq + 1u;
-#if SHENG_QSH_OBSERVE
-        if (gAls.mode == kQrtrOnly) continue;
-#endif
+#if !SHENG_TABLET_ALS
         pkt_log_event(ev.ev_msg_ids[i], (uint32_t)ev.src_suid.low, ev.ev_plens[i], ev.ev_pay[i]);
+#endif
     }
 
+    const int active = __atomic_load_n(&gAls.display_active, __ATOMIC_ACQUIRE) != 0u;
+#if !SHENG_TABLET_ALS
     const uint32_t mseq = __atomic_load_n(&gAls.manual_seq, __ATOMIC_ACQUIRE);
     if (mseq != gAls.seen_manual_seq) {
         gAls.seen_manual_seq = mseq;
@@ -287,8 +302,8 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         sheng_als_ctrl_manual(&gAls.ctrl, mn, now_ms());
     }
 
-    const int active = __atomic_load_n(&gAls.display_active, __ATOMIC_ACQUIRE) != 0u;
     gAls.ctrl.display_active = (uint8_t)active;
+#endif
 
     if (ev.has_suid_resp && str_eq(ev.suid_data_type, SHENG_ALS_DATA_TYPE)) {
         native_als_ev_stats[2] = (uint32_t)ev.found_suid.low;
@@ -310,6 +325,15 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
             native_als_stats[12]++;
             return;
         }
+#if SHENG_TABLET_ALS
+        /* An absent/unreliable status or a saturated float must never be
+         * treated as sunlight. 0 lux with a reliable status is real darkness.
+         * Positive IEEE-754 values sort in unsigned order (100000.f below). */
+        if (gAls.mode != kQrtrOnly && (!ev.accuracy || ev.data_bits[0] > 0x47c35000u)) {
+            native_als_stats[5]++;
+            return;
+        }
+#endif
         uint32_t mlux = 0;
         if (!qsh_f32_bits_to_millilux(ev.data_bits[0], &mlux)) {
             native_als_stats[5]++;
@@ -318,10 +342,18 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
         native_als_stats[1] = 6;
         native_als_stats[6]++;
         native_als_stats[8] = (int32_t)mlux;
-#if SHENG_QSH_OBSERVE
-        if (gAls.mode == kQrtrOnly) return; /* no brightness calculation or write */
-#endif
-
+#if SHENG_TABLET_ALS
+        if (gAls.mode == kQrtrOnly) return;
+        /* Keep a shaded panel readable, and reserve peak output for the
+         * manual slider. On this path only the work loop counts new fades. */
+        uint32_t mnits = sheng_als_curve_mnits(mlux);
+        if (mnits < 15000u) mnits = 15000u;
+        if (mnits > 300000u) mnits = 300000u;
+        native_als_stats[9] = (int32_t)mnits;
+        native_als_stats[10] = (int32_t)(mnits / 1000u);
+        if (gAls.mode == 2u && &sheng_backlight_set_als)
+            sheng_backlight_set_als((int32_t)(((uint64_t)mnits << 16) / 1000u));
+#else
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (&sheng_als_hid_report_lux) sheng_als_hid_report_lux(mlux);
 #endif
@@ -341,6 +373,7 @@ static void als_receive(void *ctx, QcomQrtr *q, uint32_t port, uint32_t node, ui
                 native_als_stats[11]++;
             }
         }
+#endif
     }
 }
 
@@ -350,20 +383,19 @@ static void als_service_event(void *ctx, QcomQrtr *q, uint32_t service, uint32_t
     (void)ctx;
     (void)q;
     (void)instance;
-#if SHENG_QSH_OBSERVE
-    if (gAls.mode == kQrtrOnly && gAls.svc_up && node == gAls.remote_node && port == gAls.remote_port &&
-        (!added || service != QSH_SNS_CLIENT_SVC_ID || instance != gAlsObserverInstance)) {
+#if SHENG_TABLET_ALS
+    if (gAls.svc_up && node == gAls.remote_node && port == gAls.remote_port &&
+        (!added || service != QSH_SNS_CLIENT_SVC_ID || instance != gAlsInstance ||
+         (gAls.mode != kQrtrOnly && native_als_stats[1] < 0))) {
         sheng_als_link_down();
     }
 #endif
     if (!gAls.mode || service != QSH_SNS_CLIENT_SVC_ID) return;
-#if SHENG_QSH_OBSERVE
-    if (gAls.mode == kQrtrOnly) {
-        if (!added || !q || !node || node == q->local_node || node == QCOM_QRTR_NODE_BROADCAST ||
-            !port || port >= QCOM_QRTR_PORT_CTRL || gAls.svc_up) return;
-        gAlsObserverInstance = instance;
-    }
-#endif
+#if SHENG_TABLET_ALS
+    if (!added || !q || !node || node == q->local_node || node == QCOM_QRTR_NODE_BROADCAST ||
+        !port || port >= QCOM_QRTR_PORT_CTRL || gAls.svc_up) return;
+    gAlsInstance = instance;
+#else
     if (!added) {
         gAls.svc_up = 0;
         gAls.suid_req_sent = 0;
@@ -375,6 +407,7 @@ static void als_service_event(void *ctx, QcomQrtr *q, uint32_t service, uint32_t
         return;
     }
     if (gAls.svc_up && gAls.remote_node == node && gAls.remote_port == port) return;
+#endif
     gAls.remote_node = node;
     gAls.remote_port = port;
     gAls.svc_up = 1;
@@ -389,7 +422,7 @@ static void als_service_event(void *ctx, QcomQrtr *q, uint32_t service, uint32_t
 
 int sheng_als_enabled(void)
 {
-#if SHENG_QSH_OBSERVE
+#if SHENG_TABLET_ALS
     /* Both callers in ShengQrtr.c use this predicate to enable sensor_pd
      * registry access, TFTP and FastRPC. Never request those in QRTR-only mode. */
     if (gAls.mode == kQrtrOnly) return 0;
@@ -400,8 +433,12 @@ int sheng_als_enabled(void)
 void sheng_als_notify_manual(int32_t nits_16_16)
 {
     if (!__atomic_load_n(&gAls.mode, __ATOMIC_ACQUIRE)) return;
+#if SHENG_TABLET_ALS
+    (void)nits_16_16; /* The display work loop consumes the original B1 request. */
+#else
     __atomic_store_n(&gAls.manual_nits, nits_16_16, __ATOMIC_RELAXED);
     __atomic_add_fetch(&gAls.manual_seq, 1u, __ATOMIC_RELEASE);
+#endif
     native_als_stats[13]++;
 }
 
@@ -417,7 +454,7 @@ void sheng_als_attach(void)
 {
     uint32_t mode = 0u;
     if (&PE_parse_boot_argn) PE_parse_boot_argn("als", &mode, (int)sizeof mode);
-#if SHENG_QSH_OBSERVE
+#if SHENG_TABLET_ALS
     uint32_t observe = 0u;
     if (&PE_parse_boot_argn) PE_parse_boot_argn("qsh-ro", &observe, (int)sizeof observe);
     if (observe) {
@@ -430,25 +467,29 @@ void sheng_als_attach(void)
     if (mode > 2u) mode = 0u;
 #endif
     gAls = (ShengAlsState){0};
-    gAls.mode = mode;
     gAls.display_active = 1u;
+#if !SHENG_TABLET_ALS
     sheng_als_ctrl_init(&gAls.ctrl);
+#endif
+    __atomic_store_n(&gAls.mode, mode, __ATOMIC_RELEASE);
     native_als_stats[0] = (int32_t)mode;
     native_als_stats[2] = -1;
     native_als_stats[3] = -1;
     native_als_stats[14] = 1;
     for (unsigned i = 0; i < 16u; ++i) native_als_ev_stats[i] = 0u;
+#if !SHENG_TABLET_ALS
     gAlsPktPos = 0u;
     gAlsPktCount = 0u;
     native_als_pkt_log[0] = '\0';
+#endif
     if (!mode) return;
-#if SHENG_QSH_OBSERVE
-    if (mode == kQrtrOnly) native_als_stats[8] = -1;
+#if SHENG_TABLET_ALS
+    native_als_stats[8] = -1;
 #endif
 
     if (sheng_qrtr_register_port(0u, 0u, SHENG_ALS_CLIENT_PORT, als_receive, NULL) != 0) {
         native_als_stats[1] = -1;
-        gAls.mode = 0u;
+        __atomic_store_n(&gAls.mode, 0u, __ATOMIC_RELEASE);
         return;
     }
     sheng_qrtr_set_service_hook(als_service_event, NULL);

@@ -24,6 +24,9 @@
 #include "WcnPower.h"
 #include "BluetoothFirmware.h"
 #include "BluetoothHciTrace.h"
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+#include "ShengBluetoothScan.h"
+#endif
 
 extern "C" int armcpu_spi_attach(uint32_t,bool,void(*)(void *),void *,uint32_t *,uint64_t *);
 extern "C" int armcpu_spi_share(uint32_t,void(*)(void *),void *);
@@ -400,6 +403,12 @@ int powerOn() {
         native_bluetooth_boot_state[1]=__atomic_load_n(&native_bluetooth_boot_rx_length,__ATOMIC_ACQUIRE);
     }
     e=qbt_boot(bt.core,3200000,bt.address);bt.initializing=false;
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+    // qbt_boot clears per-controller state on each power cycle.
+    unsigned pace=1;
+    PE_parse_boot_argn("bt-pace", &pace, sizeof pace);
+    if (!e) sheng_bt_scan_enable(bt.core, pace == 1);
+#endif
     if(bt.log>=2) {
         static const uint32_t regs[]={0x40,0x610,0x640,0xc40,0xd40,0x800,0xd54};
         native_bluetooth_boot_state[2]=linePins();
@@ -505,6 +514,10 @@ void worker(void *,wait_result_t) {
         }
     }
     e=powerOn();if(e)(void)powerOff();powerResult(true,e);
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+    // Numeric counters only. One snapshot on the registered radio, never an address or payload.
+    uint32_t lastDiscovery[ShengBtScanWords]={};
+#endif
     uint64_t health=nowNs(nullptr)+1000000000ULL,closeAt=0;
     for(;;) {
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
@@ -559,6 +572,13 @@ void worker(void *,wait_result_t) {
             native_bluetooth_discovery[15]=stats.discovery.inquiry_results;
             native_bluetooth_discovery[16]=stats.discovery.le_reports;
             native_bluetooth_discovery[17]=stats.discovery.le_extended_reports;
+#if defined(SHENG_TABLET_DISCOVERY) && SHENG_TABLET_DISCOVERY
+            uint32_t row[ShengBtScanWords];
+            sheng_bt_scan_snapshot(bt.core,row);
+            if (bt.radio && memcmp(row,lastDiscovery,sizeof row) != 0 &&
+                bt.radio->setProperty("ShengDiscovery",row,sizeof row))
+                memcpy(lastDiscovery,row,sizeof row);
+#endif
             health=t+1000000000ULL;
         }
         uint64_t deadline=bt.powered?qbt_deadline(bt.core):UINT64_MAX;
@@ -569,6 +589,7 @@ void worker(void *,wait_result_t) {
     }
 }
 extern "C" void sheng_bt_sleep_quiesce(void);
+extern "C" void sheng_bt_sleep_resume(void);
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 IOReturn btSleepWake(void *, void *, natural_t message, IOService *, void *, vm_size_t) {
     switch (message) {
@@ -577,8 +598,7 @@ IOReturn btSleepWake(void *, void *, natural_t message, IOService *, void *, vm_
         break;
     case kIOMessageSystemWillNotSleep:
     case kIOMessageSystemHasPoweredOn:
-        __atomic_store_n(&bt.sleep_requested, 0u, __ATOMIC_RELEASE);
-        if (__atomic_load_n(&bt.started, __ATOMIC_ACQUIRE)) wake(nullptr);
+        sheng_bt_sleep_resume();
         break;
     default:
         break;
@@ -586,6 +606,10 @@ IOReturn btSleepWake(void *, void *, natural_t message, IOService *, void *, vm_
     return kIOReturnSuccess;
 }
 #endif
+}
+extern "C" void sheng_bt_sleep_resume(void) {
+    __atomic_store_n(&bt.sleep_requested, 0u, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&bt.started, __ATOMIC_ACQUIRE)) wake(nullptr);
 }
 extern "C" void sheng_bt_sleep_quiesce(void) {
     if (!__atomic_load_n(&bt.started, __ATOMIC_ACQUIRE)) return;

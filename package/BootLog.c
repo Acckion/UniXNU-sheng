@@ -267,6 +267,7 @@ extern unsigned sheng_key_path_read(unsigned *, unsigned) __attribute__((weak_im
 extern volatile uint32_t sheng_usb_ready[8] __attribute__((weak_import));
 // Platform sleep: ShengSleep.cpp's counters and ArmCpu's (drivers/ArmCpu/ArmCpuSleep.h layout).
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
+extern volatile uint32_t sheng_tablet_sleep_block __attribute__((weak_import));
 struct armcpu_sleep_stats {uint32_t phase, entries, spurious, last_intid, last_reason, cpu_off_failures; uint64_t asleep_ticks;
                            uint32_t masked, ticks, unarmed;};
 extern volatile struct armcpu_sleep_stats armcpu_sleep_stats __attribute__((weak_import));
@@ -1049,6 +1050,11 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     int n = snprintf(row, sizeof row, "SL st=%d n=%d lid=%d pwr=%d lidc=%d reg=%d will=%d on=%d", sheng_sleep_stats[0], sheng_sleep_stats[1],
                      sheng_sleep_stats[2], sheng_sleep_stats[3], sheng_sleep_stats[4], sheng_sleep_stats[5], sheng_sleep_stats[6],
                      sheng_sleep_stats[7]);
+    // Last PM admission check. 1=no key, 2=key busy, 3=screen on, 4=USB unknown, 5=cable, 6=unsafe PSCI, 7=wake fault or timer.
+    if (&sheng_tablet_sleep_block && n > 0 && (size_t)n < sizeof row) {
+      n += snprintf(row + n, sizeof row - (size_t)n, " block=%u",
+                    __atomic_load_n(&sheng_tablet_sleep_block, __ATOMIC_ACQUIRE));
+    }
     if (&armcpu_sleep_stats && n > 0 && (size_t)n < sizeof row) {
       snprintf(row + n, sizeof row - (size_t)n, " ph=%u n=%u spur=%u mask=%u tick=%u unarm=%u id=%u why=%u off=%u", armcpu_sleep_stats.phase,
                armcpu_sleep_stats.entries, armcpu_sleep_stats.spurious, armcpu_sleep_stats.masked, armcpu_sleep_stats.ticks,

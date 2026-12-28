@@ -52,9 +52,12 @@ int PE_parse_boot_argn(const char *key, void *out, int bytes)
     }
     return 0;
 }
+static int32_t lastTarget;
+static unsigned cancelled;
+void sheng_backlight_cancel_als(void) { cancelled++; }
 void sheng_backlight_set_als(int32_t x)
 {
-    (void)x;
+    lastTarget = x;
     backlight++;
 }
 void sheng_tftp_attach(void)
@@ -270,6 +273,8 @@ static void start(int legacy, int opt, int wantMode, int wantRegistry)
     testLegacy = legacy;
     testRo = opt;
     rpc = tftp = hid = backlight = rxchan = gTxCount = alsTx = 0;
+    cancelled = 0;
+    lastTarget = 0;
     refuse = 0;
     memset((void *)native_als_stats, 0, 16 * sizeof(int32_t));
     memset(&chan, 0, sizeof chan);
@@ -514,6 +519,69 @@ static void links(void)
          "truncated reports");
 }
 
+static void automatic(void)
+{
+    start(1, 0, 1, 1);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    result(5, 16, "ambient_light", lux);
+    sample(5, 16, lux, f32_bits(150.0f), 1);
+    CHECK(native_als_stats[1] == 6 && native_als_stats[10] == 140 && !backlight && !hid);
+    CHECK(!native_als_pkt_log[0] && !native_als_stats[11]);
+
+    start(2, 0, 2, 1);
+    CHECK(!backlight && native_als_stats[8] == -1);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 22);
+    ctrl(QCOM_QRTR_DEL_SERVER, 5, 22);
+    result(6, 16, "ambient_light", lux);
+    result(5, 16, "gyro", lux);
+    sample(5, 16, lux, f32_bits(9000.0f), 0);
+    CHECK(!backlight && alsTx == 1 && native_als_stats[1] == 3);
+    result(5, 16, "ambient_light", lux);
+    result(5, 16, "ambient_light", other);
+    CHECK(alsTx == 2 && native_als_stats[1] == 5);
+    sample(5, 16, other, f32_bits(9000.0f), 0);
+    sample(6, 16, lux, f32_bits(10.0f), 1);
+    sample(5, 22, lux, f32_bits(10.0f), 1);
+    const uint32_t bad[] = {f32_bits(-1.0f), 0x7f800000u, 0x7fc00000u, f32_bits(100001.0f), 0x7f7fffffu};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) sample(5, 16, lux, bad[i], i & 1);
+    size_t n = build_als_event_pb(payload, sizeof payload, lux, f32_bits(0.0f), 1);
+    CHECK(payload[n-2] == 0x10u && payload[n-1] == 3u);
+    payload[n-1] = 0; /* unreliable */
+    feed_ind_pb(5, 16, payload, n);
+    payload[n-1] = 4; /* invalid */
+    feed_ind_pb(5, 16, payload, n);
+    CHECK(!native_als_stats[6] && !backlight && native_als_stats[8] == -1);
+    sample(5, 16, lux, f32_bits(0.0f), 0);
+    CHECK(backlight == 1 && lastTarget == (15 << 16));
+    sample(5, 16, lux, f32_bits(100000.0f), 1);
+    CHECK(backlight == 2 && lastTarget == (300 << 16));
+    sheng_als_notify_display(0);
+    sample(5, 16, lux, f32_bits(50.0f), 0);
+    CHECK(backlight == 2 && native_als_stats[12] == 1);
+    sheng_als_notify_display(1);
+    CHECK(backlight == 2);
+    sample(5, 16, lux, f32_bits(50.0f), 1);
+    CHECK(backlight == 3 && lastTarget == (80 << 16) && !native_als_stats[11]);
+    chan.state(ctx, 0);
+    CHECK(cancelled == 1 && native_als_stats[1] == 1 && native_als_stats[8] == -1 && !native_als_stats[10]);
+    chan.state(ctx, 1);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16);
+    sample(5, 16, lux, f32_bits(500.0f), 0);
+    CHECK(backlight == 3 && alsTx == 3);
+    result(5, 16, "ambient_light", other);
+    response(2, 1, 47, 7); /* previous session */
+    CHECK(native_als_stats[1] == 5);
+    response(4, 1, 48, 7);
+    sample(5, 16, other, f32_bits(500.0f), 1);
+    CHECK(native_als_stats[1] == -6 && backlight == 3);
+    ctrl(QCOM_QRTR_NEW_SERVER, 5, 16); /* fresh advertisement after failure */
+    result(5, 16, "ambient_light", other);
+    sample(5, 16, other, f32_bits(500.0f), 0);
+    CHECK(backlight == 4 && lastTarget == (240 << 16) && !hid && !native_als_pkt_log[0]);
+    puts("PASS tablet service discovery and reconnect, bounded sensor targets, rejected data and read-only modes");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--inactive")) {
@@ -529,6 +597,7 @@ int main(int argc, char **argv)
     live();
     errors();
     links();
-    printf("PASS tablet QRTR-only observer (%u checks)\n", gChecks);
+    automatic();
+    printf("PASS tablet sensor replay (%u checks)\n", gChecks);
     return 0;
 }

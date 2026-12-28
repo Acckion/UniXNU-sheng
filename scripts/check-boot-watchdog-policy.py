@@ -115,6 +115,8 @@ int main(void){
   assert(strstr((char*)written_data,"<key>com.apple.adid</key><false/>")&&!strstr((char*)written_data,"<key>com.apple.adid</key><true/>"));
  }
  assert((strstr(PE_builtin_boot_args,"cpufreq-boost-max-c=75")!=NULL)==SHENG_IPADOS27_POLICY);
+ assert((strstr(PE_builtin_boot_args," platform-sleep-psci=0 platform-sleep-wake-after=15 ")!=NULL)==SHENG_IPADOS27_POLICY);
+ if(SHENG_IPADOS27_POLICY)assert(!strstr(PE_builtin_boot_args," platform-sleep="));
  /* Compare the complete sch3 and sch4 policy bytes, including the default camera job. */
  reset();lite_arg=1;strcpy(jobs,"com.apple.cameracaptured");assert(!run());
  char baseline[sizeof(written_data)];memcpy(baseline,written_data,written_size);baseline[written_size]=0;

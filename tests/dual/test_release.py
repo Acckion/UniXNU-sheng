@@ -313,6 +313,34 @@ class ControlImage(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 compare(old, bad)
 
+    def test_r13_preserves_services_and_boot_limits(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_r12']
+        args = ('build-tag=dual-r12 epoch=8 buttons=1 sheng-tap-ms=175 log=1 '
+                'dpu-layers=2 audio=4 log-audio=1 usb=1 backlight=1 touch=4 '
+                'smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 '
+                'log-power=1 log-display=1 lite=0 gpu-addon=1 fb-half=2 dpu-ubwc=2 dpu-vblank=1 '
+                'awdl=0 board-clock=8 diag=0 log-sys=1')
+        original = 'armcpu-spi-ipi=1 armcpu-self-ipi=1'
+        added = 'als=2 dp=1 platform-sleep=1'
+        old = dict(self.before, kernel_args=args, kernel_sha256='r12')
+        now = args.replace('dual-r12', 'dual-r13').replace(original, added)
+        new = dict(self.after, kernel_args=now, kernel_sha256='r13')
+        compare(old, new)
+        for opt in added.split():
+            with self.subTest(opt=opt), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=now.replace(opt, '')))
+        for extra in ('als=0', 'platform-sleep-psci=1', 'dp-uor=1', 'armcpu-spi-ipi=0',
+                      'bt-pace=0', 'qsh-ro=1', 'autoreset=1', 'data-reset=2'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=now + ' ' + extra))
+        with self.assertRaises(ValueError):
+            compare(old, dict(new, kernel_args=now + ' ' * 1000))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] += '-bad'
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                compare(old, bad)
+
     def test_r12_excludes_only_the_board_respawn(self):
         verify = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
         prefix = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 disable-jobs='

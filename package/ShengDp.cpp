@@ -4,7 +4,8 @@
 //     PS5169 retimer / QMP v6 Combo DP PHY coordination, DISPCC AUX clock, polled DPTX0 AUX/DPCD/EDID.
 //   - Phase 2 (dp>=2 or ctrl=4): QMP v6 DP SERDES PLL, SM8550 v5/v6 swing & pre-emphasis,
 //     DISPCC DPTX0 link/pixel0 clocks, DP 1.4 CR+EQ Link Training, MSA/TU/MVID/NVID, P0 hardware TPG.
-//   - Phase 3 (dp>=3): SM8550 DPU 9.0 CTL_1/INTF_0 scanout pipeline & ShengExternalDisplay hotplug.
+//   - Phase 3 (macOS dp>=3): SM8550 DPU 9.0 CTL_1/INTF_0 scanout pipeline & ShengExternalDisplay hotplug.
+// iPadOS 24A446 has no external IOMFB/IOAV bindings. It accepts only dp=1 (AUX) and dp=2 (test pattern).
 // Strictly gated behind boot-arg dp=<1|2|3>; zero side effects when unset or 0.
 
 #include <IOKit/IODeviceMemory.h>
@@ -34,6 +35,10 @@ void sheng_ext_vblank_enable(bool on) __attribute__((weak_import));
 uint32_t sheng_ext_vblank_count(void) __attribute__((weak_import));
 uint32_t sheng_ext_underrun_count(void) __attribute__((weak_import));
 bool sheng_display_standby_wait_awake(void) __attribute__((weak_import));
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
+bool qcom_dwc3_usb_host_attached(void) __attribute__((weak_import));
+#endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 void sheng_ext_display_stats(uint32_t out[12]) __attribute__((weak_import));
 #endif
@@ -87,6 +92,9 @@ struct ShengDpState {
     bool tpgOffReq;
     bool toggleLaneMapReq;
     bool cycleModeReq;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    bool tabletPattern;
+#endif
 
     bool auxClkOn;
     bool linkClkOn;
@@ -189,7 +197,12 @@ bool mapWin(MmioWin &w, uint64_t pa, uint64_t size) {
 
 uint32_t dpBootArgLevel() {
     unsigned v = 0u;
-    return (PE_parse_boot_argn("dp", &v, sizeof(v)) && v != 0u) ? (v > 3u ? 3u : v) : 0u;
+    if (!PE_parse_boot_argn("dp", &v, sizeof(v))) return 0u;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    return (v == 1u || v == 2u) ? v : 0u;
+#else
+    return v > 3u ? 3u : v;
+#endif
 }
 
 // ---- Board I2C: FSA4480 SBU AUX switch over shared i2c_hub_2 ----
@@ -1493,6 +1506,12 @@ bool trainAndStartLocked(ShengDpState *st, bool fourLane, bool reverse, bool ena
     if (mode.pixel_clock_khz > sheng_dp_max_pclk_for_link(st->snap.link_rate_khz, st->snap.link_lanes)) {
         (void)sheng_dp_pick_best_mode(&st->snap.edid, st->snap.link_lanes, st->snap.link_rate_khz, &mode);
     }
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    // pick_best_mode also offers an unadvertised 1080p fallback. A diagnostic
+    // run must use a sink timing that fits the actual trained link.
+    if (sheng_dp_find_mode(st->snap.edid.modes, st->snap.edid.mode_count, &mode) < 0 ||
+        mode.pixel_clock_khz > sheng_dp_max_pclk_for_link(st->snap.link_rate_khz, st->snap.link_lanes)) return false;
+#endif
     const bool ok = dpProgramStream(st, mode, enableTpg, sendVideo);
     IOLog("sheng dp: trained %u/%uln map=%x mode=%ux%u@%u tpg=%u rdy=%u(%x)\n",
           st->snap.link_rate_khz, st->snap.link_lanes, st->laneMap,
@@ -1718,12 +1737,78 @@ bool dpRunPendingTeardown(ShengDpState *st) {
     return ok;
 }
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+// A modern SM8550 PAN notification must agree on port, SVID, lane count and
+// pin assignment. Never infer DP from a generic USB role or force HPD high.
+bool tabletDpCable(const ShengDpAltmodeEvent &ev) {
+    if (ev.is_legacy || ev.port_idx || ev.orientation > SHENG_DP_ORI_REVERSE || !ev.hpd_state ||
+        !sheng_dp_altmode_is_dp_active(&ev, nullptr, nullptr)) return false;
+    return ev.mux_ctrl == SHENG_DP_MUX_DP4LN
+        ? ev.pin_assign == SHENG_DP_PIN_C || ev.pin_assign == SHENG_DP_PIN_E
+        : ev.pin_assign == SHENG_DP_PIN_D || ev.pin_assign == SHENG_DP_PIN_F;
+}
+
+// One event under the DP lock. The probe shares only the existing AUX, link
+// and teardown routines. It never runs CTL_1, consumes scanout slots or calls
+// the macOS external display service. Notifications still get their PAN ACK.
+void tabletDpStepLocked(ShengDpState *st) {
+    const ShengDpAltmodeEvent ev = st->alt;
+    const bool reverse = ev.orientation == SHENG_DP_ORI_REVERSE;
+    const bool four = ev.mux_ctrl == SHENG_DP_MUX_DP4LN;
+    const bool connected = st->snap.alt_valid && tabletDpCable(ev);
+    const bool stop = st->teardownReq;
+    const bool reprobe = st->reprobeReq;
+    const bool tpg = st->tabletPattern;
+    st->dirty = st->teardownReq = st->reprobeReq = false;
+    const bool allowed = connected && !stop && &qcom_dwc3_usb_host_attached &&
+                         !qcom_dwc3_usb_host_attached() && &qcom_qmp_set_dp_mode &&
+                         &qcom_ps5169_set_mode && &sheng_i2c_hub2_xfer &&
+                         &sheng_display_standby_mmio_ready && sheng_display_standby_mmio_ready();
+    if (st->snap.dp_active) {
+        if (allowed && !ev.hpd_irq && !reprobe && st->appliedFourLane == four &&
+            st->appliedReverse == reverse && tpg == (st->snap.tpg_enabled != 0u)) return;
+        // No DPU ownership on this path, so the link stop cannot block
+        // waiting for an internal frame. Restore USB on HPD loss or errors.
+        if (!teardownDpLocked(st, ev.mux_ctrl != SHENG_DP_MUX_NO_CONN, reverse, false)) return;
+    }
+    if (!allowed) return;
+
+    st->snap.dp_active = 1u;
+    st->snap.four_lane = four ? 1u : 0u;
+    st->snap.reverse = reverse ? 1u : 0u;
+    __atomic_store_n(&st->dpActiveFlag, 1u, __ATOMIC_RELEASE);
+    const bool found = runDpDiscoveryLocked(st, four, reverse, true, false) &&
+        sheng_dp_sink_ready_for_display(3u, st->snap.dpcd_ok, st->snap.dpcd.downstream_present,
+                                        st->snap.sink_count, st->snap.edid.valid, st->snap.edid.mode_count, 0);
+    if (!found || (tpg && (!trainAndStartLocked(st, four, reverse, true, true) ||
+                           !st->snap.trained || !st->snap.mainlink_ready))) {
+        IOLog("sheng dp: tablet link failed stage=%u aux=%u edid=%u trained=%u ready=%u\n",
+              st->snap.stage, st->snap.dpcd_ok, st->snap.edid.valid, st->snap.trained, st->snap.mainlink_ready);
+        (void)teardownDpLocked(st, true, reverse, false);
+        return;
+    }
+    st->appliedActive = true;
+    st->appliedFourLane = four;
+    st->appliedReverse = reverse;
+}
+#endif
+
 void dpWorker(void *param, wait_result_t) {
     auto *st = static_cast<ShengDpState *>(param);
     thread_set_thread_name(current_thread(), "sheng-dp");
 
     for (;;) {
         IOLockLock(st->lock);
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+        if (st->dpLevel <= 2u) {
+            // A disconnected tablet or a Mac USB connection incurs no polling.
+            while (st->systemSleeping || !st->dirty)
+                IOLockSleep(st->lock, &st->dirty, THREAD_UNINT);
+            tabletDpStepLocked(st);
+            IOLockUnlock(st->lock);
+            continue;
+        }
+#endif
         if (st->systemSleeping) {
             IOLockUnlock(st->lock);
             IOSleep(100);
@@ -1974,6 +2059,9 @@ void sheng_dp_probe(void) {
         IOLockLock(st->lock);
         if (!st->snap.alt_valid) {
             st->alt = gEarlyAlt;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+            st->tabletPattern = st->dpLevel == 2u && tabletDpCable(st->alt);
+#endif
             st->snap.alt_valid = 1u;
             st->snap.alt_count = 1u;
             st->snap.svid = st->alt.svid;
@@ -2008,6 +2096,21 @@ void sheng_dp_altmode_note_sent(uint32_t retries) {
 }
 
 void sheng_dp_altmode_reset_link(void) {
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    // The charger channel was lost. Drop the stale cable even if the
+    // firmware could not deliver a final disconnect notification.
+    __atomic_store_n(&gEarlyAltValid, 0u, __ATOMIC_RELEASE);
+    ShengDpState *st = __atomic_load_n(&gDp, __ATOMIC_ACQUIRE);
+    if (st && st->lock) {
+        IOLockLock(st->lock);
+        st->alt = {};
+        st->snap.alt_valid = st->snap.hpd_state = 0u;
+        st->tabletPattern = false;
+        st->dirty = true;
+        IOLockWakeup(st->lock, &st->dirty, true);
+        IOLockUnlock(st->lock);
+    }
+#endif
     __atomic_store_n(&gPanEnSent, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&gPanEnAcked, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&gPanEnRetries, 0u, __ATOMIC_RELEASE);
@@ -2035,6 +2138,12 @@ uint32_t sheng_dp_altmode_receive(const uint8_t *data, uint32_t length, uint8_t 
     ShengDpState *st = __atomic_load_n(&gDp, __ATOMIC_ACQUIRE);
     if (st && st->lock) {
         IOLockLock(st->lock);
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+        if (!st->snap.alt_valid || !tabletDpCable(st->alt) || !tabletDpCable(ev) ||
+            ev.orientation != st->alt.orientation || ev.mux_ctrl != st->alt.mux_ctrl) {
+            st->tabletPattern = st->dpLevel == 2u && tabletDpCable(ev);
+        }
+#endif
         st->alt = ev;
         st->snap.alt_valid = 1u;
         ++st->snap.alt_count;
@@ -2045,6 +2154,9 @@ uint32_t sheng_dp_altmode_receive(const uint8_t *data, uint32_t length, uint8_t 
         st->snap.reverse = (ev.orientation == SHENG_DP_ORI_REVERSE) ? 1u : 0u;
         if (st->snap.stage < 2u) st->snap.stage = 2u;
         st->dirty = true;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+        IOLockWakeup(st->lock, &st->dirty, true);
+#endif
         IOLockUnlock(st->lock);
     } else {
         gEarlyAlt = ev;
@@ -2105,6 +2217,12 @@ size_t sheng_dp_format_report(char *out, size_t capacity) {
         }
     }
 #endif
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    if (st && pos + 1u < capacity) {
+        const int n = snprintf(out + pos, capacity - pos, "tablet link-only=1 external-fb=0\n");
+        if (n > 0) pos += static_cast<size_t>(n) < capacity - pos ? static_cast<size_t>(n) : capacity - pos - 1u;
+    }
+#endif
     if (st && pos + 1u < capacity) {
         const int n = haveRegs
             ? snprintf(out + pos, capacity - pos,
@@ -2125,18 +2243,32 @@ int sheng_dp_control(int set, int value) {
     if (!set) return st->lastCtrl;
     if (value < 0 || value > 7) return -2;
     IOLockLock(st->lock);
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    if (value == 0 || value == 2 || value >= 6 ||
+        (value == 4 && (!st->snap.alt_valid || !tabletDpCable(st->alt) || !st->snap.dp_active))) {
+        IOLockUnlock(st->lock);
+        return -1;
+    }
+    st->tabletPattern = value == 4;
+    st->teardownReq = st->reprobeReq = false;
+#endif
     st->lastCtrl = value;
     bool needPanReenable = false;
     if (value == 1) {
         st->reprobeReq = true;
         needPanReenable = !st->snap.alt_valid || !sheng_dp_altmode_is_acked();
     }
-    else if (value == 2) st->diagProbeReq = true;
     else if (value == 3) st->teardownReq = true;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    st->dirty = true;
+    IOLockWakeup(st->lock, &st->dirty, true);
+#else
+    else if (value == 2) st->diagProbeReq = true;
     else if (value == 4) st->tpgOnReq = true;
     else if (value == 5) st->tpgOffReq = true;
     else if (value == 6) st->toggleLaneMapReq = true;
     else if (value == 7) st->cycleModeReq = true;
+#endif
     IOLockUnlock(st->lock);
     if (needPanReenable && &sheng_battery_pan_reenable) sheng_battery_pan_reenable();
     return 0;
@@ -2397,6 +2529,13 @@ void sheng_dp_sleep_quiesce(void) {
     st->wakePending = false;
     const bool reverse = st->snap.reverse != 0u;
     const bool sendSinkD3 = st->alt.hpd_state != 0u;
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    // Require a new PAN report across sleep. The cable may have become a
+    // Mac USB connection while no GLINK notifications were delivered.
+    st->snap.alt_valid = st->snap.hpd_state = 0u;
+    st->alt = {};
+    st->tabletPattern = false;
+#endif
     const bool hadHw = st->dpuActive || st->phyAuxReady || st->auxClkOn || st->linkClkOn ||
                        st->pixelClkOn || st->phyPowered || st->hotplugReported;
     IOLockUnlock(st->lock);
@@ -2440,10 +2579,17 @@ void sheng_dp_sleep_wake(void) {
     const bool wasSleeping = st->systemSleeping;
     st->systemSleeping = false;
     if (wasSleeping) {
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+        if (st->dirty) IOLockWakeup(st->lock, &st->dirty, true);
+#else
         st->wakePending = true;
         if (st->snap.alt_valid) st->dirty = true;
+#endif
     }
     IOLockUnlock(st->lock);
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+    if (wasSleeping && &sheng_battery_pan_reenable) sheng_battery_pan_reenable();
+#endif
 }
 
 } // extern "C"

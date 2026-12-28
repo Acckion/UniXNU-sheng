@@ -451,6 +451,24 @@ static int unixnu_als_diag SYSCTL_HANDLER_ARGS {
                      a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
     if (n > 0) at += (size_t)n < cap - at ? (size_t)n : cap - at - 1;
   }
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX) && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+  // A submitted fade does not prove that both KTZ8866 writes completed.
+  // Expose only existing counters. Reading this must never issue a transfer.
+  extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
+  extern volatile int32_t native_backlight_pair[4] __attribute__((weak_import));
+  extern volatile int32_t native_backlight_request[6] __attribute__((weak_import));
+  if (&native_backlight_stats && &native_backlight_pair && &native_backlight_request) {
+    static const char f_panel[] BDE_DC =
+      "als-panel: st=%d sets=%d goal=%d fade_ms=%d last=%d a=%d b=%d retry=%d failed=%d err=%d timeout=%d\n";
+    const volatile int32_t *b = native_backlight_stats, *p = native_backlight_pair, *r = native_backlight_request;
+    int n = snprintf(text + at, cap - at, f_panel, b[0], b[1], r[0], r[1], b[2], p[0], p[1], p[2], p[3], b[5], b[13]);
+    if (n > 0) at += (size_t)n < cap - at ? (size_t)n : cap - at - 1;
+  }
+#endif
   if (&native_als_ev_stats) {
     static const char f_alsev[] BDE_DC =
       "als-ev: rsp=%u rerr=%x suid=%x:%x src=%x mm=%u ev=%u ec=%u ids=%u,%u,%u,%u,%u,%u,%u,%u\n";

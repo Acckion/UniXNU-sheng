@@ -679,12 +679,14 @@ IOA2 = Path(os.environ.get('NATIVE_IOA2_AUDIO_DIR') or
 USE_NATIVE_IOA2_AUDIO = (not MACOS) and (IOA2 / 'include/NativeIOA2Audio.h').is_file()
 # Upstream QcomDevAuth (#145) stays gated off while local ShengDevauth owns QTEE/RPMB/cover.
 USE_UPSTREAM_QCOM_DEVAUTH = False
+tablet_discovery = BUILD == '24A446' and os.environ.get('UNIXNU_XNU_TARGET') != 'macosx'
+bt_extra = ('-DSHENG_TABLET_DISCOVERY=1',) if tablet_discovery else ()
 board_objects = []
 audio_extra = ('-DSHENG_NATIVE_IOA2_AUDIO=1', '-I', str(IOA2 / 'include')) if USE_NATIVE_IOA2_AUDIO else ()
 dpu9_extra = ('-I', str(ROOT / 'drivers/GopFramebuffer'), '-I', str(ROOT / 'kits/Sm8550Platform'))
 for stem, extra in [('CpuFreqProbe', ()), ('ThermalProbe', ()), ('BoardClock', ()), ('GpuMemoryPool', ()), ('WifiProbe', ('-I', str(WIFI / 'include'))),
                     ('WifiAwdl', ('-I', str(WIFI / 'include'))),
-                    ('BluetoothProbe', ('-I', str(BLUETOOTH / 'include'), '-I', str(ROOT / 'kits/Sm8550Platform'))),
+                    ('BluetoothProbe', (*bt_extra, '-I', str(BLUETOOTH / 'include'), '-I', str(ROOT / 'kits/Sm8550Platform'))),
                     ('AdspProbe', ()), ('ShengFastRpc', ('-Oz',)), ('AudioProbe', audio_extra),
                     ('BacklightProbe', ()), ('DisplayTimingProbe', ()), ('ShengDisplayStandby', ()), ('ShengPanelPower', ()),
                     ('ShengDpu9Backend', dpu9_extra), ('ShengDp', ('-Oz',)),
@@ -775,7 +777,7 @@ board_objects.append(board_dir / 'AdspFirmware.o')
 board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-ath12k-wifi.py', WIFI, board_dir / 'ath12k-wifi'],
                                                                     text=True).splitlines() if line.startswith('OBJ ')]
 board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-qca-bluetooth.py', BLUETOOTH,
-    board_dir / 'qca-bluetooth', '--tree', ROOT], text=True).splitlines() if line.startswith('OBJ ')]
+    board_dir / 'qca-bluetooth', '--tree', ROOT] + (['--tablet-discovery'] if tablet_discovery else []), text=True).splitlines() if line.startswith('OBJ ')]
 input_objects += board_objects
 # USB device mode: the native SM8550 subclass of the original AppleUSBXDCI of this fileset.
 usb_abi = json.loads(Path(__file__).resolve().with_name(f'usb-xdci-{BUILD}.json').read_text())

@@ -49,8 +49,10 @@ volatile uint32_t gEvents;
 void (*volatile gSink)(void *, uint32_t);
 // Set by sheng_buttons_sleep_check when the power key woke the system: the thread then reports neither that press nor its release.
 int gSwallowPower;
-// Set with it: the thread asks the power manager for user activity once, which makes the wake a full one (the press itself is not reported).
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+// macOS asks for user activity on the button thread. iPadOS does so once from the PM callback.
 int gWakeUserActive;
+#endif
 void *volatile gSinkContext;
 
 bool mapWindow(Window &w, uint64_t base, uint64_t size) {
@@ -201,6 +203,15 @@ bool setup() {
 #endif
 
 #if SHENG_IPADOS27_BUTTONS
+// A physically released K2 tap can still have a pending HID release. The worker
+// publishes an idle sample only after sending it. A newer IRQ invalidates that sample.
+static uint32_t gReleasedEvent;
+static bool gButtonsReleased;
+extern "C" bool sheng_buttons_sleep_ready(void) {
+    return __atomic_load_n(&gButtonsReleased, __ATOMIC_ACQUIRE) &&
+           __atomic_load_n(&gReleasedEvent, __ATOMIC_RELAXED) == __atomic_load_n(&gEvents, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&gSwallowPower, __ATOMIC_ACQUIRE) && __atomic_load_n(&gSink, __ATOMIC_ACQUIRE);
+}
 // K2 on 24A446. Only a lone power key may have its release deferred.
 // The worker owns this state and never delays a new edge or repeats a press.
 struct PowerRelease {
@@ -280,8 +291,14 @@ void buttonsThread(void *, wait_result_t) {
     nanoseconds_to_absolutetime(420ull * NSEC_PER_MSEC, &powerHoldDelta);
 #endif
     for (;;) {
+#if SHENG_IPADOS27_BUTTONS
+        __atomic_store_n(&gButtonsReleased, false, __ATOMIC_RELEASE);
+#endif
         bool reliable;
         uint32_t mask = pressed(reliable);
+#if SHENG_IPADOS27_BUTTONS
+        const bool keySampleValid = reliable;
+#endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         const bool physicalPower = (mask & kReportPower) != 0;
         if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
@@ -334,6 +351,10 @@ void buttonsThread(void *, wait_result_t) {
             if (__atomic_load_n(&gEvents, __ATOMIC_ACQUIRE) != seen) clear_wait(current_thread(), THREAD_AWAKENED);
             else thread_block(THREAD_CONTINUE_NULL);
         }
+        if (keySampleValid && !mask && !release.pending && !swallow) {
+            __atomic_store_n(&gReleasedEvent, seen, __ATOMIC_RELAXED);
+            __atomic_store_n(&gButtonsReleased, true, __ATOMIC_RELEASE);
+        }
 #endif
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (powerHoldUntil && (last & kReportPower) && !physicalPower) {
@@ -378,7 +399,9 @@ extern "C" int sheng_buttons_sleep_check(void) {
     __asm__ volatile("dsb sy" ::: "memory");
     if (wake) {
         __atomic_store_n(&gSwallowPower, 1, __ATOMIC_RELEASE);
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         __atomic_store_n(&gWakeUserActive, 1, __ATOMIC_RELEASE);
+#endif
     }
     return wake;
 }

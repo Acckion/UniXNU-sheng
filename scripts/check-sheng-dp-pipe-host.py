@@ -32,13 +32,24 @@ code = [function(s) for s in ('bool waitMask(', 'void dpDpuWriteSsppFrame(', 'vo
                               'bool sheng_dp_get_resume_mode(', 'bool sheng_dp_dpu_start(',
                               'bool sheng_dp_dpu_stop(', 'void sheng_dp_sleep_quiesce(',
                               'void sheng_dp_sleep_wake(')]
+tablet = [function(s) for s in ('uint32_t dpBootArgLevel()', 'bool tabletDpCable(', 'void clearSinkInfo(',
+                                'bool teardownDpLocked(', 'void tabletDpStepLocked(',
+                                'bool sheng_dp_altmode_is_acked(', 'void sheng_dp_altmode_reset_link(',
+                                'uint32_t sheng_dp_altmode_receive(', 'int sheng_dp_control(',
+                                'void sheng_dp_sleep_quiesce(', 'void sheng_dp_sleep_wake(')]
+battery = (PACKAGE / 'ShengBattery.cpp').read_text()
+swap = battery[battery.index('static const char kArgDpUor'):battery.index('dpSwapEnabled = dpUor != 0;') + len('dpSwapEnabled = dpUor != 0;')]
 with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp)
     (out / 'sheng-dp-types.inc').write_text('\n\n'.join(types) + '\n')
     (out / 'sheng-dp-pipe.inc').write_text('\n\n'.join(code) + '\n')
-    exe = out / 'sheng-dp-pipe-host'
-    subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-tautological-pointer-compare',
-                    '-Wno-pointer-bool-conversion', '-Wno-address', '-Wno-unknown-warning-option', '-O1', '-g',
-                    '-fsanitize=address,undefined', '-I', str(PACKAGE), '-I', str(out),
-                    str(PACKAGE / 'tests/sheng_dp_pipe_host.cpp'), '-o', str(exe)], check=True)
-    raise SystemExit(subprocess.run([str(exe)], env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'}).returncode)
+    (out / 'sheng-dp-swap.inc').write_text(swap + '\n')
+    (out / 'sheng-dp-tablet.inc').write_text('\n\n'.join(tablet) + '\n')
+    for target, platform in [('pipe', 'OSX'), ('tablet', 'IOS')]:
+        exe = out / f'sheng-dp-{target}-host'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-tautological-pointer-compare',
+                        '-Wno-pointer-bool-conversion', '-Wno-address', '-Wno-unknown-warning-option', '-O1', '-g',
+                        '-fsanitize=address,undefined', '-I', str(PACKAGE), '-I', str(out),
+                        f'-DXNU_TARGET_OS_{platform}=1', str(PACKAGE / f'tests/sheng_dp_{target}_host.cpp'),
+                        '-o', str(exe)], check=True)
+        subprocess.run([str(exe)], env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'}, check=True)

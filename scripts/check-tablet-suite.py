@@ -10,7 +10,8 @@ import sys
 import time
 
 DEVICE = Path(__file__).resolve().parents[1]
-HOST = """audio-client audio-command audio-enhancement audio-lifecycle audio-mic audio-stock audio-stream
+HOST = """sheng-dp sheng-dp-pipe sheng-sleep backlight-curve
+          audio-client audio-command audio-enhancement audio-lifecycle audio-mic audio-stock audio-stream
           audioreach battery charge-thermal display-standby gpu-dcvs-policy keyboard-cover keyboard-link
           keyboard-service keyboard-trace panel-power qrtr qsh-als thermal-level thermal-policy touch-diag-export
           touch touch-lid touch-wake wifi-awdl wifi-link wifi-log-export wifi-scan wifi-scan-policy wifi-scan-result"""
@@ -30,6 +31,7 @@ def main():
     tests = [('scripts/check-' + name + '-host.py',) for name in HOST.split()]
     tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
     tests += [
+        ('tests/tablet-bluetooth/replay.py',),
         ('tests/tablet-usb/replay.py',),
         ('tests/brightness/test_restore.py',),
         ('tests/tablet-display/replay.py', a.tree),

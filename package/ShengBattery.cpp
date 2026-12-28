@@ -247,8 +247,9 @@ class ShengBattery : public IOPMPowerSource {
     uint32_t panAttempts = 0;
     // PD-Source single-cable USB-C DP monitors attach as Power Sink + Data UFP (partner=DFP).
     // Without DR_Swap (SET_UOR DFP, leaving power role as Sink), some monitors never enter DP
-    // Alt Mode. Enabled by default when DP PAN is active; override with dp-uor=0.
-    bool dpSwapEnabled = true, dpSwapArmed = false;
+    // Alt Mode. On iPadOS an unenumerated Mac is indistinguishable from this
+    // case during USB bring-up. Never request this swap without dp-uor=1.
+    bool dpSwapEnabled = false, dpSwapArmed = false;
     uint32_t dpSwapSentGen = 0, dpSwapRetries = 0;
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     int rootAcSent = -1;    // the AC state last sent to IOPMrootDomain, -1 until first known reading
@@ -1140,7 +1141,7 @@ class ShengBattery : public IOPMPowerSource {
             }
             IOSimpleLockUnlock(self->ringLock);
             if (!length) break;
-            if (qcom_ucsi_receive && length >= 4 && (data[0] | data[1] << 8 | data[2] << 16 | (uint32_t)data[3] << 24) == 32779u) {
+            if (qcom_ucsi_receive && length >= 4 && ((uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24) == 32779u) {
                 self->ucsiSend(qcom_ucsi_receive(data, length, self->ucsiOut));
                 self->observeCable();
                 self->pump();
@@ -1230,7 +1231,11 @@ public:
         uint32_t delay = 0;
         if (PE_parse_boot_argn("ucsi-delay", &delay, sizeof delay)) ucsiDelayMs = delay > 600 ? 600000u : delay * 1000u;
         static const char kArgDpUor[] SHENG_BAT_DC = "dp-uor";
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS
+        uint32_t dpUor = 0;
+#else
         uint32_t dpUor = 1;
+#endif
         PE_parse_boot_argn(kArgDpUor, &dpUor, sizeof dpUor);
         dpSwapEnabled = dpUor != 0;
         loop = IOWorkLoop::workLoop();

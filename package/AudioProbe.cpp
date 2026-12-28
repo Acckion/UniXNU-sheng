@@ -2043,6 +2043,7 @@ void audioThread(void *, wait_result_t) {
     serve(0);
 }
 extern "C" void sheng_audio_sleep_quiesce(void);
+extern "C" void sheng_audio_sleep_resume(void);
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 IOReturn audioSleepWake(void *, void *, natural_t message, IOService *, void *, vm_size_t) {
     switch (message) {
@@ -2051,10 +2052,7 @@ IOReturn audioSleepWake(void *, void *, natural_t message, IOService *, void *, 
         break;
     case kIOMessageSystemWillNotSleep:
     case kIOMessageSystemHasPoweredOn:
-        if (gAudioStorage) {
-            __atomic_store_n(&gAudio.sleepRequested, 0u, __ATOMIC_RELEASE);
-            wakeAudioLoop();
-        }
+        sheng_audio_sleep_resume();
         break;
     default:
         break;
@@ -2064,6 +2062,12 @@ IOReturn audioSleepWake(void *, void *, natural_t message, IOService *, void *, 
 #endif
 }  // namespace
 
+extern "C" void sheng_audio_sleep_resume(void) {
+    if (gAudioStorage) {
+        __atomic_store_n(&gAudio.sleepRequested, 0u, __ATOMIC_RELEASE);
+        wakeAudioLoop();
+    }
+}
 extern "C" void sheng_audio_sleep_quiesce(void) {
     if (!gAudioStorage || !__atomic_load_n(&gAudio.serving, __ATOMIC_ACQUIRE)) return;
     const uint32_t already = __atomic_exchange_n(&gAudio.sleepRequested, 1u, __ATOMIC_ACQ_REL);

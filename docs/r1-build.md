@@ -329,7 +329,7 @@ trusted session and recovery after one reconnect separately. If enumeration
 is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
-Include all eight historical controls in the final verification command.
+Include all nine historical controls in the final verification command.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -339,15 +339,95 @@ Include all eight historical controls in the final verification command.
 --reference-r8 "$R8_MENU" "$R8_PAYLOAD" \
 --reference-r9i "$R9I_MENU" "$R9_PAYLOAD" \
 --reference-r10 "$R10_MENU" "$R10_PAYLOAD" \
---reference-r11 "$R11_MENU" "$R11_PAYLOAD"
+--reference-r11 "$R11_MENU" "$R11_PAYLOAD" \
+--reference-r12 "$R12_MENU" "$R12_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11 and R12.
+All 68 entries must match across R10, R11, R12 and R13.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
-audio and USB paths. Keep the installed R11 readback locally for recovery.
+audio and USB paths. Keep the installed R12 readback locally for recovery.
+
+## R13 hardware checks
+
+R12 enumerated over USB with the existing trust record and reconnected after
+a cable cycle. An OS-initiated reboot stalled once. Keep the hardware
+bootloader shortcut as the recovery route. Before the radio change R12
+paired with AirPods in discovery mode. During the second comparison the
+tablet showed one other device and a nearby Mac showed four or five. The
+last ten classic inquiry requests in the R12 ring received five results.
+Those results and the LE advertising count can include repeated devices.
+
+R13 retains the R12 launch policy, audio routes, GPU runtime, B1 backlight
+and K2 power-key timing. ArmCpu reads the two IPI defaults through
+`PE_parse_boot_argn`. Both remain 1 in the compiled defaults, freeing loader
+space for `als=2 dp=1 platform-sleep=1`. The verification chain checks both
+defaults and the exact argument delta. The 68 runtime files, Android boot
+inputs, Data seed and volume bindings must match R12.
+
+### Bluetooth
+
+The generated sheng overlay is pinned to
+[QcaBluetooth 2e10ce0c](https://github.com/UniXNU/QcaBluetooth/tree/2e10ce0cb3282d24ba511dc3ac11b9d108ec2073).
+It uses the scheduling idea in Linux
+[hci_start_interleaved_discovery_sync](https://github.com/torvalds/linux/blob/master/net/bluetooth/hci_sync.c#L7060-L7070).
+The board implementation acts on complete HCI frames. After the controller
+accepts a general Classic inquiry it doubles the interval of a requested
+active 1M scan with an open filter, at least 50 percent duty and interval
+at most 100 ms. The window stays unchanged. Coded PHY, multiple PHYs, passive
+scans and Wi-Fi coexistence keep their original policy. The adapter emits
+no extra commands and leaves the upstream restore buffer intact.
+
+Inquiry completion, timeout, cancellation, service closure or reset ends
+eligibility. A scan parameter error inhibits pacing until controller restart.
+The next native parameter command outside the inquiry restores normal timing.
+An already enabled scan can keep its last timing until the stack reconfigures it.
+The overlay leaves pairing, persisted keys and device visibility to the OS.
+Run `python3 tests/tablet-bluetooth/replay.py` with the pinned submodule present.
+
+Read the `ShengDiscovery` property on the bluetooth service as 24 little-endian
+32-bit words. The order is version, enabled, active, requests, accepts, completions,
+cancels, failures, requested length, requested result limit, current and total
+results, inquiries with results, first and best milliseconds, overlapping active
+parameter sets, changed sets, original interval, window, sent interval, scan
+errors, raw inquiry results, legacy LE reports and extended LE reports.
+Use deltas during a stable 20-second Settings scan and compare with a known
+discoverable accessory. Confirm that the changed-set count moves before
+attributing any improvement. No names, addresses or packet bodies are exported.
+
+### Light, USB-C and sleep
+
+- The ADSP sensor path feeds the tablet's paired backlight work loop. Valid
+  samples drive bounded fades. Manual changes take priority and a blank
+  panel ignores stale targets. On AppleARMBacklight read `ShengALS`. Verify
+  Stage 6, rising Samples, changing MilliLux under shade and ambient light,
+  then compare A, B and LastDBV when Hold and Fading clear. The driver's
+  internal target does not establish the position of a system slider or the
+  availability of the accessibility switch.
+- The `dp=1` build checks the cable, physical mode, orientation, HPD, DPCD and
+  EDID. A Mac USB connection must keep its ordinary role. There is no automatic
+  test image and no desktop output in the link probe. Replug a real display
+  to test detection, then restore the normal data cable.
+- `platform-sleep=1` enables a guarded suspend-to-idle experiment. The boot CPU
+  waits with context retained, and secondary cores can power off. The PM root
+  requires a registered board callback and checks the actual key, panel and
+  cable before the final transition. Connected USB or unknown role blocks it.
+  A 15-second fallback wakes the test and prevents repeated cycles after a
+  timer or failed wake. This never schedules a reboot. Boot-core collapse and
+  cluster collapse stay off. Test a short power-key cycle off cable, reconnect
+  after unlocking, then verify the counters, audio, brightness and Bluetooth.
+- On AppleARMBacklight, `ShengSleep` contains 18 little-endian words in order.
+  These are version, registration, sleeps, lid and power wakes, will-sleep and
+  has-powered-on counts, last blocker, CPU phase, entries, interrupt, reason,
+  unarmed, masked, CPU-off failures, ticks and the low/high halves of elapsed
+  counter ticks. A dark screen alone cannot verify entry. Check the change
+  in CPU entries and power wakes, the completed phase and the wake source.
+  A blocker of zero before the first entry carries no completion evidence.
+
+Recover with the verified R12 B-slot readback if needed. Leave the other slot,
+HyperOS, recovery and the dedicated darwin volume intact.
 
 ## Compare with installed R4
 
@@ -376,7 +456,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R12 with a dual-r12 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R13 with a dual-r13 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

@@ -196,6 +196,14 @@ public:
     void setProperty(const char *, OSObject *) {}
     void setProperty(const char *, const char *) {}
     void setProperty(const char *, bool) {}
+    bool sleepPublishOK = true;
+    unsigned sleepPublishes = 0;
+    bool setProperty(const char *key, void *data, unsigned length) {
+        if (!key || __builtin_strcmp(key, "ShengSleep") || !data ||
+            length != 18 * sizeof(uint32_t) || !sleepPublishOK) return false;
+        ++sleepPublishes;
+        return true;
+    }
     void registerService() {}
     virtual IOReturn setProperties(OSObject *) { return kIOReturnSuccess; }
     static IOService *getPlatform() { return nullptr; }
