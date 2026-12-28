@@ -308,7 +308,28 @@ attributing the failure. Before testing sleep or audio, unlock once and
 check the host USB tree and native pairing service. A prior pairing can
 suppress the prompt. Do not erase trust settings as a connectivity test.
 
-Include all seven historical controls in the final verification command.
+## R12 USB comparison
+
+R11 saved 64 rounds over 127 seconds with no write errors. The host saw
+no USB device after unlock. The controller matched and the network stack
+registered. The first sampled thread of lockdownd had the same switch
+count for the last 20 of 21 samples. A destination classified as launchd
+does not establish which job owns the outstanding request.
+
+The A2 media job exited repeatedly about ten seconds apart in both R10
+and R11. R12 restores the original sheng exclusion for that job alone on
+iPadOS 27, while retaining the full profile and its native pairing path.
+Clients receive no A2 service. Features that require it remain unavailable.
+No licenses, authorization responses or account data are supplied. Stock
+jobs and client programs in the runtime are unchanged. The next boot
+rewrites the launch policy, so an R11 rollback also restores its job list.
+
+Use the same cable. Check host enumeration, availability in usbmux, a
+trusted session and recovery after one reconnect separately. If enumeration
+is still absent, compare the counter sequence with R11 and revisit the
+hypothesis before making any further service changes.
+
+Include all eight historical controls in the final verification command.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -317,15 +338,16 @@ Include all seven historical controls in the final verification command.
 --reference-r7 "$R7_MENU" "$R7_PAYLOAD" \
 --reference-r8 "$R8_MENU" "$R8_PAYLOAD" \
 --reference-r9i "$R9I_MENU" "$R9_PAYLOAD" \
---reference-r10 "$R10_MENU" "$R10_PAYLOAD"
+--reference-r10 "$R10_MENU" "$R10_PAYLOAD" \
+--reference-r11 "$R11_MENU" "$R11_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match between R10 and R11.
+All 68 entries must match across R10, R11 and R12.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
-audio and USB paths. Keep the installed R10 readback locally for recovery.
+audio and USB paths. Keep the installed R11 readback locally for recovery.
 
 ## Compare with installed R4
 
@@ -354,7 +376,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R11 with a dual-r11 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R12 with a dual-r12 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

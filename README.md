@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-**R11** adds a bounded [USB startup trace](docs/r1-build.md#r11-usb-startup) to the R10 kernel. It keeps both menu entries and the five-second default to iPadOS. USB connectivity remains unverified.
+**R12** tests a [single board service change](docs/r1-build.md#r12-usb-comparison) for USB startup. The A2 media service is unavailable. After five seconds the menu starts iPadOS. Press volume up and then power for Android.
 
 **R10** restored reliable short presses for sleep and wake, the volume slider and hardware volume buttons in testing. The speaker sounded quiet. After cable reconnection the host still saw no iPad. Wi-Fi joined at startup and showed intermittent scan errors.
 

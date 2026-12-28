@@ -130,7 +130,15 @@ def compare_r9i(before, after):
 
 
 def compare_r10(before, after):
-    compare_tablet(before, after, 'dual-r10', 'dual-r11', (
+    compare_usb_control(before, after, 'dual-r10', 'dual-r11')
+
+
+def compare_r11(before, after):
+    compare_usb_control(before, after, 'dual-r11', 'dual-r12')
+
+
+def compare_usb_control(before, after, prior, current):
+    compare_tablet(before, after, prior, current, (
         'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
         'log-power=1', 'log-display=1', 'lite=0', 'gpu-addon=1', 'fb-half=2',
         'dpu-ubwc=2', 'dpu-vblank=1', 'awdl=0', 'board-clock=8'))
@@ -162,7 +170,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label in ("R9I", "R10") else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -175,20 +183,28 @@ def verify_tablet(a, work, inputs, label):
     return previous, receipt, tree
 
 
-def verify_r10(a, meta, work, new, addon):
-    previous, receipt, old = verify_tablet(a, work, a.reference_r10, 'R10')
+def verify_usb_control(a, meta, work, new, addon, inputs, label, compare):
+    previous, receipt, old = verify_tablet(a, work, inputs, label)
     require(receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
-            'wrong R10 menu')
-    compare_r10(previous, meta)
+            label + ' menu mismatch')
+    compare(previous, meta)
     require(pack['compare'](old, new)['changed_properties'] == ['random-seed'],
-            'different device tree versus R10')
+            'different device tree versus ' + label)
     name = payload.KERNEL + '.gpuaddon'
     control = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
     require(hashlib.sha256(control).hexdigest() == previous['firmware_files'][name]
-            and control == addon and len(read_addon(control)) == 68, 'different R10 runtime')
+            and control == addon and len(read_addon(control)) == 68, label + ' runtime mismatch')
     return previous, old, dict(image=receipt['file_sha256'], runtime_changed=[],
                                unchanged_files=68, seed_equal=True, stock_menu_preserved=True,
                                metadata=['epoch', 'build-tag'])
+
+
+def check_usb_exclusions(before, after):
+    # Compare the built-in argument, not a name also found in the optional lite list.
+    key = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 disable-jobs='
+    old = b'com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException'
+    for kernel, expected in ((before, old), (after, old + b',com.apple.fairplayd.A2')):
+        require(kernel.count(key) == 1 and key + expected + b' ' in kernel, 'unexpected board job policy')
 
 
 def verify_r9i(a, meta, work, new, addon):
@@ -298,6 +314,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r11', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='verify the single board job difference against R11')
     p.add_argument('--reference-r10', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='check the USB service build against the installed R10')
@@ -405,10 +424,19 @@ def main():
         control = None
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
                 == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
-                == bool(a.reference_r10), 'provide all controls for a paired R11')
+                == bool(a.reference_r10) == bool(a.reference_r11), 'provide all controls for a paired R12')
         if a.reference_r4:
             addon = actual[payload.KERNEL + '.gpuaddon']
-            r10_meta, r10_tree, control10 = verify_r10(a, meta, w / 'control10', new, addon)
+            r11_meta, r11_tree, control11 = verify_usb_control(
+                a, meta, w / 'control11', new, addon, a.reference_r11, 'R11', compare_r11)
+            prior_kernel = subprocess.check_output(
+                ['mtype', '-i', w / 'control11/verify.fat', '::/' + payload.KERNEL])
+            require(hashlib.sha256(prior_kernel).hexdigest() == r11_meta['firmware_files'][payload.KERNEL],
+                    'R11 control kernel mismatch')
+            check_usb_exclusions(prior_kernel, actual[payload.KERNEL])
+            del prior_kernel
+            r10_meta, r10_tree, control10 = verify_usb_control(
+                a, r11_meta, w / 'control10', r11_tree, addon, a.reference_r10, 'R10', compare_r10)
             r9_meta, r9_tree, control9 = verify_r9i(a, r10_meta, w / 'control9', r10_tree, addon)
             r8_meta, r8_tree, control8 = verify_r8(a, r9_meta, w / 'control8', r9_tree)
             r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
@@ -455,6 +483,8 @@ def main():
         summary['reference_r8'] = control8
         summary['reference_r9i'] = control9
         summary['reference_r10'] = control10
+        summary['reference_r11'] = control11
+        summary['new_unavailable_jobs'] = ['com.apple.fairplayd.A2']
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

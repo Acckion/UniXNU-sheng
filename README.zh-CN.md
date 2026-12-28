@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-**R11** 在 R10 基础上增加了[USB 启动状态记录](docs/r1-build.md#r11-usb-startup)。菜单仍在 5 秒后默认进入 iPadOS，按音量加选择 Android，短按电源确认。USB 连接尚待实机验证。
+**R12** 只调整[一项开机服务](docs/r1-build.md#r12-usb-comparison)，用于验证 USB 是否能恢复。此版不提供 A2 媒体服务。菜单仍在 5 秒后启动 iPadOS，按音量加再短按电源可进入 Android。
 
 **R10** 实机短按熄屏、亮屏稳定，音量条和实体音量键恢复，响度偏低。拔插后 Mac 仍看不到 iPad。Wi-Fi 开机可自动连接，出现过短时扫描失败。
 

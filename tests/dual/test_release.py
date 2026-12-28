@@ -313,6 +313,19 @@ class ControlImage(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 compare(old, bad)
 
+    def test_r12_excludes_only_the_board_respawn(self):
+        verify = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        prefix = b'owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 disable-jobs='
+        old = prefix + b'com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException'
+        new = old + b',com.apple.fairplayd.A2'
+        check = verify['check_usb_exclusions']
+        check(old + b' ', new + b' ')
+        for invalid in (old, new + b',com.apple.adid', new + b'.other', new + b' ' + new):
+            with self.assertRaises(ValueError):
+                check(old + b' ', invalid + b' ')
+        with self.assertRaises(ValueError):
+            check(new + b' ', new + b' ')
+
     def test_only_selfcheck_changes(self):
         compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_probe']
         probe = 'wifi-bin/sheng-selfcheck'

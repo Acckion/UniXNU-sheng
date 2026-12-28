@@ -57,6 +57,27 @@ static unsigned char scratch[4096];
 static void reset(void){enabled=1;jobs[0]=0;calls=opens=closes=md_error=open_error=short_write=chown_error=bad_owner=close_error=marker_exists=0;written_size=0;setup_arg=reset_arg=svc_arg=lite_arg=unlink_error=unlinks=0;enable_arg[0]=0;}
 static int run(void){return sheng_boot_watchdog_policy(NULL,(uintptr_t)scratch);}
 int main(void){
+ /* Replay the actual board exclusions without reusing an earlier boot's plist. */
+ const char *arg=strstr(PE_builtin_boot_args," disable-jobs=");
+ assert(arg);arg+=strlen(" disable-jobs=");
+ size_t n=strcspn(arg," ");
+ assert(n && n<sizeof(jobs));
+ if(SHENG_IPADOS27_POLICY){
+  const char *a2="<key>com.apple.fairplayd.A2</key><true/>";
+  for(int variant=0;variant<=2;++variant) {
+   reset();lite_arg=variant;memcpy(jobs,arg,n);jobs[n]=0;assert(!run());
+   written_data[written_size]=0;
+   const char *item=strstr((char*)written_data,a2);
+   assert(item&&!strstr(item+strlen(a2),"com.apple.fairplayd.A2"));
+   if(!variant){
+    char expected[1024];
+    int len=snprintf(expected,sizeof(expected),"%s%s%s%s%s%s%s",policy_head,policy_watchdogd,
+      "<key>com.apple.cameracaptured</key><true/>","<key>com.apple.CommCenter</key><true/>",
+      "<key>com.apple.ReportMemoryException</key><true/>",a2,policy_tail);
+    assert(len>0 && (size_t)len==written_size && !memcmp(written_data,expected,written_size));
+   }
+  }
+ }else assert(!strstr(PE_builtin_boot_args,"com.apple.fairplayd.A2"));
  reset();enabled=0;assert(!run()&&!calls);
  reset();enabled=0;strcpy(jobs,"com.apple.identityservicesd,com.apple.locationd");assert(!run()&&strstr((char*)written_data,"<key>com.apple.identityservicesd</key><true/><key>com.apple.locationd</key><true/>")&&!strstr((char*)written_data,"watchdogd"));
  reset();strcpy(jobs,"com.apple.locationd");assert(!run()&&strstr((char*)written_data,"watchdogd")&&strstr((char*)written_data,"com.apple.locationd"));

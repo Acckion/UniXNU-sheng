@@ -96,8 +96,10 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchd
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     "disable-jobs=com.apple.ReportMemoryException "
 #elif SHENG_IPADOS27_POLICY
-    // Use the same full service set as fuxi. This Wi-Fi board lacks its modem and camera stack.
-    "disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException "
+    // No modem or camera stack. Keep the stock sheng exclusion for the unsupported
+    // A2 job (KeepAlive, exits every ten seconds). Its services stay unavailable.
+    // All clients, device trust, pairing and media authorization remain native.
+    "disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException,com.apple.fairplayd.A2 "
 #else
     "disable-jobs=com.apple.cameracaptured,com.apple.ReportMemoryException "
 #endif
@@ -222,6 +224,9 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  if(lite)for(const char *c=lite_jobs;*c;) {
 #if SHENG_IPADOS27_POLICY
   if(svc && native_job_default(&c,svc))continue;
+  // A built-in board exclusion can also be present in the optional lite profile.
+  const char *end=c;while(*end && *end!=',')++end;
+  if(job_in_list(jobs,c,(size_t)(end-c))) {c=*end?end+1:end;continue;}
 #endif
   if((error=append_job(&c)))return error;
  }
