@@ -253,6 +253,34 @@ class ControlImage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.keys(old, dict(new, **{field: old[field]}))
 
+    def test_r8_wake_audio_usb(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_r8']
+        args = ('build-tag=dual-r8 epoch=8 buttons=1 sheng-tap-ms=175 log=1 '
+                'dpu-layers=2 audio=4 log-audio=1 usb=1 backlight=1 touch=4')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r8')
+        new = dict(self.after, kernel_args=args.replace('dual-r8', 'dual-r9'), kernel_sha256='r9')
+        compare(old, new)
+        for opt in args.split():
+            if opt.startswith('build-tag='):
+                continue
+            with self.subTest(opt=opt), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'].replace(opt, '')))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] += '-bad'
+            with self.assertRaises(ValueError):
+                compare(old, bad)
+
+    def test_usb_role_source_guard(self):
+        adapt = runpy.run_path(str(SCRIPTS / 'sheng_usb_ready.py'))['adapt']
+        mock = ('#include "OriginalUsbXdciABI.h"\nvoid roleThread(void *, wait_result_t) {\n'
+                '        enterRole(role);\n'
+                '            if (gRoleApplied != kRoleHost) IOLockSleep(gRoleLock, &gRoleWanted, THREAD_UNINT);')
+        self.assertIn('retry.check(device, attached,', adapt(mock))
+        for bad in (mock + mock, '', mock.replace('enterRole(role)', 'enterRole(other)'), adapt(mock)):
+            with self.assertRaises(ValueError):
+                adapt(bad)
+
     def test_two_layers_only(self):
         before = dict(self.after, kernel_sha256='R5')
         after = dict(before, kernel_args='epoch=4 build-tag=dual-r6 dpu-layers=2 log=1 awdl=0')

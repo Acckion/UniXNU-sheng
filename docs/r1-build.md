@@ -203,6 +203,28 @@ Two prelinks matched. The host passed 52 commands, 60 dual tests and
 nine menu tests. The B-slot readback matched all 192 MiB. Seven other
 protected partitions and both partition tables matched the baseline.
 
+## R9I device results
+
+Keep the verified R4, R5, R6 and R7 comparisons. Add the installed R8
+control to compare runtime, ABI, device tree and kernel changes.
+
+```sh
+--reference-r8 "$R8_MENU" "$R8_PAYLOAD"
+```
+
+Use the iPadOS-first [dual menu](dual-menu.md#timeout-and-rollback) for
+the primary image. The R9 control and R9I contain the same dual-r9 kernel.
+Both prelinks matched with six retained stubs and no missing symbols.
+The R9I checks passed 52 host commands, 62 dual tests and 11 menu tests.
+All eight EFI files, 68 runtime files and the storage seed were checked.
+
+The installed menu timed out into iPadOS. A 195 s run yielded 98 records
+with no log write errors. Volume control and wake remained unreliable.
+The service published, but no speaker stream started. USB observed cable
+changes and 260 retries with no controller power-on. The Mac did not see
+an iPad interface. These observations supersede any inference of working
+hardware from the offline checks. See [driver notes](fuxi-port.md#r9i-observations).
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
@@ -230,7 +252,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R8. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R9I with a dual-r9 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

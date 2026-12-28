@@ -66,7 +66,7 @@ def main():
 
         ios = "-DXNU_TARGET_OS_IOS=1"
         version = "-D__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__="
-        for name in ("buttons", "backlight", "touch", "usb"):
+        for name in ("buttons", "backlight", "touch", "usb", "speaker"):
             check(name, [ios, version + "270000"])
         for profile, flags in (
             ("iPadOS 17", [ios, version + "170711"]),

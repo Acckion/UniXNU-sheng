@@ -51,6 +51,13 @@ def sample(raw):
 
 
 class Policy(unittest.TestCase):
+    def test_timeout_mapping(self):
+        self.assertEqual(menu.menu_default("ipados"), ("Image-01", 1, "iPadOS 27"))
+        self.assertEqual(menu.menu_default("android"), ("Image-00", 0, "Android"))
+        for invalid in ("", "recovery", "Image-02", "other", None):
+            with self.assertRaises(ValueError):
+                menu.menu_default(invalid)
+
     def test_reject_unqualified_loader(self):
         candidate = bytearray(0x3000C0)
         with self.assertRaisesRegex(ValueError, "header"):
@@ -137,6 +144,16 @@ class Policy(unittest.TestCase):
 @unittest.skipUnless(all(os.environ.get(k) for k in ("KSHIM_SOURCE", "MENU_SAMPLE", "STOCK_SAMPLE")),
                      "set KSHIM_SOURCE, MENU_SAMPLE and STOCK_SAMPLE for the offline fixture")
 class LocalMenu(unittest.TestCase):
+    target = os.environ.get("MENU_DEFAULT", "ipados")
+
+    def test_timeout_target(self):
+        other = "android" if self.target == "ipados" else "ipados"
+        table = self.tool.manifest.parse(self.tool.boot.parse(self.image)["kernel"])
+        self.assertEqual(table["timeout_ms"], 5000)
+        self.assertEqual(table["entries"][table["default_entry"]]["name"], menu.menu_default(self.target)[2])
+        with self.assertRaises(ValueError):
+            menu.verify_header(self.tool, self.image, self.stock, other)
+
     @classmethod
     def setUpClass(cls):
         work = tempfile.TemporaryDirectory()
@@ -146,7 +163,7 @@ class LocalMenu(unittest.TestCase):
         cls.image = bytearray(Path(os.environ["MENU_SAMPLE"]).read_bytes())
 
     def test_damaged_image(self):
-        blob, length = menu.verify_header(self.tool, self.image, self.stock)
+        blob, length = menu.verify_header(self.tool, self.image, self.stock, self.target)
         kernel = self.tool.boot.parse(self.image)["kernel"]
         slot = self.tool.manifest.parse(kernel)["entries"][1]
         raw = kernel[slot["offset"]:slot["offset"] + slot["size"]]
@@ -167,7 +184,7 @@ class LocalMenu(unittest.TestCase):
                 self.image[offset] ^= 1
                 try:
                     with self.assertRaises(ValueError):
-                        menu.verify_header(self.tool, self.image, self.stock)
+                        menu.verify_header(self.tool, self.image, self.stock, self.target)
                 finally:
                     self.image[offset] ^= 1
 

@@ -861,7 +861,15 @@ for i in range(xhci_abi.get('base_slots', 168), len(xhci_slots)):
 xhci_header += f'}};\nstatic_assert(sizeof(AppleUSBXHCI)=={xhci_abi["instance_size"]},"Original controller instance size");\n'
 (USB_OUT / 'OriginalUsbXhciABI.h').write_text(xhci_header)
 usb_flags = ('-I', str(USB_OUT), '-I', str(USB), '-I', str(KITS))
-compile_cpp(USB / 'QcomDwc3.cpp', USB_OUT / 'QcomDwc3.o', usb_flags)
+usb_source = USB / 'QcomDwc3.cpp'
+if not MACOS and BUILD == '24A446':
+    import runpy
+    adapt = runpy.run_path(str(DEVICE / 'scripts/sheng_usb_ready.py'))['adapt']
+    usb_flags += ('-DSHENG_TABLET_USB_READY=1',)
+    adapted = USB_OUT / 'QcomDwc3.cpp'
+    adapted.write_text(adapt(usb_source.read_text()))
+    usb_source = adapted
+compile_cpp(usb_source, USB_OUT / 'QcomDwc3.o', usb_flags)
 compile_cpp(KITS / 'UsbProbe.cpp', USB_OUT / 'UsbProbe.o', usb_flags)
 usb_raw = (USB_OUT / 'QcomDwc3.o').read_bytes()
 usb_found = object_symbols(usb_raw)
@@ -1230,7 +1238,7 @@ if (CAM / 'include/QcomCamPipeline.h').exists() and (CAM / 'kernel/QcomCameraDar
 sources += [Path(name) for name in json.loads((IRIS_OUT / 'c/report.json').read_text())['source']]
 for directory in ('include', 'kernel', 'src', 'shim'):
     sources += sorted((IRIS / directory).rglob('*.h')) + sorted((IRIS / directory).glob('*.cpp'))
-sources += [KITS / name for name in ('ShengKeyPath.h', 'SmmuBypass.h', 'AppsSmmuLock.h', 'UsbProbe.cpp', 'AppleARMBacklight.cpp',
+sources += [KITS / name for name in ('ShengKeyPath.h', 'ShengTabletAudio.h', 'ShengUsbRetry.h', 'SmmuBypass.h', 'AppsSmmuLock.h', 'UsbProbe.cpp', 'AppleARMBacklight.cpp',
             'ShengDisplayStandby.cpp', 'ShengDisplayStandby.h', 'ShengPanelPower.cpp', 'ShengPanelPower.h',
             'ShengDscPps.h', 'ShengDpu9Backend.cpp', 'ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h',
             'ShengBattery.cpp', 'ShengBattmgr.c', 'ShengBattmgr.h', 'ShengAdc5Gen3.h', 'ShengChargeThermal.h',
@@ -1266,7 +1274,7 @@ sources += [DEVICE / 'scripts' / name for name in ('prepare-sheng-stock-audio.py
 sources += [Path(item['path']) for item in stock_report['inputs']]
 if stock_manifest:
     sources += [Path(stock_manifest).resolve()]
-sources += [USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
+sources += [DEVICE / 'scripts/sheng_usb_ready.py', USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
 
 
 def source_name(path):

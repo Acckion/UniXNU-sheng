@@ -97,6 +97,13 @@ static void thread_block(void *) {
 }
 #include "buttons.inc"
 #if SHENG_TABLET_KEY_PATH
+static bool canWake;
+static unsigned notices;
+extern "C" bool sheng_display_key_wake_eligible(void) {return canWake;}
+extern "C" void sheng_request_key_activity(void) {
+    assert(!output.empty() && !output.back().second);
+    ++notices;
+}
 static ShengKeyHistory buttonHistory = {};
 extern "C" void sheng_key_path_record(unsigned code) {
     buttonHistory.record(code, (unsigned)(mach_absolute_time()/1000));
@@ -174,7 +181,20 @@ int main() {
     assert(tmp[3] == ShengKeyDown && tmp[5] == ShengKeySentDown);
     assert(tmp[7] == ShengKeyUp && tmp[9] == ShengKeySentUp);
     assert(tmp[2] == 1 && tmp[4] == 1 && tmp[6] == 41 && tmp[8] == 176);
+    assert(!notices);
+    canWake = true;
+    run({{1000, 2}, {41000, 0}});
+    assert(notices == 1 && output.size() == 2 && output[1] == Report(176000, 0));
+    run({{1000, 2}, {259000, 0}});
+    assert(notices == 2);
+    run({{1000, 2}, {555000, 0}});
+    run({{1000, 2}, {20000, 6}, {30000, 2}, {61000, 0}});
+    run({{1000, 2}, {30000, 0, false}});
+    run({{1000, 2}, {30000, 0}}, "0");
+    assert(notices == 2);
+    canWake = false;
     puts("PASS power-only edge timing, immediate down, K2 release and bounded history");
+    puts("PASS wake notice after physical release, suppress chords and unreliable edges");
 #else
     static_assert(!SHENG_IPADOS27_BUTTONS, "key path not active on iPadOS 27");
 #endif

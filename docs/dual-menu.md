@@ -1,12 +1,32 @@
 # Dual boot on sheng
 
-The menu has two entries, **Android** (HyperOS) and **iPadOS 27**. Waiting five seconds starts Android. Volume down selects iPadOS. A short press of Power confirms the selection. A volume key cancels the timer. The menu uses a solid dark background, physical keys and no saved last-boot preference.
+The menu has two entries, **Android** (HyperOS) and **iPadOS 27**. R9I waits five seconds and starts iPadOS 27. Press Volume Up to select Android. A short press of Power confirms the selection. A volume key cancels the timer. The menu uses a solid dark background, physical keys and no saved last-boot preference.
 
 This is an offline host tool for the existing 1 TB sheng layout with a dedicated 256 GiB `darwin` partition. It never communicates with a tablet or changes partitions. Keep every device image, backup, payload report and output outside the source checkout. The tested layout has a 192 MiB `boot_b` partition. Check the device layout and keep an independent recovery backup before considering deployment. An Android update can change the required base image.
 
+## Timeout and rollback
+
+The current host tools default to `--default-os ipados` for both build and verification.
+`Image-01` (index 1) is the second entry. `Image-00` (index 0) retains the
+original Android kernel. Each target has an independent manifest hash after
+normalizing only the compressed initrd length. Selecting a different target
+for verification must fail. To reproduce an Android-first control use
+`--default-os android` on both commands and `MENU_DEFAULT=android` on the
+fixture tests. The integrated release check requires iPadOS first and
+selects Android explicitly for its historical R4 through R8 controls.
+
+The installed R9I changed one byte relative to the R9 control, the low
+byte of default_entry at offset 12 in the v0.1 manifest. The 5 s timeout,
+selector, both kernels, EFI contents and stock Android backup were identical.
+The full 192 MiB readback matched and a hands-off reboot reached iPadOS.
+A bootloader may still count attempts on an unconfirmed B slot. After
+writing a boot image, start HyperOS once and verify its slot confirmation
+before repeated iPadOS reboots. Keep both the pre-change menu and the
+original stock image for recovery.
+
 ## Source and dependencies
 
-[The menu tools](../tools/dual-menu/) and [the reviewed patch](../tools/dual-menu/kshim-dual.patch) are a separate GPL-3.0-only integration of [KuriyamaMirai08/kShimC4sheng-3OS](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS/tree/1a7620e16d9ac5560080680d4a5de183dd4ab289). See [COPYING](../tools/dual-menu/COPYING) and [upstream licensing and credits](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS/blob/1a7620e16d9ac5560080680d4a5de183dd4ab289/LICENSES.md). The patch adapts the menu, removes the background image, increases DT scratch space and keeps the default Android boot selection. It preserves upstream attribution. The wrapper reuses the upstream runtime builder, MultiBootKernelPatcher, Android boot parser, FDT editor, FAT parser and LZ4 compressor. This repository carries source changes only. The menu license does not grant distribution rights to vendor kernels, firmware or OS payloads.
+[The menu tools](../tools/dual-menu/) and [the reviewed patch](../tools/dual-menu/kshim-dual.patch) are a separate GPL-3.0-only integration of [KuriyamaMirai08/kShimC4sheng-3OS](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS/tree/1a7620e16d9ac5560080680d4a5de183dd4ab289). See [COPYING](../tools/dual-menu/COPYING) and [upstream licensing and credits](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS/blob/1a7620e16d9ac5560080680d4a5de183dd4ab289/LICENSES.md). The patch adapts the menu, removes the background image, increases DT scratch space and removes saved boot selection. The manifest in the outer boot image sets the default entry. It preserves upstream attribution. The wrapper reuses the upstream runtime builder, MultiBootKernelPatcher, Android boot parser, FDT editor, FAT parser and LZ4 compressor. This repository carries source changes only. The menu license does not grant distribution rights to vendor kernels, firmware or OS payloads.
 
 Prepare local Git checkouts containing these commits. The tool reads committed trees in a temporary directory. CrDK's upstream builder also checks its checkout's current revision.
 

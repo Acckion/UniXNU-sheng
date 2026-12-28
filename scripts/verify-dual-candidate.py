@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import runpy
 import subprocess
@@ -88,8 +89,8 @@ def compare_r6(before, after):
                 'runtime changed versus R6 ' + name)
 
 
-def compare_r7(before, after):
-    """Retain R7 engine options, diagnostics, runtime and storage on R8."""
+def compare_tablet(before, after, old, new, options):
+    """Require the previous build's options, runtime and data seed."""
     def normalized(record, tag):
         args = record['kernel_args'].split()
         keys = [arg.partition('=')[0] for arg in args]
@@ -100,29 +101,66 @@ def compare_r7(before, after):
                  'log=1', 'log-audio=1'} <= set(args), 'input or audio settings')
         return [arg for arg in args if not arg.startswith(('epoch=', 'build-tag='))]
 
-    require(normalized(before, 'dual-r7') == normalized(after, 'dual-r8'),
-            'unexpected change in R8 boot arguments')
+    require(normalized(before, old) == normalized(after, new)
+            and set(options) <= set(after['kernel_args'].split()),
+            'unexpected change in ' + new + ' boot arguments')
     for field in ('kernel_sha256', 'payload_kernel_sha256'):
-        require(before[field] != after[field], 'stale R7 kernel')
+        require(before[field] != after[field], 'stale kernel from ' + old)
     for name in [payload.SEED] + [payload.KERNEL + suffix for suffix in ('.gpuaddon', '.trustcache', '.vroot')]:
         require(before['firmware_files'][name] == after['firmware_files'][name],
-                'runtime changed versus R7 ' + name)
+                'runtime changed versus ' + old + ' ' + name)
 
 
-def verify_r7(a, meta, work, new):
-    image, source = a.reference_r7
-    require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R7 menu required')
+def compare_r7(before, after):
+    compare_tablet(before, after, 'dual-r7', 'dual-r8', ())
+
+
+def compare_r8(before, after):
+    compare_tablet(before, after, 'dual-r8', 'dual-r9', ('usb=1', 'backlight=1', 'touch=4'))
+
+
+def check_graph(root):
+    # Validate the source format for the new adapter without copying any asset.
+    base = root / 'Library/Audio/Tunings/AID2029'
+    graph = plistlib.loads((base / 'VAD/graph_configurations.plist').read_bytes())
+    for key in ('speaker_general', 'speaker_raw', 'speaker_local_systemsound'):
+        require(graph['Configurations'][key]['busChannelCounts'] == [[2, 8]], 'unreviewed route ' + key)
+    hal = (base / 'HAL/speaker_hal.dspg').read_text()
+    require('format audioFormatInterleaved (48000 8i)' in hal and
+            'wire AudioInterleaver out audioFormatInterleaved' in hal, 'unreviewed HAL rate or channel map')
+    return dict(rate=48000, channels=8, physical_channels=2)
+
+
+def verify_tablet(a, work, inputs, label):
+    image, source = inputs
+    require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
+    reference.default_os = "android"  # R4 through R8 predate the iPadOS-first menu.
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
     receipt = menu.package(reference, work)
     require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
             and hashfile(image) == receipt['file_sha256']
-            and json.loads(reference.report.read_text()) == previous, 'R7 control mismatch')
-    compare_r7(previous, meta)
-    old = pack['read_adt'](subprocess.check_output(
+            and json.loads(reference.report.read_text()) == previous, label + ' control mismatch')
+    tree = pack['read_adt'](subprocess.check_output(
         ['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL + '.adt']))
+    return previous, receipt, tree
+
+
+def verify_r8(a, meta, work, new):
+    previous, receipt, old = verify_tablet(a, work, a.reference_r8, 'R8')
+    compare_r8(previous, meta)
+    require(pack['compare'](old, new)['changed_properties'] == ['random-seed'], 'different device tree versus R8')
+    return previous, old, dict(image=receipt['file_sha256'], runtime_unchanged=True,
+                               graph=check_graph(a.os_root), acoustic_id=2029,
+                               usb='device-mux-and-deferred-pm', keys='isolated-user-active',
+                               metadata=['epoch', 'build-tag'])
+
+
+def verify_r7(a, meta, work, new):
+    previous, receipt, old = verify_tablet(a, work, a.reference_r7, 'R7')
+    compare_r7(previous, meta)
     require(pack['compare'](old, new)['changed_properties'] == ['acoustic-id', 'random-seed'],
             'different device tree versus R7')
     return previous, dict(image=receipt['file_sha256'], runtime_unchanged=True, display_layers=2,
@@ -134,6 +172,7 @@ def verify_r6(a, meta, work):
     image, source = a.reference_r6
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R6 menu required')
     reference = argparse.Namespace(**vars(a))
+    reference.default_os = "android"  # R4 through R8 predate the iPadOS-first menu.
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -150,6 +189,7 @@ def verify_r5(a, meta, work):
     image, source = a.reference_r5
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R5 menu required')
     reference = argparse.Namespace(**vars(a))
+    reference.default_os = "android"  # R4 through R8 predate the iPadOS-first menu.
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -168,6 +208,7 @@ def verify_reference(a, meta, work):
     for name in ('scripts/build-boot-runtime.py', 'drivers/DarwinBoot/Test/packed_ramdisk.py'):
         require(hashfile(tree / name) == hashfile(a.tree / name), 'different runtime verification tools')
     reference = argparse.Namespace(**vars(a))
+    reference.default_os = "android"  # R4 through R8 predate the iPadOS-first menu.
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -197,6 +238,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r8', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='compare R9 against the installed R8 menu')
     p.add_argument('--reference-r7', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R8 against the installed R7 menu')
@@ -206,6 +250,7 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
+    a.default_os = "ipados"
     a.action, a.unixnu, a.report = 'verify', None, a.payload.with_suffix('.json')
     meta = json.loads(a.report.read_text())
     proof = json.loads(a.prelink.read_text())
@@ -237,7 +282,7 @@ def main():
                 and receipt['firmware_fd_sha256'] == menu.FD
                 and receipt['qualified_driver_sha256'] == menu.DARWIN_BOOT_PE,
                 'boot loader and XNU page geometry differ')
-        require(receipt['default'] == 'Android' and receipt['entries'] == ['Android', 'iPadOS 27']
+        require(receipt['default'] == 'iPadOS 27' and receipt['entries'] == ['Android', 'iPadOS 27']
                 and receipt['timeout_ms'] == 5000 and receipt['stock_kernel_equal'] is True
                 and receipt['efi_files_compared'] == 8, 'menu profile differs')
         # verify.fat is decoded from the menu by verify_header and unpack, independent of payload.img.
@@ -259,6 +304,10 @@ def main():
         names = {name for group in native.symbols().values() for name in group}
         require({'_sheng_key_path_record', '_sheng_key_path_read', '_native_buttons_set_sink'} <= names,
                 'missing combined key observations')
+        require({'_sheng_request_key_activity', '_sheng_display_key_wake_eligible', '_sheng_usb_ready'} <= names,
+                'missing tablet wake or USB integration')
+        require(b'com.apple.driver.AppleUSBDeviceMux\0' in actual[payload.KERNEL],
+                'missing DeviceMux component')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -281,10 +330,12 @@ def main():
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime_tree, control = a.tree, None
-        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6) == bool(a.reference_r7),
-                'provide all controls for a paired R8')
+        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
+                == bool(a.reference_r7) == bool(a.reference_r8),
+                'provide all controls for a paired R9')
         if a.reference_r4:
-            r7_meta, control7 = verify_r7(a, meta, w / 'control7', new)
+            r8_meta, r8_tree, control8 = verify_r8(a, meta, w / 'control8', new)
+            r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
             control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
             intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
             runtime_tree, control = verify_reference(a, intermediate, w / 'control')
@@ -325,6 +376,7 @@ def main():
         summary['reference_r5_to_r6'] = control5
         summary['reference_r6_to_r7'] = control6
         summary['reference_r7'] = control7
+        summary['reference_r8'] = control8
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

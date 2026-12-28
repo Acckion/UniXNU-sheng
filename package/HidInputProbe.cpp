@@ -13,6 +13,9 @@
 #include <mach/kmod.h>
 #include <mach/mach_time.h>
 #include "ShengKeyPath.h"
+#if SHENG_TABLET_KEY_PATH
+#include <IOKit/pwr_mgt/RootDomain.h>
+#endif
 #include <kern/clock.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/pwr_mgt/RootDomain.h>
@@ -34,6 +37,15 @@ extern "C" void sheng_key_path_record(unsigned code) {
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     keyHistory.record(code, (uint32_t)(ns / 1000000ull));
+}
+// The power manager normally receives a separate activity notice. In
+// R8 the HID release succeeded but the compositor could remain blank.
+extern "C" void sheng_request_key_activity(void) {
+    if (IOPMrootDomain *root = IOService::getPMRootDomain()) {
+        if (!sheng_display_key_wake_eligible()) return;
+        sheng_key_path_record(ShengKeyActivity);
+        root->requestUserActive(root, "sheng power key");
+    }
 }
 extern "C" unsigned sheng_key_path_read(unsigned *out, unsigned cap) {
     return keyHistory.copy(out, cap);

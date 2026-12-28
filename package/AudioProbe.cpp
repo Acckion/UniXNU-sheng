@@ -41,6 +41,7 @@ extern "C" {
 #include "ShengAudioAbi.h"
 #if defined(SHENG_NATIVE_IOA2_AUDIO) && SHENG_NATIVE_IOA2_AUDIO && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
 #include "NativeIOA2Audio.h"
+#include "ShengTabletAudio.h"
 #endif
 }
 #include <IOKit/IOService.h>
@@ -1008,11 +1009,9 @@ bool submit(uint64_t n) {
         const uint32_t q15 = native_ioa2_volume_q15(__atomic_load_n(&gAudio.ioa2->speaker_volume, __ATOMIC_RELAXED));
         const int16_t *ring = gAudio.ioa2->speaker_ring;
         const uint64_t pos = gAudio.ioa2OutPos;
-        for (uint32_t i = 0; i < pFrames; ++i) {
-            const uint32_t idx = (uint32_t)((pos + i) % NATIVE_IOA2_RING_FRAMES) * kChannels;
-            dst[2 * i]     = (int16_t)(((int32_t)ring[idx]     * (int32_t)q15) >> 15);
-            dst[2 * i + 1] = (int16_t)(((int32_t)ring[idx + 1] * (int32_t)q15) >> 15);
-        }
+        static_assert(kChannels == 2, "stock sheng DSP consumes stereo");
+        sheng_tablet_stereo(dst, ring, NATIVE_IOA2_RING_FRAMES,
+                            (uint32_t)(pos % NATIVE_IOA2_RING_FRAMES), pFrames, q15);
         gAudio.ioa2OutPos = pos + pFrames;
     }
 #endif
@@ -1982,7 +1981,7 @@ bool publishService() {
     cfg.service_counters = native_audio_service;
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
     cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER | (gAudio.micReady ? NATIVE_IOA2_EP_MIC : 0u);
-    cfg.speaker_channels = SHENG_AUDIO_OUT_CHANNELS;
+    cfg.speaker_channels = ShengTabletOutputChannels;
     cfg.mic_channels = SHENG_AUDIO_IN_CHANNELS;
     cfg.manufacturer = "Apple";
     const int rc = native_ioa2_audio_publish(&cfg);

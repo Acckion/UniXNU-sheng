@@ -12,7 +12,7 @@
 
 The [paired R5 build](docs/r1-build.md#compare-with-installed-r4) keeps the R4 runtime files, trust bundle, root policy and Data seed. Use the same private seed for the kernel build and EFI. The build checks 197 virtual methods and all 46 audio calls in the actual menu. A full 192 MiB R5 readback matched. R5 reached the lock screen and accepted touch input. Sound, USB and wake need separate observations.
 
-**ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu defaults to HyperOS after five seconds. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
+**ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu starts iPadOS 27 after five seconds. To start HyperOS, select **Android** with Volume Up and confirm with Power. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
 
 | Need | Start here |
 | --- | --- |

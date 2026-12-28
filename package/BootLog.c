@@ -264,6 +264,7 @@ extern volatile uint64_t native_ufs_block_reads __attribute__((weak_import)), na
 extern volatile int native_staged_apps_stage __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern unsigned sheng_key_path_read(unsigned *, unsigned) __attribute__((weak_import));
+extern volatile uint32_t sheng_usb_ready[8] __attribute__((weak_import));
 // Platform sleep: ShengSleep.cpp's counters and ArmCpu's (drivers/ArmCpu/ArmCpuSleep.h layout).
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 struct armcpu_sleep_stats {uint32_t phase, entries, spurious, last_intid, last_reason, cpu_off_failures; uint64_t asleep_ticks;
@@ -2342,6 +2343,12 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                native_usb_stats[7], native_usb_stats[8], native_usb_stats[9], native_usb_stats[10], native_usb_stats[11], native_usb_stats[12],
                native_usb_stats[13]);
       at = put(out, at, cap, row, sizeof row);
+      if (&sheng_usb_ready && sheng_usb_ready[1]) {
+        snprintf(row, sizeof row, "[usb ready] mux=%x initial=%x published=%u flags=%x calls=%u last=%x left=%u",
+                 sheng_usb_ready[0], sheng_usb_ready[2], sheng_usb_ready[3], sheng_usb_ready[4],
+                 sheng_usb_ready[5], sheng_usb_ready[6], sheng_usb_ready[7]);
+        at = put(out, at, cap, row, sizeof row);
+      }
       snprintf(row, sizeof row, "[usb core] reset=%x dsts=%x dcfg=%x gctl=%x phy=%x start=%u power=%x load=%x", native_usb_stats[14], native_usb_stats[15],
                native_usb_stats[16], native_usb_stats[17], native_usb_stats[18], native_usb_stats[19], native_usb_stats[20], native_usb_stats[21]);
       at = put(out, at, cap, row, sizeof row);

@@ -13,7 +13,7 @@
 #if SHENG_TABLET_KEY_PATH
 enum : unsigned {
     ShengKeyCombined = 1, ShengKeyDown, ShengKeyUp, ShengKeySentDown, ShengKeySentUp,
-    ShengKeyHidOK, ShengKeyHidFailed, ShengKeyBlank, ShengKeyVisible
+    ShengKeyHidOK, ShengKeyHidFailed, ShengKeyBlank, ShengKeyVisible, ShengKeyActivity
 };
 
 // The observer never blocks a key, display or input worker. A busy reader
@@ -49,6 +49,8 @@ struct ShengKeyHistory {
         return n;
     }
 };
+extern "C" bool sheng_display_key_wake_eligible(void);
+extern "C" void sheng_request_key_activity(void);
 extern "C" void sheng_key_path_record(unsigned code);
 extern "C" unsigned sheng_key_path_read(unsigned *out, unsigned cap);
 #endif

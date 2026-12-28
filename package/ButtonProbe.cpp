@@ -209,6 +209,14 @@ struct PowerRelease {
     Sink owner = nullptr;
     void *context = nullptr;
     bool pending = false;
+    bool wakeCandidate = false;
+    uint64_t wakeEnd = 0;
+
+    void afterRelease() {
+        const bool notify = wakeCandidate && mach_absolute_time() <= wakeEnd && sameSink();
+        wakeCandidate = false;
+        if (notify && sheng_display_key_wake_eligible()) sheng_request_key_activity();
+    }
 
     bool sameSink() const {
         return owner && __atomic_load_n(&gSink, __ATOMIC_ACQUIRE) == owner && gSinkContext == context;
@@ -222,9 +230,12 @@ struct PowerRelease {
 #endif
             owner(context, 0);
             native_buttons_stats[2] = native_buttons_stats[2] + 1;
+            afterRelease();
         }
     }
     void before(uint32_t mask, bool reliable) {
+        if (!reliable || (mask & ~kReportPower) || (pending && mask) || !sameSink())
+            wakeCandidate = false;
         if (!until) return;
         if (pending && (mask || !reliable || !sameSink() || mach_absolute_time() >= until)) finish();
         if (!reliable || (mask & ~kReportPower) || !sameSink()) until = 0;
@@ -237,6 +248,10 @@ struct PowerRelease {
         owner = __atomic_load_n(&gSink, __ATOMIC_ACQUIRE);
         context = gSinkContext;
         until = minimum && reliable && !last && mask == kReportPower && owner ? mach_absolute_time() + minimum : 0;
+        if (until) {
+            wakeCandidate = sheng_display_key_wake_eligible();
+            wakeEnd = until + minimum;
+        }
         if (owner) {
 #if SHENG_TABLET_KEY_PATH
             if ((last ^ mask) & kReportPower)
@@ -244,6 +259,7 @@ struct PowerRelease {
 #endif
             owner(context, mask);
             native_buttons_stats[2] = native_buttons_stats[2] + 1;
+            if (last == kReportPower && !mask && reliable) afterRelease();
         }
     }
 };

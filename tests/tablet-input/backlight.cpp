@@ -98,7 +98,14 @@ int main() {
     CHECK(native_backlight_stats[2] == 707);
 
     // The display and lid gates must win over a user request until the new wake is ready.
+    native_backlight_stats[0] = 4;
+    CHECK(!sheng_display_key_wake_eligible());
     sheng_backlight_display(false);
+    CHECK(sheng_display_key_wake_eligible());
+    sheng_backlight_lid(true);
+    CHECK(!sheng_display_key_wake_eligible());
+    sheng_backlight_lid(false);
+    CHECK(sheng_display_key_wake_eligible());
     ShengBacklight::lidFired(&bl, &lid);
     CHECK(bl.target == 0);
     done(0); done(0); done(1); done(1);
@@ -107,6 +114,7 @@ int main() {
     CHECK(bl.target == 0 && bl.level == 1330 && !bl.scheduled);
     sheng_backlight_display(true);
     CHECK(gWaitingForFrame && gWaking);
+    CHECK(!sheng_display_key_wake_eligible());
     gMockNowMs += 599;
     ShengBacklight::wakeFired(&bl, &wake);
     CHECK(gWaitingForFrame && bl.target == 0);

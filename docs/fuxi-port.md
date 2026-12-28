@@ -64,6 +64,24 @@ stock tablet identifier in the generated product audio node. Retain the
 sheng DSP, routing and amplifier protection. The [R8 release check](r1-build.md#r8-audio-and-wake)
 verifies the packed tree before the physical volume and playback tests.
 
+## R9I observations
+
+R9 follows the [fuxi USB load order](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0d/package/UsbProbe.cpp#L46-L56)
+for AppleUSBDeviceMux. The sheng role worker retries an early device power
+request while the host is attached. It leaves descriptors to the system,
+retains the sheng host and peripheral paths, and never initiates pairing.
+The mux load succeeded on this tablet. The last request still returned
+`kIOPMNotYetInitialized`. None of the four watched properties were found
+on the controller. No host-side enumeration occurred.
+
+The AID2029 speaker graph in 24A446 uses eight channels at 48 kHz. The
+tablet path downmixes the four HF and LF pairs to stereo and limits the
+first playback test to one eighth digital peak. The DSP and amplifier
+protection remain in place. A buffer lookup and a control request occurred
+but speaker starts and writes stayed at zero. These are IOAudio2 callbacks.
+The legacy service column labels do not measure user-client opens on this
+path. Inspect the [power trace](tablet-input.md#r9-power-activity) separately.
+
 ## Sensors, wake and display
 
 The QSH observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.

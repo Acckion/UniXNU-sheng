@@ -1175,6 +1175,18 @@ extern "C" void sheng_backlight_lid(bool closed) {
     }
 }
 
+// The iPadOS Consumer report goes through the normal HID path. Qualify a
+// real short press against compositor state, independently of the brightness
+// slider. A dim panel, closed lid or system sleep is not a display wake.
+extern "C" bool sheng_display_key_wake_eligible(void) {
+    if (!kPairedPolling || native_backlight_stats[0] != 4) return false;
+    return __atomic_load_n(&gDisplayOff, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&gDisplayOn, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&gWaking, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&gSystemAsleep, __ATOMIC_ACQUIRE) && !isSystemSleeping();
+}
+
 // The display as its swaps tell (LegacyDisplayProbe.cpp, LidClamshell.h lid_display_from_swap): off at the compositor's blank frame,
 // the panel goes dark; on at the next frame with a surface, it stays dark until the display shows frames again, as after a wake (until
 // then it shows the boot framebuffer the display blanked). Called from the swap validation of the compositor's thread for every frame

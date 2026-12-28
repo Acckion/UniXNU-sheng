@@ -117,7 +117,12 @@ DARWIN_BOOT_PE = "e4594d1d3999261a1d57a1080ba9c2f04da9af3f31aa86c1bf74444a131b27
 DONOR_DTB = "508c3ab6e62f06f093c921a4a3ff40691b41d0ae3ca731ebbe253bbfa452831c"
 MENU_DTB = "6ef01d8c2467955f0e4412e6c41967ea66b993b729416e7a3884515a85ce680b"
 # K2 and AS1 have identical manifest bytes after normalizing the initrd length.
-MANIFEST = "37e453236142dd93336fc31b528ff42a3ae0be5fe0bc598844ef9602f38d456a"
+# The iPadOS-first profile changes just the u32 default_entry at offset 12.
+# Each profile pins all flags, offsets, timeout and original Android words.
+MANIFEST = {
+    "android": "37e453236142dd93336fc31b528ff42a3ae0be5fe0bc598844ef9602f38d456a",
+    "ipados": "46675f3a39f3d808fc6e20f5372a1b7b6014e1292a9e07122d5f8798998340c5",
+}
 BRANCH = "f0dc89ce2fbde227b54d651490829e8cab016b23a2cfe5ab52dc8ca2f9629541"
 SLOT, LIMIT, PAGE = 192 * MIB, 176 * MIB, 4096
 INITRD, MANIFEST_BYTES = 56623104, 396
@@ -175,7 +180,15 @@ def inputs(tool, args, work):
     return stock, uefi, dtb, files, inventory, payload_sha
 
 
-def assemble(tool, stock, uefi, dtb, files, runtime, work):
+BOOT_ITEMS = {"android": ("Image-00", 0, "Android"), "ipados": ("Image-01", 1, "iPadOS 27")}
+
+
+def menu_default(target):
+    require(target in BOOT_ITEMS, "unsupported menu default")
+    return BOOT_ITEMS[target]
+
+
+def assemble(tool, stock, uefi, dtb, files, runtime, work, target):
     require(runtime.stat().st_size == 4 * MIB and digest(runtime) == RUNTIME, "wrong menu runtime")
     blob = payload.compact(tool, files, work)
     require(len(blob) <= MAX_BLOB, "compressed initrd exceeds the tested layout")
@@ -187,7 +200,7 @@ def assemble(tool, stock, uefi, dtb, files, runtime, work):
         tool.upstream.patch_sheng_dtb(dtb, str(stage / "dtb"), initrd_index=3)
         require(digest(stage / "dtb") == MENU_DTB, "unexpected handoff DTB")
         names = {name: name for name in ("android", "uefi", "dtb", "packed")}
-        options = SimpleNamespace(runtime="runtime", default_section="Image-00", timeout_ms=5000,
+        options = SimpleNamespace(runtime="runtime", default_section=menu_default(target)[0], timeout_ms=5000,
                                   entry_name="iPadOS 27", fat32="initrd", deepin_boot=None)
         ini = stage / "pack.ini"
         tool.upstream.write_pack_ini(str(ini), options, names)
@@ -207,7 +220,7 @@ def assemble(tool, stock, uefi, dtb, files, runtime, work):
         return tool.boot.build(stock, packed)
 
 
-def verify_header(tool, image, stock):
+def verify_header(tool, image, stock, target):
     require(len(image) <= LIMIT or len(image) == SLOT, "unknown outer image size")
     boot = tool.boot.parse(image)
     kernel = boot["kernel"]
@@ -220,7 +233,7 @@ def verify_header(tool, image, stock):
     end = table["manifest_offset"]
     require(table["version"] == "0.1" and table["manifest_size"] == MANIFEST_BYTES
             and end + MANIFEST_BYTES == table["image_size"] == len(kernel)
-            and table["default_entry"] == 0 and table["timeout_ms"] == 5000,
+            and table["default_entry"] == menu_default(target)[1] and table["timeout_ms"] == 5000,
             "unexpected manifest size, default or timeout")
     entries = table["entries"]
     require([e["name"] for e in entries] ==
@@ -233,7 +246,7 @@ def verify_header(tool, image, stock):
     # v0.1 entry 3 starts at byte 260. Its second u64 is the only variable field.
     normalized = bytearray(kernel[end:])
     struct.pack_into("<Q", normalized, 268, 0)
-    require(sha(normalized) == MANIFEST and table["shim_offset"] == entries[4]["offset"],
+    require(sha(normalized) == MANIFEST[target] and table["shim_offset"] == entries[4]["offset"],
             "unexpected manifest flags, offsets or Android backup")
     require(sha(kernel[:8]) == BRANCH, "wrong menu entry branch")
     original = bytearray(kernel[:entries[0]["size"]])
@@ -264,13 +277,13 @@ def package(args, work):
     tool = toolkit(args.kshim, work)
     stock, uefi, dtb, files, inventory, payload_sha = inputs(tool, args, work)
     if args.action == "build":
-        image = assemble(tool, stock, uefi, dtb, files, args.runtime, work)
+        image = assemble(tool, stock, uefi, dtb, files, args.runtime, work, args.default_os)
         if args.pad_to_slot:
             image = image.ljust(SLOT, b"\0")
     else:
         require(args.image.stat().st_size <= SLOT, "oversized input image")
         image = args.image.read_bytes()
-    blob, length = verify_header(tool, image, stock)
+    blob, length = verify_header(tool, image, stock, args.default_os)
     raw = payload.unpack(blob)
     require(len(raw) == payload.compact_size(sum(map(len, files.values()))), "unexpected compact FAT size")
     check = work / "verify.fat"
@@ -289,7 +302,7 @@ def package(args, work):
                 payload_sha256=payload_sha, uefi_sha256=UEFI, runtime_sha256=RUNTIME,
                 firmware_fd_sha256=FD, bootshim_sha256=BOOTSHIM, darwin_boot_revision=DARWIN_BOOT,
                 qualified_driver_sha256=DARWIN_BOOT_PE, cpu_page_bytes=16384, l2_block_bytes=32 * MIB,
-                default="Android", entries=["Android", "iPadOS 27"], timeout_ms=5000,
+                default=menu_default(args.default_os)[2], entries=["Android", "iPadOS 27"], timeout_ms=5000,
                 efi_files_compared=len(inventory), stock_kernel_equal=True, device_tested=False)
 
 
@@ -308,6 +321,8 @@ def main():
                             ("verify", "audit an existing dual menu without rebuilding")):
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("--kshim", type=Path, required=True)
+        cmd.add_argument("--default-os", choices=tuple(BOOT_ITEMS), default="ipados",
+                         help="five-second timeout target, also checked during verification")
         cmd.add_argument("--stock-boot", type=Path, required=True)
         cmd.add_argument("--ipados-boot", type=Path, required=True, help="firmware and default payload donor")
         cmd.add_argument("--uefi-fd", type=Path, help="replace only the FD of a pinned donor, requires --payload")

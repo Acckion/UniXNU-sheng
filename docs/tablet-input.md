@@ -16,6 +16,17 @@ BL_EN defaults remain in effect on all three earlier paths. The bounded
 touch snapshot is shared across targets and preserves the existing
 coordinates for all in-range reports. The USB source is unchanged.
 
+## R9 power activity
+
+After a reliable short power press on a blank display, issue at most one
+root-domain user activity request on release. Both edges must have the same
+sink and a blank, awake display with an open lid. Do not synthesize an extra
+press, override sleep, unblank the panel or bypass the first frame wait.
+The observed R9I trace has 38 consecutive events with no overflow. One
+activity request was followed by a content validation after 738 ms, another
+blank 28 ms later and content 5186 ms after that. This sequence does not
+prove that the first frame reached the panel.
+
 ## R8 power reports
 
 On this target the combined touch and Consumer Control device already
@@ -36,6 +47,7 @@ A nonzero lost count or a gap between samples prevents a complete trace.
 | 4, 5 | State delivered to the button sink with power set, cleared |
 | 6, 7 | HID submission succeeded, failed |
 | 8, 9 | First blank, first content validation after a state change |
+| 10 | R9 requested root-domain user activity after an eligible tap |
 
 Other Consumer Control activity can produce 5 and 6. Count physical
 power taps with 2 and 3 only. A successful submission does not prove the

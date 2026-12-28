@@ -14,6 +14,9 @@ extern "C" void qcom_dwc3_diag(bool);
 extern "C" void qcom_dwc3_static_init(void) __asm__("__GLOBAL__sub_I_QcomDwc3.cpp");
 extern "C" volatile uint32_t native_usb_stats[54];
 extern "C" void qcom_dwc3_host_load(int);
+// sheng overlays the tablet USB role worker at build time. These
+// counters contain status codes only, never USB descriptors or identities.
+extern "C" {volatile uint32_t sheng_usb_ready[8] = {};}
 static void worker(void *, wait_result_t) {
     IOSleep(3000);
     if (qcom_dwc3_bring_up()) {
@@ -22,6 +25,12 @@ static void worker(void *, wait_result_t) {
         const OSReturn loaded = OSKextLoadKextWithIdentifier("com.apple.driver.AppleUSBXDCI");
         native_usb_stats[21] = (uint32_t)loaded;
         if (loaded != kOSReturnSuccess && loaded != kOSKextReturnStartStopError) {native_usb_stats[0] = (uint32_t)-9; thread_terminate(current_thread());}
+#if defined(SHENG_TABLET_USB_READY)
+        // Match the load order in Kerfand/UniXNU-fuxi 6f0cb0d, UsbProbe.cpp.
+        // A late device description still belongs to configd and the OS.
+        sheng_usb_ready[0] = (uint32_t)OSKextLoadKextWithIdentifier("com.apple.driver.AppleUSBDeviceMux");
+        sheng_usb_ready[1] = 1;
+#endif
         // The same for host mode: Apple's xHCI driver and the USB host family below it.
         qcom_dwc3_host_load((int)OSKextLoadKextWithIdentifier("com.apple.driver.usb.AppleUSBXHCI"));
         void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
