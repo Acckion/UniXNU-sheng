@@ -3,6 +3,7 @@
 """Replays of the v5 sheng startup, role-switch and display counters."""
 import json
 from pathlib import Path
+import re
 import runpy
 import unittest
 
@@ -113,6 +114,67 @@ class Startup(unittest.TestCase):
         self.assertNotIn('core', decode([b'[usb host] role=0 n=0 xhci=0']))
         self.assertEqual(decode([b'[usb host] role=20102 n=1 xhci=0'])['wanted'], 'device')
         self.assertEqual(decode([b'[usb host] role=20102 n=1 xhci=0'])['core'], 'host')
+
+    def test_cable_hints_are_separate_from_device_mode(self):
+        row = b'[usb ucsi] state=1100009 status=20280000 cci=0 changes=10002'
+        phy = b'[usb ss] retimer=75169 pcs=40 reverse=1 vbus=10000 ltssm=0/0 pipe=0 cycle=0'
+        r = decode([row, phy])
+        self.assertEqual(r['ucsi'], dict(state=9, connected_bit=True, usb_bit=True, partner_bits=1,
+                                         changes=2, errors=1))
+        self.assertEqual(r['phy'], dict(retimer_step=7, reverse_bit=1, pcs_status_bit6=1))
+        self.assertFalse({'core', 'phase', 'wanted'}.intersection(r))
+        self.assertNotIn('5169', json.dumps(r))
+        empty = decode([b'[usb ucsi] state=0 status=0 cci=0 changes=0',
+                        phy.replace(b'75169', b'0')])
+        self.assertNotIn('connected_bit', empty['ucsi'])
+        self.assertEqual(empty['phy'], {'retimer_step': 0})
+
+    def test_storage_and_addon_stages(self):
+        data = b'D st=5 hdr=1 gpt=0/0 lba=deadbeef pres=2 ld=3 wr=4 cm=5 er=6 pages=7'
+        addon = (b'A files=68 wr=12 same=55 fail=1 err=2 mount=5/0 mount2=5/0 '
+                 b'mount3=3/-22 mount4=2/0 mount5=0/0')
+        self.header()
+        self.slot(0, payload=b'#slot 0 t=2s tag=dual-r3\n[data]\n' + data + b'\n' + addon)
+        s = summarize(self.raw, TAG)['history'][0]
+        self.assertEqual(s['data'], dict(state=5, loaded=3, writes=4, errors=6))
+        self.assertEqual(s['addon']['wallpaper'], dict(stage=3, status=-22))
+        self.assertEqual(s['addon']['plugin']['stage'], 5)
+        self.assertEqual(s['addon']['failed'], 1)
+        self.assertNotIn('deadbeef', json.dumps(s))
+        self.assertEqual(decode([addon[:-1], data+b' extra']), {})
+
+    def test_presentation_counts_do_not_imply_visible_content(self):
+        row = (b'prepare calls=45 failures=2 retried=3 max_attempts=1 waited_ms=4 vsync hz=120 '
+               b'sent=99 arms=150 idle=1 late=0 start=1 refresh=1 fmt 3/4/5 no 0:00000000')
+        self.assertNotIn('paths', decode([row])['prepare'])
+        s = decode([row + b' direct 31 gpu 3/4 cpu 5/0',
+                    b'L st=3 req=6 lvl=133 a=121 b=123 xerr=0 irq=1 ea=ab eb=ac err=0 goal=140 fade=5'])
+        self.assertEqual(s['prepare']['calls'], 45)
+        self.assertEqual(s['prepare']['paths'], dict(direct=31, gpu8=3, gpu16=4, cpu8=5, cpu16=0))
+        self.assertEqual((s['panel']['initial_a'], s['panel']['initial_b']), (121, 123))
+        self.assertNotIn('display', s)
+        self.assertNotIn('panel', decode([row]))
+
+    def test_board_format_strings(self):
+        # Replay the producer strings, so a format change cannot silently turn
+        # a missing row into an apparent zero counter.
+        root = Path(__file__).resolve().parents[2] / 'package'
+        source = (root / 'BootLog.c').read_text() + (root / 'LegacyDisplayProbe.cpp').read_text()
+
+        def render(prefix):
+            fmt = re.search('"' + re.escape(prefix) + '([^"]*)"', source)
+            self.assertIsNotNone(fmt, prefix)
+            return re.sub(r'%(?:08)?(?:ll)?[uxd]', '1', prefix + fmt[1]).encode()
+
+        rows = [render(x) for x in ('D st=', 'A files=', 'L st=', '[usb] st=', '[usb core] reset=',
+                                    '[usb host] role=', '[usb ss] retimer=', '[usb ucsi] state=',
+                                    '[swap stats] validated ')]
+        rows.append(render('prepare calls=') + render(' fmt %u/'))
+        result = decode(rows)
+        for k in ('data', 'addon', 'panel', 'prepare', 'display', 'stage', 'start',
+                  'role_cycles', 'ucsi', 'phy'):
+            self.assertIn(k, result)
+        self.assertIn('paths', result['prepare'])
 
 
 if __name__ == '__main__':

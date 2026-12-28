@@ -71,3 +71,19 @@ python3 -B tests/dual/test_startup.py
 The input is an existing private 32 MiB v5 log window for this particular partition layout. The tool does not open a device or write files. It prints approved stage labels and counts. It ignores raw messages, frame data, identity, paths and unrecognized text. It checks the slot sequence and tag after wrapping and stops each slot at its first NUL. The two sources of USB status `-9` are a rejected DWC3 hardware ID and a failed AppleUSBXDCI load. The collector reports ambiguity without sufficient supporting fields. A published controller cannot establish enumeration or trust. A swap counter cannot establish the contents of the screen.
 
 A tag can be reused by multiple boots. The v5 tail format lacks a boot ID, so compare with a prior capture or use a unique build tag before attributing a checkpoint to a particular attempt. Keep raw logs private.
+
+### Distinguishing the next failure
+
+An offline comparison used the saved AS1 and R3 payloads and the sealed 24A446 OS. Both prelinks retained the same twelve USB-related entries, with the same two host-property personality exclusions. The generated XDCI header and both sets of USB address and binding objects matched. The XHCI header gained a forward declaration. The QcomDwc3 implementation changed. Both launch caches kept the original configd, mobile.lockdown and accessoryd jobs. The sealed USBDeviceConfiguration bundle is present and its standardMuxOnly profile specifies AppleUSBMux. These checks leave controller initialization, role selection, enumeration and the running system open.
+
+Read the rows in sequence within one boot. A missing field means no usable sample. The logger can omit a row before its provider starts, when a group is disabled or when it runs out of slot space.
+
+| Captured fields | Interpretation |
+| --- | --- |
+| data, addon | Storage progress and the plugin, launch job, wallpaper, audio and wallpaper layer mount stages. Stage 5 is the producer's completed mount check. A staged file can still fail to run. |
+| prepare, display | Compositor requests, scanout paths and swap lifecycle counts. The prepare row can truncate before the path breakdown. The swap row is conditional on a nonzero validated count. Compare consecutive samples before attributing a stall. |
+| panel | The two engine levels are the initial readbacks. They cannot establish the current brightness. |
+| phase, ucsi, phy | Controller phase, port-manager status bits and retimer progress. The producer nests the USB rows inside the battery probe guard. The port manager does not record a status-valid bit. A zero status word is inconclusive. |
+| requested, wanted, core | Snapshot after the role thread completed a cycle. A device role is a prerequisite for this Mac connection. Confirm enumeration on the Mac and verify trust separately. |
+
+The host tests render the board's own BootLog and LegacyDisplayProbe format strings. They also check missing rows, truncated counters and stale data. They have no device transport.

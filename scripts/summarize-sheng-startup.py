@@ -37,6 +37,34 @@ USB = re.compile(rb'\[usb\] st=(-?\d{1,4}) id=([0-9a-f]{1,8}) .{1,240} irq=(\d{1
 CORE = re.compile(rb'\[usb core\] .{1,200} start=(\d{1,10}) power=[0-9a-f]{1,8} load=([0-9a-f]{1,8})')
 ROLE = re.compile(rb'\[usb host\] role=([0-9a-f]{1,8}) n=(\d{1,10}) .*')
 SWAPS = re.compile(rb'\[swap stats\] validated (\d{1,10}) .{1,260} flips (\d{1,10}) latches (\d{1,10}) retires (\d{1,10}) .*')
+UCSI = re.compile(rb'\[usb ucsi\] state=([0-9a-f]{1,8}) status=([0-9a-f]{1,8}) cci=[0-9a-f]{1,8} changes=([0-9a-f]{1,8})')
+PHY = re.compile(rb'\[usb ss\] retimer=([0-9a-f]{1,8}) pcs=([0-9a-f]{1,8}) reverse=([01]) vbus=[0-9a-f]{1,8} '
+                 rb'ltssm=[0-9a-f]{1,8}/[0-9a-f]{1,8} pipe=[0-9a-f]{1,8} cycle=\d{1,10}')
+PREPARE = re.compile(rb'prepare calls=(\d{1,10}) failures=(\d{1,10}) retried=(\d{1,10}) max_attempts=\d{1,10} '
+                     rb'waited_ms=(\d{1,20}) vsync hz=(\d{1,10}) sent=(\d{1,20}) arms=\d{1,20} .*')
+PIXELS = re.compile(rb' direct (\d{1,10}) gpu (\d{1,10})/(\d{1,10}) cpu (\d{1,10})/(\d{1,10})$')
+DATA = re.compile(rb'D st=(\d{1,10}) hdr=\d{1,10} gpt=[0-9a-f]{1,8}/[0-9a-f]{1,8} lba=[0-9a-f]{1,16} '
+                  rb'pres=\d{1,20} ld=(\d{1,20}) wr=(\d{1,20}) cm=\d{1,20} er=(\d{1,20}) pages=\d{1,20}')
+ADDON = re.compile(rb'A files=(-?\d{1,10}) wr=(-?\d{1,10}) same=(-?\d{1,10}) fail=(-?\d{1,10}) err=(-?\d{1,10})'
+                   + b''.join(rb' mount' + n + rb'=(-?\d{1,10})/(-?\d{1,10})' for n in (b'', b'2', b'3', b'4', b'5')))
+BACKLIGHT = re.compile(rb'L st=(-?\d{1,10}) req=(-?\d{1,10}) lvl=(-?\d{1,10}) a=(-?\d{1,10}) b=(-?\d{1,10}) '
+                       rb'xerr=(-?\d{1,10}) irq=[0-9a-f]{1,8} ea=[0-9a-f]{1,8} eb=[0-9a-f]{1,8} '
+                       rb'err=(-?\d{1,10}) goal=-?\d{1,10} fade=-?\d{1,10}')
+
+
+def counters(keys, values):
+    return dict(zip(keys.split(), map(int, values), strict=True))
+
+
+def connector(fields):
+    # QcomUcsi.h ucsi_apply_conn_status and QcomDwc3.cpp ucsiStats. The log
+    # omits status_valid. A zero word may precede the first status response.
+    state, status, changes = (int(s, 16) for s in fields)
+    result = dict(state=state & 65535, changes=changes & 65535, errors=changes >> 16)
+    if status:
+        result.update(connected_bit=bool(status & (1 << 19)), usb_bit=bool(status & (1 << 21)),
+                      partner_bits=status >> 29)
+    return result
 
 
 def checkpoints(window, target):
@@ -95,6 +123,30 @@ def events(lines):
                     values[key] = ROLES.get((role >> (8*i)) & 255, 'unknown')
         elif m := SWAPS.fullmatch(row):
             values['display'] = dict(zip(('validated', 'flips', 'latches', 'retires'), map(int, m.groups())))
+        elif m := UCSI.fullmatch(row):
+            values['ucsi'] = connector(m.groups())
+        elif m := PHY.fullmatch(row):
+            # The low half of retimer is a chip ID. Only report the step.
+            step = int(m[1], 16) >> 16
+            values['phy'] = dict(retimer_step=step)
+            if step:
+                values['phy']['reverse_bit'] = int(m[3])
+            if step == 7:
+                values['phy']['pcs_status_bit6'] = (int(m[2], 16) >> 6) & 1
+        elif m := PREPARE.fullmatch(row):
+            values['prepare'] = counters('calls failed retried waited_ms vsync_hz vsync_sent', m.groups())
+            if paths := PIXELS.search(row):
+                values['prepare']['paths'] = counters('direct gpu8 gpu16 cpu8 cpu16', paths.groups())
+        elif m := DATA.fullmatch(row):
+            values['data'] = counters('state loaded writes errors', m.groups())
+        elif m := ADDON.fullmatch(row):
+            fields = m.groups()
+            addon = counters('files written same failed error', fields[:5])
+            for i, name in enumerate(('plugin', 'job', 'wallpaper', 'audio', 'wallpaper_layer')):
+                addon[name] = counters('stage status', fields[5+2*i:7+2*i])
+            values['addon'] = addon
+        elif m := BACKLIGHT.fullmatch(row):
+            values['panel'] = counters('stage requests level initial_a initial_b transfer_errors error', m.groups())
     if 'stage' in values:
         values['phase'] = stage_label(values['stage'], identifier, values.get('load'))
     return values
