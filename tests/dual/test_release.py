@@ -196,6 +196,7 @@ class ControlImage(unittest.TestCase):
         module = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
         self.check, p = module['compare_r4'], module['payload']
         self.display = module['compare_r5']
+        self.service = module['compare_r6']
         self.before = dict(kernel_args='epoch=2 build-tag=dual-r4 log=1 awdl=0',
                            firmware_files={k: str(i) for i, k in enumerate(sorted(p.FILES))},
                            payload_kernel_sha256='old')
@@ -212,6 +213,24 @@ class ControlImage(unittest.TestCase):
             other['firmware_files'][f] += 'x'
             with self.subTest(file=f), self.assertRaises(ValueError):
                 self.check(self.before, other)
+
+    def test_service_control(self):
+        before = dict(self.before, kernel_sha256='first',
+                      kernel_args='epoch=4 build-tag=dual-r6 dpu-layers=2 log=1 storage-probe=1')
+        after = dict(self.after, kernel_sha256='second',
+                     kernel_args='epoch=5 build-tag=dual-r7 dpu-layers=2 log=1 log-audio=1')
+        self.service(before, after)
+        for arg in ('', 'log-audio=0', 'log-audio=1 storage-probe=1', 'log-audio=1 usb=2', 'log-audio=1 log=1'):
+            with self.subTest(arg=arg), self.assertRaises(ValueError):
+                self.service(before, dict(after, kernel_args=after['kernel_args'].replace('log-audio=1', arg)))
+        for name in self.fixed:
+            changed = copy.deepcopy(after)
+            changed['firmware_files'][name] += 'changed'
+            with self.subTest(entry=name), self.assertRaises(ValueError):
+                self.service(before, changed)
+        for name in ('kernel_sha256', 'payload_kernel_sha256'):
+            with self.subTest(digest=name), self.assertRaises(ValueError):
+                self.service(before, dict(after, **{name: before[name]}))
 
     def test_two_layers_only(self):
         before = dict(self.after, kernel_sha256='R5')

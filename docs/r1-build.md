@@ -154,6 +154,36 @@ rejects unexpected option changes and duplicate keys. The R6 tag is
 `dual-r6`. The host suite passed 52 commands, 51 dual tests and nine
 menu tests. Compare readback and tagged counters separately.
 
+## R7 platform service
+
+R7 adds the tablet registration path for SoftwareAES and replaces the
+early checkpoint option with `log-audio=1`. Retain the R6 control in
+addition to the R4 and R5 inputs above.
+
+```sh
+--reference-r6 "$R6_MENU" "$R6_PAYLOAD"
+```
+
+The build checks the pinned provider and ABI header, all 181 virtual
+method attributes, ten imported calls and the parent class pointer.
+The paired verifier checks the unchanged runtime, storage seed and
+two-layer setting. Two independent prelinks matched. The host passed
+52 commands, 57 dual tests including the final import checks and nine
+menu tests. See [source and license](fuxi-port.md#platform-service-and-audio).
+
+All 192 MiB matched on readback. The display reached iPadOS. The
+`dual-r7` log contained 79 accepted samples over 157 seconds with
+no write errors. The provider reported state 1 and IOKit busy count
+zero at the ten-second check. The Mac still saw no tablet interface.
+The speaker endpoint was published by second four. After one buffer
+mapping the output engine recorded no starts. The volume stayed at 100
+and the control returned to maximum. No playback test was requested.
+The shared service counters in this driver record starts, control calls
+and buffer mappings. Older HAL labels can be misleading.
+The last display sample recorded 1,114 direct flips with zero copies.
+Repeated button reports during blanking sometimes preceded no new frames.
+Only a timed test can distinguish key handling from a slow display transition.
+
 ## Compare with installed R4
 
 Keep an independent verified R4 menu, its payload and report, its staged
@@ -181,7 +211,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R6. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve and trades the audio log group for startup checkpoints. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R7. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

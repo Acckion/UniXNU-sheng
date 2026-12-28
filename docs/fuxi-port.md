@@ -45,6 +45,17 @@ On this 16 GiB SKU the existing AS1 loader assigns a **4.75 GiB** XNU window. Th
 
 The board retains the charger hardware, thermal and voltage limits. The notification filter skips small repetitive adapter-voltage changes. A 30-sample replay retained 30 status refreshes and reduced notifications to two. Real charge current and temperature still require measurement. The phone's 67 W adapter class and role requests are not tablet charging settings.
 
+## Platform service and audio
+
+R7 uses the [fuxi probe](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0d/package/SoftwareAesProbe.cpp)
+with the sheng entry point. Its blob matches the earlier 5449614 reference.
+The bundled [NativeAES source](https://github.com/UniXNU/SoftwareAES/blob/85f57eb/NativeAES.cpp)
+and [license](../package/SoftwareAES/LICENSE) are from UniXNU/SoftwareAES 85f57eb.
+The device uses the J820AP method table and the existing system implementation for software keys only.
+No phone class addresses, hardware selectors or credentials are provided.
+Registration cleared a busy registry service in the R7 sample. USB and audio still require separate checks.
+See [R7 observations](r1-build.md#r7-platform-service).
+
 ## Sensors, wake and display
 
 The QSH observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.

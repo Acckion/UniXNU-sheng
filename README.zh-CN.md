@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**R7** 已写入 B 槽，完整读回一致并进入 iPadOS。[启动记录](docs/r1-build.md#r7-platform-service)显示系统服务已完成匹配，扬声器也已注册。音量仍无法调节，Mac 未识别到 iPad，亮屏需要多次按键。
+
 **R6** 开启了[双层显示](docs/r1-build.md#r6-display)。平板已进入 iPadOS，用户确认滑动明显改善、调光有效、可以截图。R5 的 1,312 次非空更新都依赖 CPU 复制。R6 的 11,315 次更新都由显示硬件直接完成，CPU 复制为零。累计次数无法代表滑动帧率。USB 识别、扬声器、音量控制和多任务仍待修复。
 
 **R5** 修正了这台 1 TB 版 sheng 的 [J820AP 音频入口](docs/r1-build.md#r5-audio)。R4 一次到达完整锁屏，另一次停在内核指针认证报错。R4 和 R4D 的音频调用都指向了 IOAVFamily，旧镜像仅供诊断。

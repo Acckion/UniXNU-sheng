@@ -86,6 +86,8 @@ def main():
     import sheng_ioa2
     donor = Image(cache.read_bytes())
     sheng_ioa2.check_donor(donor, Image)
+    import sheng_software_aes
+    sheng_software_aes.check_donor(donor, Image)
     panic_hook.check_reference(donor, Image(reference.read_bytes()), Image)
     del donor
     native = Image(Path(args[args.index("--kernel") + 1]).read_bytes())
@@ -109,6 +111,7 @@ def main():
     image = Image(output.read_bytes())
     panic_hook.check_image(image, Image, compiled, native)
     print("verified IOAudio2", sheng_ioa2.check_image(image, Image))
+    print("verified SoftwareAES", sheng_software_aes.check_image(image, Image))
     print("verified 13 J820AP function bindings and 2 data bindings")
 
 

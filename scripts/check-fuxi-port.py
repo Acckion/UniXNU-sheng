@@ -130,6 +130,8 @@ def target(path, sha):
         name = path[8:]
         if name in BOARD:
             return 'tablet', BOARD[name]
+        if name == 'SoftwareAesProbe.cpp':
+            return 'adapted', 'package/SoftwareAES/SoftwareAesProbe.cpp'
         if name == 'ModemProbe.cpp':
             return 'phone-only', 'dts/sheng.dts'
         if name == 'fuxi-logdump.m':

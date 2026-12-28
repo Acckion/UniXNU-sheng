@@ -1950,6 +1950,23 @@ bool micBringUp() {
     return true;
 }
 
+#if defined(SHENG_NATIVE_IOA2_AUDIO) && SHENG_NATIVE_IOA2_AUDIO && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
+// The publisher owns this state for the life of the kernel. The boot log
+// reads only counters, never ring contents, MMIO or user buffers.
+static int32_t ioa2PublishStatus = -1;
+static NativeIOA2SharedState *ioa2PublishedState;
+extern "C" void sheng_ioa2_report(uint32_t values[6]) {
+    const auto *s = __atomic_load_n(&ioa2PublishedState, __ATOMIC_ACQUIRE);
+    values[0] = (uint32_t)__atomic_load_n(&ioa2PublishStatus, __ATOMIC_ACQUIRE);
+    if (!s) return;
+    values[1] = __atomic_load_n(&s->published, __ATOMIC_ACQUIRE);
+    values[2] = __atomic_load_n(&s->speaker_running, __ATOMIC_ACQUIRE);
+    values[3] = __atomic_load_n(&s->speaker_volume, __ATOMIC_RELAXED);
+    values[4] = __atomic_load_n(&s->output_epoch, __ATOMIC_ACQUIRE);
+    values[5] = __atomic_load_n(&s->active_route, __ATOMIC_ACQUIRE);
+}
+#endif
+
 bool publishService() {
 #if defined(SHENG_NATIVE_IOA2_AUDIO) && SHENG_NATIVE_IOA2_AUDIO && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
     // Pure-kernel IOAudio2Device path for iPadOS 27 (zero userspace HAL plugins).
@@ -1968,8 +1985,11 @@ bool publishService() {
     cfg.speaker_channels = SHENG_AUDIO_OUT_CHANNELS;
     cfg.mic_channels = SHENG_AUDIO_IN_CHANNELS;
     cfg.manufacturer = "Apple";
-    if (native_ioa2_audio_publish(&cfg) == 0) {
+    const int rc = native_ioa2_audio_publish(&cfg);
+    __atomic_store_n(&ioa2PublishStatus, rc, __ATOMIC_RELEASE);
+    if (rc == 0) {
         gAudio.ioa2 = native_ioa2_audio_state();
+        __atomic_store_n(&ioa2PublishedState, gAudio.ioa2, __ATOMIC_RELEASE);
         gAudio.ioa2OutPos = 0;
         return true;
     }

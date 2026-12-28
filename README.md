@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R7** reached iPadOS after a verified B-slot install. The [registry and audio checks](docs/r1-build.md#r7-platform-service) confirmed a quiet registry and a published speaker. Volume remained unavailable, the Mac saw no iPad interface and wake needed repeated presses.
+
 **R6** enables the [two-layer display path](docs/r1-build.md#r6-display). The tablet reached iPadOS. The user could scroll, change brightness and take screenshots. The display latched 11,315 direct frames with zero CPU copies. R5 had 1,312 CPU copies with no direct frames. These cumulative counts do not measure scrolling frame rate. USB enumeration, speaker output, volume control and the App Switcher are still open.
 
 **R5** fixes a [J820AP audio binding mismatch](docs/r1-build.md#r5-audio) on the 1 TB sheng. The R4 menu reached a complete lock screen on one attempt and stopped in a kernel pointer authentication fault on another. The R4 and R4D audio thunks point into IOAVFamily. Keep those images for diagnosis only.

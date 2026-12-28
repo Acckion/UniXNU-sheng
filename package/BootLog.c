@@ -370,6 +370,7 @@ extern volatile uint32_t native_ufs_dpu_state __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_check[8] __attribute__((weak_import));
 extern uint32_t native_ufs_dpu_live(unsigned reg) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
+extern void sheng_ioa2_report(uint32_t [6]) __attribute__((weak_import));
 extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
 extern volatile int32_t native_adsp_audio[8] __attribute__((weak_import));
@@ -2404,6 +2405,13 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   // last opcode, I2C failures, DFS level 0 kHz, ms to playing; then per amplifier: device id, revision, EINT1, EINT2.
   if (&native_audio_stats && native_audio_stats[0]) {
     char row[240];
+    if (sheng_ioa2_report) {
+      uint32_t s[6] = {0};
+      sheng_ioa2_report(s);
+      snprintf(row, sizeof row, "[audio-ioa2] rc=%d published=%u running=%u volume=%u starts=%u route=%u",
+               (int)s[0], s[1], s[2], s[3], s[4], s[5]);
+      at = put(out, at, cap, row, sizeof row);
+    }
     snprintf(row, sizeof row, boot_log_dc_fmt_20,
              native_audio_stats[0], native_audio_stats[1], native_audio_stats[2], native_audio_stats[3], native_audio_stats[4], native_audio_stats[5],
              native_audio_stats[6], native_audio_stats[7], native_audio_stats[8], native_audio_stats[9], native_audio_stats[10], native_audio_stats[11],

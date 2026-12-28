@@ -67,6 +67,43 @@ def compare_r5(before, after):
                 'unexpected change to ' + name)
 
 
+def compare_r6(before, after):
+    """Pair R7's service change with R6, retaining the display and runtime."""
+    def normalized(record, tag, log):
+        args = record['kernel_args'].split()
+        keys = [arg.partition('=')[0] for arg in args]
+        require(len(keys) == len(set(keys)) and 'build-tag=' + tag in args, 'unexpected service control')
+        epoch = [arg[6:] for arg in args if arg.startswith('epoch=')]
+        require(len(epoch) == 1 and epoch[0].isdecimal(), 'service control clock')
+        require('dpu-layers=2' in args and log in args and 'log=1' in args, 'display or diagnostic drift')
+        require(len({'storage-probe', 'log-audio'}.intersection(keys)) == 1, 'mixed log options')
+        return [arg for arg in args if arg != log and not arg.startswith(('epoch=', 'build-tag='))]
+
+    require(normalized(before, 'dual-r6', 'storage-probe=1') == normalized(after, 'dual-r7', 'log-audio=1'),
+            'unexpected change in R7 boot arguments')
+    for field in ('kernel_sha256', 'payload_kernel_sha256'):
+        require(before[field] != after[field], 'stale R6 kernel')
+    for name in [payload.SEED] + [payload.KERNEL + suffix for suffix in ('.gpuaddon', '.trustcache', '.vroot')]:
+        require(before['firmware_files'][name] == after['firmware_files'][name],
+                'runtime changed versus R6 ' + name)
+
+
+def verify_r6(a, meta, work):
+    image, source = a.reference_r6
+    require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R6 menu required')
+    reference = argparse.Namespace(**vars(a))
+    reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
+    work.mkdir()
+    previous = json.loads(reference.report.read_text())
+    receipt = menu.package(reference, work)
+    require(receipt['efi_files_compared'] == 8 and receipt['payload_sha256'] == previous['payload_sha256']
+            and hashfile(image) == receipt['file_sha256']
+            and json.loads(reference.report.read_text()) == previous, 'R6 control mismatch')
+    compare_r6(previous, meta)
+    return previous, dict(image=receipt['file_sha256'], runtime_unchanged=True, display_layers=2,
+                          diagnostic='log-audio=1', metadata=['epoch', 'build-tag'])
+
+
 def verify_r5(a, meta, work):
     image, source = a.reference_r5
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent R5 menu required')
@@ -118,6 +155,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r6', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='compare R7 against the installed two-layer R6')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
@@ -166,6 +206,9 @@ def main():
         mapping = json.loads(kernel.with_suffix('.map.json').read_text())
         installed = Image(actual[payload.KERNEL])
         import sheng_ioa2
+        import sheng_software_aes
+        require(sheng_software_aes.check_image(installed, Image) == proof['service'],
+                'missing software service or changed platform bindings in EFI')
         require(sheng_ioa2.check_image(installed, Image) == proof['audio'],
                 'compact kernel audio targets differ from prelink')
         require(inspect(installed, record['statistics'], Image) == proof['layout'],
@@ -184,9 +227,11 @@ def main():
         policy.update(efi_kernel_sha256=manifest[payload.KERNEL], previous_data_seed_equal=True,
                       previous_root_policy_equal=True)
         runtime_tree, control = a.tree, None
-        require(bool(a.reference_r4) == bool(a.reference_r5), 'provide both controls for a paired R6')
+        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6),
+                'provide all controls for a paired R7')
         if a.reference_r4:
-            intermediate, control5 = verify_r5(a, meta, w / 'control5')
+            control_meta, control6 = verify_r6(a, meta, w / 'control6')
+            intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
             runtime_tree, control = verify_reference(a, intermediate, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
             a.runtime, runtime_tree, a.ipsw_cache, seed)
@@ -222,7 +267,8 @@ def main():
                        account='needs-device', store='needs-device', cloud='needs-device', push='needs-device'))
     if control:
         summary['reference_r4_to_r5'] = control
-        summary['reference_r5'] = control5
+        summary['reference_r5_to_r6'] = control5
+        summary['reference_r6'] = control6
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

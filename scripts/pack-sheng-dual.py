@@ -183,7 +183,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r6", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r7", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")
@@ -210,6 +210,10 @@ def build(args):
     service_checks["check_mount_probe"](final)
     sheng_data_volume.verify(tree, seed.read_bytes(), final)
     final_image = Image(final)
+    import sheng_ioa2
+    import sheng_software_aes
+    check(sheng_ioa2.check_image(final_image, Image) == proof["audio"], "different IOAudio2 bindings")
+    check(sheng_software_aes.check_image(final_image, Image) == proof["service"], "different platform service")
     record = load(kernel.with_suffix(".json"))
     layout = inspect(final_image, record["statistics"], Image)
     check(layout == proof["layout"], "final kernel no longer has the prelinked data layout")
