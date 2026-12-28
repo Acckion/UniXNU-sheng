@@ -2,7 +2,9 @@
 
 [中文](README.zh-CN.md)
 
-**R10** keeps the five-second iPadOS default and the manual Android entry. It changes [display blanking, the internal microphone route and USB discovery](docs/r1-build.md#r10-driver-comparison). On R9I the default boot worked but wake, speaker volume and USB did not work reliably. The R10 host checks cannot establish a hardware fix.
+**R11** adds a bounded [USB startup trace](docs/r1-build.md#r11-usb-startup) to the R10 kernel. It keeps both menu entries and the five-second default to iPadOS. USB connectivity remains unverified.
+
+**R10** restored reliable short presses for sleep and wake, the volume slider and hardware volume buttons in testing. The speaker sounded quiet. After cable reconnection the host still saw no iPad. Wi-Fi joined at startup and showed intermittent scan errors.
 
 **R8** uses the [J820AP audio profile and combined button path](docs/r1-build.md#r8-audio-and-wake). The entire 192 MiB B-slot image matched the readback. Assess volume control, speaker output and short-tap wake separately.
 

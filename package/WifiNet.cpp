@@ -1222,10 +1222,22 @@ OSDefineMetaClassAndStructors(IO80211Interface, IONetworkInterface);
 // The network configuration's interface namer waits for a service of this class, opens it and only then publishes that IOKit is quiet;
 // everything that lists interfaces (the wireless daemon among them) waits for that. Interfaces here are named when they are made, so the
 // commands it sends (as properties of its connection) are only logged.
+// Independent evidence that the real stack has been used, including
+// transient clients between samples. Never inspect clients or properties.
+#if SHENG_TABLET_WIFI_27
+extern "C" { volatile uint32_t sheng_network_seen = 0x80000000u; }
+static inline void sheng_net_observe(uint32_t bit) {
+  __atomic_fetch_or(&sheng_network_seen, bit, __ATOMIC_RELAXED);
+}
+#else
+#define sheng_net_observe(bit) ((void)0)
+#endif
+
 class IONetworkStackUserClient : public IOUserClient {
   OSDeclareDefaultStructors(IONetworkStackUserClient);
  public:
   IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE {
+    sheng_net_observe(0x100u);
     static unsigned said;
     if (said++ < 16) {
       char text[200] = "?";
@@ -1234,17 +1246,19 @@ class IONetworkStackUserClient : public IOUserClient {
     }
     return kIOReturnSuccess;
   }
-  IOReturn clientClose() APPLE_KEXT_OVERRIDE { terminate(); return kIOReturnSuccess; }
+  IOReturn clientClose() APPLE_KEXT_OVERRIDE { sheng_net_observe(0x200u); terminate(); return kIOReturnSuccess; }
 };
 OSDefineMetaClassAndStructors(IONetworkStackUserClient, IOUserClient);
 class IONetworkStack : public IOService {
   OSDeclareDefaultStructors(IONetworkStack);
  public:
   IOReturn newUserClient(task_t task, void *security, UInt32 type, OSDictionary *, IOUserClient **handler) APPLE_KEXT_OVERRIDE {
+    sheng_net_observe(0x40u);
     IONetworkStackUserClient *client = OSTypeAlloc(IONetworkStackUserClient);
     if (!client || !client->initWithTask(task, security, type)) { OSSafeReleaseNULL(client); return kIOReturnNoMemory; }
     if (!client->attach(this)) { client->release(); return kIOReturnError; }
     if (!client->start(this)) { client->detach(this); client->release(); return kIOReturnError; }
+    sheng_net_observe(0x80u);
     log(6, "wifi-net: the network stack was opened (type %u)", static_cast<unsigned>(type));
     *handler = client; return kIOReturnSuccess;
   }
@@ -1266,8 +1280,12 @@ IOService *publish(IOService *service, IOService *provider, const char *name) {
 }
 void publish_registry(const char *ifname) {
   IOService *platform = IOService::getPlatform();
+  sheng_net_observe(0x08u);
   if (IONetworkStack *stack = OSTypeAlloc(IONetworkStack)) {
-    if (!stack->init() || !publish(stack, platform, "IONetworkStack")) log(3, "wifi-net: the network stack service did not start"); else stack->release(); }
+    sheng_net_observe(0x10u);
+    if (!stack->init() || !publish(stack, platform, "IONetworkStack")) log(3, "wifi-net: the network stack service did not start");
+    else { sheng_net_observe(0x20u); stack->release(); }
+  }
   IO80211Controller *controller = OSTypeAlloc(IO80211Controller);
   IO80211Interface *wlan = OSTypeAlloc(IO80211Interface);
   if (!platform || !controller || !wlan || !controller->init() || !wlan->init()) { OSSafeReleaseNULL(controller); OSSafeReleaseNULL(wlan); log(3, "wifi-net: registry objects not made"); return; }
@@ -1513,12 +1531,15 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
   p.ioctl = if_ioctl; p.event = if_event_stub; static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }; p.broadcast_addr = bcast; p.broadcast_len = 6;
   // Without NX_NOAUTO the stack puts a compatibility nexus in front of a Wi-Fi "en" interface, and its input no longer goes through the
   // interface's own input thread.
+  sheng_net_observe(0x01u);
   ifnet_t ifp = nullptr; errno_t e = ifnet_allocate_extended(&p, &ifp);
   if (e || !ifp) { log(3, "wifi-net: ifnet allocation failed: %d", e); return; }
+  sheng_net_observe(0x02u);
   ifnet_set_mtu(ifp, 1500); ifnet_set_flags(ifp, IFF_BROADCAST | IFF_SIMPLEX | IFF_MULTICAST, 0xffff); ifnet_set_baudrate(ifp, 54000000ULL);
   ifnet_set_hdrlen(ifp, 14); ifnet_set_addrlen(ifp, 6); ifnet_set_eflags(ifp, IFEF_ENQUEUE_MULTI, IFEF_ENQUEUE_MULTI);
   e = ifnet_attach(ifp, nullptr);
   if (e) { log(3, "wifi-net: ifnet attach failed: %d", e); ifnet_release(ifp); return; }
+  sheng_net_observe(0x04u);
   ifnet_set_lladdr(ifp, mac, 6);
   // A driver of its own interface attaches the packet filter itself: the DHCP client sends through it while the interface has no address.
   e = bpf_attach(ifp, DLT_EN10MB, 14, nullptr, nullptr); if (e) log(3, "wifi-net: packet filter attach failed: %d", e);

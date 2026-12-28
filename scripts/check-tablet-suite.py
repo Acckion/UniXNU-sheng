@@ -30,6 +30,7 @@ def main():
     tests = [('scripts/check-' + name + '-host.py',) for name in HOST.split()]
     tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
     tests += [
+        ('tests/tablet-usb/replay.py',),
         ('tests/brightness/test_restore.py',),
         ('tests/tablet-display/replay.py', a.tree),
         ('tests/tablet-audio/replay.py', a.tree),

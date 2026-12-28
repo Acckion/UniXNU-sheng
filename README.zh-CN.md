@@ -2,7 +2,9 @@
 
 [English](README.md)
 
-**R10** 保留 5 秒倒计时默认进 iPadOS，音量加选择 Android，短按电源确认。调整了[熄屏处理、内置麦克风路由与 USB 设备发现](docs/r1-build.md#r10-driver-comparison)。R9I 实机已确认默认启动，仍有唤醒困难、音量不可调和 USB 无法连接的问题。R10 的三项改动需分别实机验收。
+**R11** 在 R10 基础上增加了[USB 启动状态记录](docs/r1-build.md#r11-usb-startup)。菜单仍在 5 秒后默认进入 iPadOS，按音量加选择 Android，短按电源确认。USB 连接尚待实机验证。
+
+**R10** 实机短按熄屏、亮屏稳定，音量条和实体音量键恢复，响度偏低。拔插后 Mac 仍看不到 iPad。Wi-Fi 开机可自动连接，出现过短时扫描失败。
 
 **R8** 已写入 B 槽，192 MiB 完整读回一致。采用[平板音频配置与统一按键上报](docs/r1-build.md#r8-audio-and-wake)，保留 175 毫秒短按处理。音量调节、扬声器出声和短按唤醒需分开验收。
 

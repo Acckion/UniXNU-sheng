@@ -26,10 +26,44 @@ static bool shengControllerPublished(const char *name) {
     OSSafeReleaseNULL(match);
     return found;
 }
+// Match only the public service/resource names. No identifiers, addresses,
+// access requests, USB configuration writes or artificial readiness.
+static uint32_t shengUsbPrerequisites() {
+    uint32_t flags = 0;
+    OSDictionary *match = IOService::resourceMatching("IOPlatformUUID");
+    OSIterator *it = match ? IOService::getMatchingServices(match) : nullptr;
+    if (it && it->getNextObject()) flags |= 0x10000u;
+    OSSafeReleaseNULL(it);
+    OSSafeReleaseNULL(match);
+
+    match = IOService::serviceMatching("IONetworkStack");
+    it = match ? IOService::getMatchingServices(match) : nullptr;
+    while (it) {
+        OSObject *object = it->getNextObject();
+        if (!object) break;
+        IOService *stack = OSDynamicCast(IOService, object);
+        if (!stack) continue;
+        flags |= 0x20000u;
+        OSIterator *clients = stack->getClientIterator();
+        while (clients) {
+            OSObject *client = clients->getNextObject();
+            if (!client) break;
+            if (client->metaCast("IONetworkStackUserClient")) {
+                flags |= 0x40000u;
+                break;
+            }
+        }
+        OSSafeReleaseNULL(clients);
+        if (flags & 0x40000u) break;
+    }
+    OSSafeReleaseNULL(it);
+    OSSafeReleaseNULL(match);
+    return flags;
+}
 static uint32_t shengControllerFlags() {
     const IOOptionBits state = gController->getState();
     IOService *resources = IOService::getResourceService();
-    return 0x4000u |
+    return shengUsbPrerequisites() | 0x4000u |
         ((state & kIOServiceRegisteredState) ? 0x10u : 0u) |
         ((state & kIOServiceMatchedState) ? 0x20u : 0u) |
         ((state & kIOServiceInactiveState) ? 0x40u : 0u) |

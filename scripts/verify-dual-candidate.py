@@ -129,6 +129,13 @@ def compare_r9i(before, after):
         'gpu-addon=1', 'fb-half=2', 'dpu-ubwc=2', 'dpu-vblank=1'))
 
 
+def compare_r10(before, after):
+    compare_tablet(before, after, 'dual-r10', 'dual-r11', (
+        'usb=1', 'backlight=1', 'touch=4', 'log-sys=1', 'diag=0',
+        'log-power=1', 'log-display=1', 'lite=0', 'gpu-addon=1', 'fb-half=2',
+        'dpu-ubwc=2', 'dpu-vblank=1', 'awdl=0', 'board-clock=8'))
+
+
 def compare_probe(before, after):
     name = 'wifi-bin/sheng-selfcheck'
     require(before.keys() == after.keys() and len(before) == 68 and
@@ -155,7 +162,7 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.default_os = "ipados" if label == "R9I" else "android"
+    reference.default_os = "ipados" if label in ("R9I", "R10") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -166,6 +173,22 @@ def verify_tablet(a, work, inputs, label):
     tree = pack['read_adt'](subprocess.check_output(
         ['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL + '.adt']))
     return previous, receipt, tree
+
+
+def verify_r10(a, meta, work, new, addon):
+    previous, receipt, old = verify_tablet(a, work, a.reference_r10, 'R10')
+    require(receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'wrong R10 menu')
+    compare_r10(previous, meta)
+    require(pack['compare'](old, new)['changed_properties'] == ['random-seed'],
+            'different device tree versus R10')
+    name = payload.KERNEL + '.gpuaddon'
+    control = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
+    require(hashlib.sha256(control).hexdigest() == previous['firmware_files'][name]
+            and control == addon and len(read_addon(control)) == 68, 'different R10 runtime')
+    return previous, old, dict(image=receipt['file_sha256'], runtime_changed=[],
+                               unchanged_files=68, seed_equal=True, stock_menu_preserved=True,
+                               metadata=['epoch', 'build-tag'])
 
 
 def verify_r9i(a, meta, work, new, addon):
@@ -275,6 +298,9 @@ def main():
     p.add_argument('--reference-r5', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
+    p.add_argument('--reference-r10', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='check the USB service build against the installed R10')
     p.add_argument('--reference-r9i', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify R10 against the installed iPadOS-first R9I')
@@ -351,6 +377,10 @@ def main():
         require({'_sheng_display_note_logical_blank', '_sheng_ioa2_path'} <= names and
                 b'[audio-path] ep=' in actual[payload.KERNEL] and
                 b'ConfigurationType' in actual[payload.KERNEL], 'missing R10 integration')
+        require('_sheng_network_seen' in names and
+                all(t in actual[payload.KERNEL] for t in (
+                    b'[usb exits] ld=', b'[usb net] step=', b'[usb svc] t=', b'IONetworkStackUserClient')),
+                'missing R11 service observations')
         import sheng_ioa2
         import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
@@ -374,11 +404,12 @@ def main():
                       previous_root_policy_equal=True)
         control = None
         require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
-                == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i),
-                'provide all controls for a paired R10')
+                == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
+                == bool(a.reference_r10), 'provide all controls for a paired R11')
         if a.reference_r4:
-            r9_meta, r9_tree, control9 = verify_r9i(a, meta, w / 'control9', new,
-                                                   actual[payload.KERNEL + '.gpuaddon'])
+            addon = actual[payload.KERNEL + '.gpuaddon']
+            r10_meta, r10_tree, control10 = verify_r10(a, meta, w / 'control10', new, addon)
+            r9_meta, r9_tree, control9 = verify_r9i(a, r10_meta, w / 'control9', r10_tree, addon)
             r8_meta, r8_tree, control8 = verify_r8(a, r9_meta, w / 'control8', r9_tree)
             r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
             control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
@@ -423,6 +454,7 @@ def main():
         summary['reference_r7'] = control7
         summary['reference_r8'] = control8
         summary['reference_r9i'] = control9
+        summary['reference_r10'] = control10
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

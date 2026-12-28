@@ -645,10 +645,82 @@ static void stuck_task(task_t task,int pid,const char *name,unsigned kind) {
  }
  task_unlock(task);
 }
+// Account only for the trap kind and destination of threads already waiting
+// in a Mach send or a combined send/receive. A plain receive is not a send.
+// Translate after dropping both locks. The caller holds the proc reference.
+#include "ShengUsbService.h"
+#if SHENG_USB_CENSUS
+#include <kern/block_hint.h>
+#endif
+#if SHENG_USB_CENSUS
+static struct sheng_usb_round usb_last;
+static void sheng_usb_task(task_t task, struct sheng_usb_sample *sample) {
+    if (!ml_get_interrupts_enabled() || !task_lock_try(task)) return;
+    if (!task->active) {task_unlock(task); return;}
+    ipc_space_t space = task->itk_space;
+    if (space) is_reference(space);
+    unsigned destinations[SHENG_USB_SENDS] = {0};
+    sample->present = 2;
+    thread_t th;
+    queue_iterate(&task->threads, th, thread_t, task_threads) {
+        if (sample->seen == 64) {++sample->dropped; break;}
+        ++sample->seen;
+        bool irq = ml_set_interrupts_enabled(false);
+        if (!simple_lock_try(&th->sched_lock, &thread_lck_grp)) {
+            ml_set_interrupts_enabled(irq);
+            ++sample->busy;
+            continue;
+        }
+        const unsigned state = (unsigned)th->state;
+        const bool stopped = (state & (TH_WAIT | TH_RUN)) == TH_WAIT;
+        const unsigned hint = (unsigned)th->block_hint;
+        if (sample->seen == 1) {
+            sample->lead = stopped ? (hint < 253 ? (uint8_t)(hint + 1) : 255) : 254;
+            sample->lead_switch = th->c_switch;
+        }
+        if (stopped) {
+            ++sample->waiting;
+            sample->hints |= 1u << (hint < 31 ? hint : 31);
+            arm_saved_state_t *saved = th->machine.upcb;
+            if (hint >= kThreadWaitPortReceive && hint <= kThreadWaitPortSendInTransit &&
+                saved && is_saved_state64(saved) && (uint64_t)get_saved_state_reg(saved, 16) == UINT64_MAX - 46 &&
+                ((unsigned)get_saved_state_reg(saved, 1) & 1u)) {
+                const unsigned name = (unsigned)get_saved_state_reg(saved, 3);
+                if (name && sample->sent < SHENG_USB_SENDS) {
+                    if (sample->seen == 1) sample->first_send = 1;
+                    destinations[sample->sent++] = name;
+                } else ++sample->dropped;
+            }
+        }
+        thread_unlock(th);
+        ml_set_interrupts_enabled(irq);
+    }
+    task_unlock(task);
+    if (!space) return;
+    for (unsigned j = 0; j < sample->sent; ++j) {
+        ipc_port_t port = IP_NULL;
+        if (ipc_port_translate_send(space, destinations[j], &port) == KERN_SUCCESS) {
+            sample->receiver[j] = ipc_port_get_receiver_task_locked(port, NULL);
+            ip_mq_unlock(port);
+        }
+    }
+    is_release(space);
+}
+#endif
 static int stuck_one(proc_t p,void *arg) {
- (void)arg;
  task_t task=proc_task(p);
- if(task && task!=kernel_task)stuck_task(task,proc_pid(p),proc_best_name(p),0);
+ if(task && task!=kernel_task) {
+  const char *name=proc_best_name(p);
+  const int pid=proc_pid(p);
+  stuck_task(task,pid,name,0);
+#if SHENG_USB_CENSUS
+  struct sheng_usb_round *round=(struct sheng_usb_round *)arg;
+  int role=sheng_usb_visit(round,name,pid);
+  if(role>=0)sheng_usb_task(task,&round->services[role]);
+#else
+  (void)arg;
+#endif
+ }
  return 0;   // PROC_RETURNED
 }
 void boot_stuck_scan(unsigned seconds) {
@@ -660,7 +732,24 @@ void boot_stuck_scan(unsigned seconds) {
   memset(both,0,2*BT_STUCK*sizeof(struct bt_stuck));stuck_published=both+BT_STUCK;stuck_draft=both;
  }
  last=seconds;stuck_clock=seconds;stuck_draft_count=0;stuck_total=0;
- proc_iterate((1U<<0)|(1U<<2),stuck_one,NULL,NULL,NULL);
+ void *usb=NULL;
+#if SHENG_USB_CENSUS
+ struct sheng_usb_round round;
+ unsigned logging=0,mode=0;
+ if(seconds<=180 && PE_parse_boot_argn("log-sys",&logging,sizeof logging) && logging==1 &&
+    PE_parse_boot_argn("usb",&mode,sizeof mode) && mode==1) {
+  memset(&round,0,sizeof round);
+  round.seconds=seconds;
+  usb=&round;
+ }
+#endif
+ proc_iterate((1U<<0)|(1U<<2),stuck_one,usb,NULL,NULL);
+#if SHENG_USB_CENSUS
+ if(usb) {
+  sheng_usb_finish(&round);
+  usb_last=round;
+ } else usb_last.seconds=0;
+#endif
  stuck_task(kernel_task,0,"kernel_task",1);
  // The terminated tasks' queue keeps a task until its last reference goes, and that cannot go while one of its threads waits.
  if(lck_mtx_try_lock(&tasks_threads_lock)) {
@@ -724,6 +813,9 @@ unsigned boot_stuck_rows(char rows[][120],unsigned max) {
           vm_pageout_queue_external.pgo_laundry,(unsigned)vm_pageout_queue_external.pgo_busy);
 #else
  snprintf(rows[0],120,"stuck threads now %u (shown %u)",stuck_total,shown);
+#endif
+#if SHENG_USB_CENSUS
+ n+=sheng_usb_rows(&usb_last,rows+n,max-n);
 #endif
  return n;
 }

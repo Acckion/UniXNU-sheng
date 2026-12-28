@@ -263,7 +263,52 @@ A standalone source rebuild does not guarantee an identical binary.
 --hardware-runtime "$R9I_RUNTIME" "$R9I_RUNTIME_CHECK"
 ```
 
-Include all six historical controls in the final verification command.
+## R11 USB startup
+
+On R10 the hardware reported host disconnects and reconnects. The device
+controller was registered and matched. Its firmware-facing power count
+and device-mode interrupt count both stayed at zero. The Mac never saw
+an iPad. The mobile self-check observed both controller classes and did
+not see a ready notification at the one sample time. This does not
+distinguish absence, exit, a pending operation or a later notification.
+
+The same R10 run confirmed three short-press sleep and wake cycles, no
+key sequence gaps and balanced display retirement. The user confirmed
+volume controls worked and reported quieter output. R11 keeps the power,
+audio and graphics code. Network stack counters do not affect Wi-Fi
+power transitions, scans or association. No pairing files are changed.
+
+Use the independently checked R10 runtime directory and its matching
+report for the paired build. The decoder requires the full R10 addon,
+trust list, seed and root policy to match. Earlier controls retain the
+R9I to R10 self-check comparison.
+
+The sheng 27 trace uses the existing log writer. Leave `usb=1` and
+`log-sys=1` on. The first 180 seconds of the existing stuck-thread pass
+also sample three services. The time on a row is the sample time, so
+deduplicate repeated rows by time and job. No additional process pass
+is scheduled. Each sample examines at most 64 threads per job and
+translates up to eight send destinations after dropping scheduler and
+task locks. No message or user memory is read by this extension.
+
+| Row | Meaning |
+| --- | --- |
+| `usb ready` | Low bits retain R10 meanings. Bits 16, 17 and 18 show the platform resource, network stack and a live stack user client at that sample. No resource value is read. |
+| `usb net` | Cumulative hex bits 0–2 mark ifnet start, allocation and attach. Bits 3–5 mark stack start, allocation and publication. Bits 6–9 mark client request, open, properties and close. |
+| `usb exits` | Cumulative counts for lockdownd, configd and notifyd in the order status 0, 9, 15 and other. |
+| `usb svc` | Jobs 1–3 are lockdownd, configd and mobileactivationd. Live and destination masks use the ordered labels in [ShengUsbService.h](../package/ShengUsbService.h), bit zero for job 1. |
+| `st`, `n` | Absent, seen but unavailable, sampled or ambiguous (0–3). Thread counts are visited, waiting and busy. |
+| `lead`, `wait` | First visited thread's wait hint plus one, destination class and switch count. Zero means unavailable, 254 runnable and 255 unknown. Wait is the set of block hints across sampled sleeping threads, saturating at bit 31. |
+| `tx` | Sampled sends, dropped events or truncation, and a mask of candidate destinations. Class 30 means another or ambiguous receiver and 31 means unresolved. A receive-only wait has no send destination. |
+
+A task may change state or move a port between the sample and the
+lookup. A destination indicates a possible dependency. Compare repeated
+samples, switch counts, controller flags and physical enumeration before
+attributing the failure. Before testing sleep or audio, unlock once and
+check the host USB tree and native pairing service. A prior pairing can
+suppress the prompt. Do not erase trust settings as a connectivity test.
+
+Include all seven historical controls in the final verification command.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -271,14 +316,16 @@ Include all six historical controls in the final verification command.
 --reference-r6 "$R6_MENU" "$R6_PAYLOAD" \
 --reference-r7 "$R7_MENU" "$R7_PAYLOAD" \
 --reference-r8 "$R8_MENU" "$R8_PAYLOAD" \
---reference-r9i "$R9I_MENU" "$R9_PAYLOAD"
+--reference-r9i "$R9I_MENU" "$R9_PAYLOAD" \
+--reference-r10 "$R10_MENU" "$R10_PAYLOAD"
 ```
 
-The R9I control uses the R9 payload. Decode both archives from the actual
-menus. Only the signed self-check program may differ among the 68 entries.
+The R9I control uses the R9 payload. Decode the archives from the menus.
+R9I and R10 differ only by the signed self-check among 68 entries.
+All 68 entries must match between R10 and R11.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
-audio and USB paths. Retain the installed R9I readback locally for recovery.
+audio and USB paths. Keep the installed R10 readback locally for recovery.
 
 ## Compare with installed R4
 
@@ -307,7 +354,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R10 with a dual-r10 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The current recipe builds R11 with a dual-r11 kernel. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

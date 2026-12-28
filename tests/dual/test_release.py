@@ -290,6 +290,29 @@ class ControlImage(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 compare(old, bad)
 
+    def test_r11_keeps_r10_runtime_and_services(self):
+        compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_r10']
+        args = ('build-tag=dual-r10 epoch=8 buttons=1 sheng-tap-ms=175 log=1 '
+                'dpu-layers=2 audio=4 log-audio=1 usb=1 backlight=1 touch=4 '
+                'log-power=1 log-display=1 lite=0 gpu-addon=1 fb-half=2 dpu-ubwc=2 dpu-vblank=1 '
+                'awdl=0 board-clock=8 diag=0 log-sys=1')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r10')
+        new = dict(self.after, kernel_args=args.replace('dual-r10', 'dual-r11'), kernel_sha256='r11')
+        compare(old, new)
+        for opt in args.split():
+            if opt.startswith('build-tag='):
+                continue
+            with self.subTest(opt=opt), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'].replace(opt, '')))
+        for extra in ('log-sys=0', 'disable-jobs=other', 'usb=1', 'data-reset=2', 'diag=1'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'] + ' ' + extra))
+        for name in self.fixed:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][name] += '-bad'
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                compare(old, bad)
+
     def test_only_selfcheck_changes(self):
         compare = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_probe']
         probe = 'wifi-bin/sheng-selfcheck'

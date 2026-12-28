@@ -332,6 +332,7 @@ extern volatile uint32_t native_wifi_chip[16] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_ev[48] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_ldo[24] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_mhi[16] __attribute__((weak_import));
+extern volatile uint32_t sheng_network_seen __attribute__((weak_import));
 extern volatile uint32_t native_wifi_mhi_ms[8] __attribute__((weak_import));
 extern char native_wifi_text[512][112] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_text_n __attribute__((weak_import));
@@ -685,8 +686,40 @@ void boot_log_startup_result(const char *stage, int result) {
   boot_log_startup_stage(0, text);
 }
 
+#if defined(XNU_TARGET_OS_IOS) && XNU_TARGET_OS_IOS && \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= 270000 && \
+    __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 280000
+#define SHENG_USB_EXIT_COUNTS 1
+// Fixed process names and aggregate exit categories only. No process scans,
+// PIDs, reasons, pathnames, exit descriptions, stacks or identity fields.
+static uint32_t sheng_usb_exit_counts[3][4];
+static void sheng_usb_note_exit(const char *name, int status) {
+  if (!name) return;
+  const unsigned job = !strcmp(name, "lockdownd") ? 0u : !strcmp(name, "configd") ? 1u :
+                       !strcmp(name, "notifyd") ? 2u : 3u;
+  if (job == 3u) return;
+  const unsigned kind = !status ? 0u : status == 9 ? 1u : status == 15 ? 2u : 3u;
+  __atomic_fetch_add(&sheng_usb_exit_counts[job][kind], 1u, __ATOMIC_RELAXED);
+}
+static void sheng_usb_exit_row(char *out, size_t capacity) {
+  uint32_t n[3][4];
+  for (unsigned job = 0; job < 3; ++job)
+    for (unsigned kind = 0; kind < 4; ++kind)
+      n[job][kind] = __atomic_load_n(&sheng_usb_exit_counts[job][kind], __ATOMIC_RELAXED);
+  snprintf(out, capacity, "[usb exits] ld=%u/%u/%u/%u cfg=%u/%u/%u/%u nt=%u/%u/%u/%u",
+           n[0][0], n[0][1], n[0][2], n[0][3], n[1][0], n[1][1], n[1][2], n[1][3],
+           n[2][0], n[2][1], n[2][2], n[2][3]);
+}
+#else
+#define SHENG_USB_EXIT_COUNTS 0
+#endif
+
 void boot_log_process_exit(int pid, const char *name, int status, unsigned space,
                            uint64_t code, const char *description, unsigned csflags) {
+#if SHENG_USB_EXIT_COUNTS
+  sheng_usb_note_exit(name, status);
+#endif
   if ((!status || status == 9 || status == 15) && space != 3 && strcmp(name, "WindowServer") && strcmp(name, "loginwindow") &&
       strcmp(name, "WallpaperAgent") && strncmp(name, "Wallpaper", 9) && strcmp(name, "VTDecoderXPCService")) return;
   printf("unixnu-exit: %s[%d] status=0x%x reason=%u/0x%llx csflags=0x%x description=%.256s\n",
@@ -2349,6 +2382,10 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                  sheng_usb_ready[0], sheng_usb_ready[2], sheng_usb_ready[3], sheng_usb_ready[4],
                  sheng_usb_ready[5], sheng_usb_ready[6], sheng_usb_ready[7]);
         at = put(out, at, cap, row, sizeof row);
+#if SHENG_USB_EXIT_COUNTS
+        sheng_usb_exit_row(row, sizeof row);
+        at = put(out, at, cap, row, sizeof row);
+#endif
       }
       snprintf(row, sizeof row, "[usb core] reset=%x dsts=%x dcfg=%x gctl=%x phy=%x start=%u power=%x load=%x", native_usb_stats[14], native_usb_stats[15],
                native_usb_stats[16], native_usb_stats[17], native_usb_stats[18], native_usb_stats[19], native_usb_stats[20], native_usb_stats[21]);
@@ -2357,6 +2394,17 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                native_usb_stats[23], native_usb_stats[24], native_usb_stats[25], native_usb_stats[26], native_usb_stats[27], native_usb_stats[28],
                native_usb_stats[29], native_usb_stats[30], native_usb_stats[31]);
       at = put(out, at, cap, row, sizeof row);
+      // Show the Wi-Fi transport milestone and cumulative stack discovery
+      // state only, independent of transient clients and log-wifi output.
+      if (&sheng_network_seen) {
+        const uint32_t net_seen = __atomic_load_n(&sheng_network_seen, __ATOMIC_RELAXED);
+        if (net_seen & 0x80000000u) {
+          const int step = &native_wifi_mhi ? (int)native_wifi_mhi[0] : 0;
+          const unsigned stage = step == 21 ? (native_wifi_mhi[1] & 0xffu) : 0u;
+          snprintf(row, sizeof row, "[usb net] step=%d stage=%u seen=%x", step, stage, net_seen & 0x3ffu);
+          at = put(out, at, cap, row, sizeof row);
+        }
+      }
       snprintf(row, sizeof row, "[usb ss] retimer=%x pcs=%x reverse=%u vbus=%x ltssm=%x/%x pipe=%x cycle=%u", native_usb_stats[32], native_usb_stats[33], native_usb_stats[34], native_usb_stats[35], native_usb_stats[36], native_usb_stats[37], native_usb_stats[38], native_usb_stats[39]);
       at = put(out, at, cap, row, sizeof row);
       snprintf(row, sizeof row, "[usb ucsi] state=%x status=%x cci=%x changes=%x", native_usb_stats[40], native_usb_stats[41], native_usb_stats[42], native_usb_stats[43]);
