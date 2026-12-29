@@ -52,4 +52,4 @@ them to infer exact savings. If there is no coverage, report the negative
 result. Repeat identical home and Settings scrolls after idle at the same
 brightness. Compare long frames as well as rate, ensure no visible artifacts,
 check wake and re-open the desktop. Revert to the complete R20 runtime on
-regression. No R22 tablet results are recorded here.
+regression. See the [device comparison](r22-on-device.md).

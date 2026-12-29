@@ -54,6 +54,9 @@ application. A native recompilation miss has a different cost.
 
 ## Measurement
 
+Read the [R22 and R22C device comparison](r22-on-device.md) for the
+measurement windows, negative findings and manual stop option.
+
 Use a separate file for each capture. The optional stream uses the existing
 paired USB connection and limits the device stream to one PID. The host
 persists only elapsed receiver times, a category and numeric counters.

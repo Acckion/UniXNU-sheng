@@ -633,6 +633,57 @@ class Recorder(unittest.TestCase):
             with self.assertRaises(ValueError):
                 perf.residual_rows(path, [perf.parse(line2(i)) for i in range(2,5)], r22c=True)
 
+    def test_stop_marker_is_local_and_flushes_the_last_sample(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        with tempfile.TemporaryDirectory() as d:
+            tape, stop = Path(d) / "trace.jsonl", Path(d) / "done"
+            phone = AsyncMock()
+            sample = perf.parse(line2(1))
+
+            async def stop_after_flush(delay):
+                self.assertEqual(perf.load_rows(tape), [sample])
+                stop.write_text("done")
+
+            with patch.object(perf, "connect", return_value=phone), \
+                    patch.object(perf, "read_usb", return_value=(sample, {})) as read, \
+                    patch.object(perf.asyncio, "sleep", side_effect=stop_after_flush):
+                rows, meta = asyncio.run(perf.capture(1200, tape, 60, stop))
+            self.assertEqual(rows, [sample])
+            self.assertEqual(meta["end"], "operator stop")
+            self.assertEqual(stop.read_text(), "done")
+            read.assert_awaited_once_with(phone)
+            phone.close.assert_awaited_once()
+
+    def test_stale_or_colliding_marker_never_opens_usb(self):
+        import asyncio
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d, patch.object(perf, "connect") as connect:
+            tape, stop = Path(d) / "trace.jsonl", Path(d) / "done"
+            stop.touch()
+            for marker in (tape, tape.parent / "missing" / "stop", stop):
+                with self.assertRaises(ValueError):
+                    asyncio.run(perf.capture(1200, tape, 60, marker))
+                self.assertFalse(tape.exists())
+            connect.assert_not_called()
+
+    def test_usb_time_limits_and_clean_marker_exit(self):
+        from unittest.mock import patch
+        runs = [(["--usb", "tape"], 90, None),
+                (["--usb", "tape", "--stop-file", "done"], 1200, Path("done")),
+                (["--usb", "tape", "--stop-file", "done", "--seconds", "15"], 15, Path("done"))]
+        mask = os.umask(0o077)
+        try:
+            for args, seconds, marker in runs:
+                end = "operator stop" if marker else "duration"
+                with patch.object(sys, "argv", ["sheng_perf.py", *args]), \
+                        patch.object(perf, "capture", return_value=([], {"end": end})) as capture, \
+                        patch.object(perf, "summarize", return_value={}):
+                    self.assertEqual(perf.main(), 0)
+                    capture.assert_awaited_once_with(seconds, Path("tape"), 20, marker)
+        finally:
+            os.umask(mask)
+
     def test_non_overwriting(self):
         import asyncio
         with tempfile.TemporaryDirectory() as d:

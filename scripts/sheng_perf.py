@@ -753,8 +753,12 @@ async def read_usb(phone):
     return parse(data), memory_snapshot(node)
 
 
-async def capture(duration, path, waiting):
-    """No background job. Close on timeout or loss of the measured session."""
+async def capture(duration, path, waiting, stop_file=None):
+    """Stop on a local marker, timeout or loss of the measured session."""
+    if stop_file is not None:
+        require(stop_file.resolve() != path.resolve(), "stop marker must differ from USB output")
+        require(stop_file.parent.is_dir() and not os.path.lexists(stop_file),
+                "choose a fresh stop marker path in an existing directory")
     phone = None
     errors = collections.Counter()
     rows = []
@@ -764,6 +768,10 @@ async def capture(duration, path, waiting):
     with path.open("x", encoding="ascii") as stream:
         try:
             while not rows or time.monotonic() - started < duration:
+                if stop_file is not None and os.path.lexists(stop_file):
+                    require(rows, "stopped before the first USB sample")
+                    reason = "operator stop"
+                    break
                 try:
                     if phone is None:
                         phone = await asyncio.wait_for(connect(), 12)
@@ -831,7 +839,9 @@ def main():
     group.add_argument("--window", type=Path, help="local v5 log window (.gz or raw)")
     group.add_argument("--input", type=Path, help="resume analysis of an existing JSONL recording")
     cmd.add_argument("--wait", type=int, default=20, help="seconds to wait for the first trusted USB sample")
-    cmd.add_argument("--seconds", type=int, default=90, help="USB capture duration after first valid sample")
+    cmd.add_argument("--seconds", type=int, help="USB capture limit in seconds (90, or 1200 with --stop-file)")
+    cmd.add_argument("--stop-file", type=Path,
+                     help="stop a USB capture when this new local marker appears, leaving both files intact")
     cmd.add_argument("--compare-usb", type=Path, help="verify overlapping USB rows against a --window dump")
     displaced = cmd.add_mutually_exclusive_group()
     displaced.add_argument("--recover", "--recover-r19", "--recover-r20", action="store_true",
@@ -843,6 +853,10 @@ def main():
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
+    if args.stop_file is not None and not args.usb:
+        cmd.error("--stop-file requires --usb")
+    if args.seconds is None:
+        args.seconds = 1200 if args.stop_file is not None else 90
     if not 0 <= args.wait <= 600 or not 1 <= args.seconds <= 86400:
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
@@ -852,7 +866,7 @@ def main():
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
-        rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait))
+        rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait, args.stop_file))
     elif args.recover or args.recover_r22 or args.recover_r22c:
         rows, meta = residual_rows(args.window, load_rows(args.compare_usb), r22=args.recover_r22,
                                    r22c=args.recover_r22c)
@@ -866,7 +880,7 @@ def main():
     report = summarize([r for r in rows if args.from_slot <= r["seq"] <= args.to_slot])
     report.update(meta)
     print(json.dumps(report, indent=2))
-    if meta.get("end", "duration") != "duration":
+    if meta.get("end", "duration") not in ("duration", "operator stop"):
         return 2
     return 0
 
