@@ -290,6 +290,34 @@ def verify_perf_schema(kernel):
                 numeric_fields=sum(layout.values()))
 
 
+def verify_producer_wake(previous, current):
+    """Require the producer call at confirmed release in the linked arm64 binary."""
+    from kc_image import Image, scan
+
+    def calls(data):
+        root = Image(data)
+        kernel = Image(root.data, root.entries['com.apple.kernel'][1])
+        symbols = kernel.symbols()
+        def addr(key):
+            hits = [p for p, group in symbols.items() if key in group]
+            require(len(hits) == 1, 'missing or ambiguous display symbol ' + key)
+            return hits[0]
+        wake = addr('_native_adreno_scanout_released')
+        def targets(key):
+            start = addr('__ZN12_GLOBAL__N_1' + str(len(key)) + key +
+                         ('EPv' if key == 'dpu9ScanoutReleased' else 'EPvPy'))
+            size = min(p for p in symbols if p > start) - start
+            require(0 < size <= 8192 and size % 4 == 0, 'invalid display function size')
+            branches, _, _ = scan(kernel.read(start, size), start)
+            return sum(target == wake for _, target, _ in branches)
+        return dict(released=targets('dpu9ScanoutReleased'), early_poll=targets('dpu9PollLatched'))
+
+    r19, r20 = calls(previous), calls(current)
+    require(r19 == dict(released=0, early_poll=0) and r20 == dict(released=1, early_poll=0),
+            'unexpected direct wakeup edge in the packed display driver')
+    return dict(r19=r19, r20=r20)
+
+
 def check_gpu_tail(previous, current, previous_ms=100):
     """Compare the complete policy strings extracted from both EFI kernels."""
     def policy(kernel, ms):
@@ -375,9 +403,10 @@ def verify_r19(a, meta, work, new, actual):
         require(hashlib.sha256(data).hexdigest() == previous['firmware_files'][name], 'wrong R19 ' + name)
         files[name] = data
     check_gpu_tail(files[payload.KERNEL], actual[payload.KERNEL], 200)
+    wake = verify_producer_wake(files[payload.KERNEL], actual[payload.KERNEL])
     addon = payload.KERNEL + '.gpuaddon'
     diff = compare_metal(read_addon(files[addon]), read_addon(actual[addon]))
-    return previous, old, files, dict(image=receipt['file_sha256'], **diff, telemetry='ShengPerfV2+phases',
+    return previous, old, files, dict(image=receipt['file_sha256'], **diff, telemetry='ShengPerfV2+phases', producer_calls=wake,
         guest_window_bytes=10 << 30, seed_equal=True, stock_menu_preserved=True, gpu_input_ms=200,
         firmware_gib=16, performance='needs-device', boot_arguments=['epoch', 'build-tag'])
 

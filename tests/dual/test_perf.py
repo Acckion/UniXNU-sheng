@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Host-only replay of R18/R19 handoffs, latch encoding and v5 slots using invented data."""
+"""Host-only replay of R18/R19/R20 handoffs, latch encoding and v5 slots using invented data."""
 import gzip
 import json
 import os
@@ -137,6 +137,31 @@ class Perf2(unittest.TestCase):
             with self.subTest(field=name), self.assertRaises(ValueError):
                 perf.parse(line2(2, **{k: v for k, v in extra.items() if k != name}))
 
+
+    def test_intervals_break_on_incomplete_samples(self):
+        unknown = [perf.UNKNOWN]*3
+        clipped = [perf.CLIPPED]*3
+        p = perf.pipeline([(20000,[1000,100,500]), (30000,unknown),
+                           (50000,[2000,250,500]), (70000,[1000,0,200]),
+                           (82000,clipped), (100000,[10,0,11])])
+        self.assertEqual(p["validation_interval"]["intervals"], 1)
+        self.assertEqual(p["validation_interval"]["p50_ms"], 21.3)
+        self.assertEqual(p["flip_interval"]["p50_ms"], 20.3)
+        self.assertEqual((p["unknown"],p["saturated"]), (1,1))
+        p = perf.pipeline([(20000,[0,0,0]),(22000,[1000,0,2500])])
+        self.assertEqual(p["nonincreasing_flips"], 1)
+        self.assertEqual(p["nonincreasing_validations"], 1)
+
+    def test_brackets_keep_edges(self):
+        a = sample(2, [(205000,1),(180000,2),(109000,1),(94000,1)])
+        b = sample(3, [(1988000,2)])
+        run = perf.touch_summary([a,b])[0]
+        groups = run["brackets"]
+        self.assertEqual(run["contact_segments"], 2)
+        self.assertEqual(groups["steady"]["p50_ms"], 15)
+        self.assertEqual(groups["first"]["gt_50_ms"], 1)
+        self.assertEqual(groups["tail"]["gt_50_ms"], 1)
+        self.assertEqual(sum(s["intervals"] for s in groups.values()), run["recent"]["intervals"])
 
     def test_phase_costs(self):
         trace = line2(1, (53000, 1, 3100, 2500, 1000), (41000, 1, 10, 0, 2000),
@@ -485,6 +510,37 @@ class Recorder(unittest.TestCase):
             save()
             with self.assertRaises(ValueError):
                 perf.residual_rows(path, usb)
+
+    def test_r20_slot_and_residual_identity(self):
+        buf = bytearray(perf.WINDOW)
+        extra = {k: [0]*n for k, n in perf.R20.items()}
+        def header(tag, n):
+            rlog["HEADER"].pack_into(buf, 0, b"SHLOG001", 5, 168, 200, 257737472,
+                                     8192, 1, 32, 30, 33, 16, 509, n, 2*n, n, 0, 0, 0, 2, tag)
+        header(b"dual-r20", 5)
+        usb = []
+        for n in range(5):
+            tag = "dual-r19" if n == 1 else "dual-r20"
+            data = line2(n, **(extra if n else {}))
+            if n >= 2:
+                usb.append(perf.parse(data))
+            at = (33 + n*16)*4096
+            body = f"#slot {n} t={2*n}s tag={tag}\n".encode() + data + b"\0"
+            buf[at:at+len(body)] = body
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"window.gz"
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            rows, info = perf.window_rows(path)
+            self.assertEqual(rows, usb)
+            self.assertEqual(info["unreadable"], 2)
+            header(b"dual-r19", 1)
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            rows, info = perf.residual_rows(path, usb)
+            self.assertEqual(rows, usb)
+            self.assertEqual(info["source"], "R20 residual slots")
+            self.assertEqual(info["usb_verified"], 3)
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, [perf.parse(line2(i)) for i in range(2,5)])
 
     def test_non_overwriting(self):
         import asyncio

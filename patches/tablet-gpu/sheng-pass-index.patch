@@ -1,0 +1,13 @@
+--- a/rust/metal-plan/src/batch_builder.rs
++++ b/rust/metal-plan/src/batch_builder.rs
+@@ -5182,5 +5182,9 @@
+                                     return;
+                                 }
+-                                let slot = &mut hoist_first[(tok.id & 255) as usize];
++                                // Keep consecutive ids in separate slots within a block.
++                                // Mix the block number so object strides of 256 also spread.
++                                // The complete token still decides equality and map fallback.
++                                let block = (tok.id >> 8).wrapping_mul(0x9e37_79b9_7f4a_7c15u64) >> 56;
++                                let slot = &mut hoist_first[((tok.id ^ block) & 255) as usize];
+                                 let next = hoist_targets.len();
+                                 let idx = if *slot == u16::MAX && next < u16::MAX as usize {

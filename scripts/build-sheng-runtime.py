@@ -118,7 +118,15 @@ def metal_sources(tree, work):
     if hashlib.sha256(batch.read_bytes()).hexdigest() != \
             "819cdebbe45caa658a4f8584e5d855cfabd831a81cf5a41332d5881eb6480f6c":
         raise ValueError("unexpected pass planner result")
-    patches.append(first)
+    folded = HERE.parent / "patches/tablet-gpu/sheng-pass-index.patch"
+    if hashlib.sha256(folded.read_bytes()).hexdigest() != \
+            "3eca5179fd8a46d0adc871dc58f8abeaa79a066085a2b812b13cae0527aade60":
+        raise ValueError("unreviewed token indexing change")
+    apply_checked(folded)
+    if hashlib.sha256(batch.read_bytes()).hexdigest() != \
+            "9cadae2e53fa887fc9c467f6562dac84e0dc77a555210895e56d89a7b470cd28":
+        raise ValueError("unexpected tablet planner result")
+    patches.extend((first, folded))
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

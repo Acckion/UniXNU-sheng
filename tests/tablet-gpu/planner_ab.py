@@ -13,6 +13,7 @@ ORIGINAL = "d6501a7f62f137eb8a97304e0f62c7c739d2a962c5c651a6d4336f505cdc4176"
 MODIFIED = "819cdebbe45caa658a4f8584e5d855cfabd831a81cf5a41332d5881eb6480f6c"
 RUST = "rust/metal-plan/src/"
 FILE = RUST + "batch_builder.rs"
+TABLET = "9cadae2e53fa887fc9c467f6562dac84e0dc77a555210895e56d89a7b470cd28"
 DEVICE = Path(__file__).resolve().parents[2]
 PATCH = DEVICE / "patches/tablet-gpu/fuxi-first-slot.patch"
 
@@ -71,7 +72,7 @@ fn main() {
     let mut total = 0usize;
     let (mut ha,mut hb) = (Table::default(), Table::default());
     for n in [0,1,2,3,4,7,8,16,31,64,80,128,255,256,257,511,512,65534,65535,65536,65537] {
-        for step in [1,3,32,255,256,257,512] {
+        for step in [1,3,16,32,255,256,257,512,65536] {
             for variant in [true,false] {
                 let d = inputs(n,step,if n>512 {2} else {8},variant);
                 before(&d,&mut ha,&mut a);
@@ -82,7 +83,8 @@ fn main() {
         }
     }
     println!("inputs {}", total);
-    for (n,step,turns) in [(1,1,1),(4,1,2),(16,1,4),(64,1,4),(128,3,4),(256,1,4),(64,256,4),(512,1,2)] {
+    for (n,step,turns) in [(1,1,1),(4,1,2),(16,1,4),(64,1,4),(128,3,4),(256,1,4),(64,16,4),(64,256,4),(64,257,4),
+                            (64,512,4),(64,65536,4),(512,1,2)] {
         let d = inputs(n,step,turns,false);
         let reps = 400_000 / d.len();
         for i in 0..11 {
@@ -103,6 +105,7 @@ fn main() {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("metal", type=Path)
+    parser.add_argument("--reference-index", action="store_true", help="compare unchanged fuxi index to R19")
     args = parser.parse_args()
 
     def source(name):
@@ -120,6 +123,11 @@ def main():
         subprocess.run(["git", "apply", "--no-index", "--whitespace=error", PATCH], cwd=root, check=True)
         if hashlib.sha256(src.read_bytes()).hexdigest() != MODIFIED:
             raise ValueError("unexpected patched source")
+        if not args.reference_index:
+            subprocess.run(["git", "apply", "--no-index", "--whitespace=error", PATCH.with_name("sheng-pass-index.patch")],
+                           cwd=root, check=True)
+            if hashlib.sha256(src.read_bytes()).hexdigest() != TABLET:
+                raise ValueError("unexpected tablet source")
         right = loop("after", src)
         lib = source(RUST+"lib.rs").decode()
         hasher = lib[lib.index("#[derive(Debug, Default, Clone)]\npub struct FxHasher"):lib.index("pub type FxHashSet")]
@@ -138,7 +146,8 @@ def main():
             for values, elapsed in zip(group, (x, y)):
                 values.append(elapsed/reps)
         from statistics import median
-        print(json.dumps(dict(kind="host loop only", equivalent_inputs=int(text[0].split()[1]), samples=[
+        print(json.dumps(dict(kind="host loop only", index="fuxi" if args.reference_index else "sheng",
+                         equivalent_inputs=int(text[0].split()[1]), samples=[
             dict(tokens=n, stride=step, repeats=turns, pairs=len(a), r19_ns=round(median(a), 2),
                  r20_ns=round(median(b), 2), change_pct=round(100*(median(b)/median(a)-1), 2),
                  faster_pairs=sum(x>y for x,y in zip(a,b)))

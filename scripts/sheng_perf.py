@@ -325,7 +325,8 @@ def residual_rows(path, usb):
     # Adjacent anchors alone do not catch a clock reset in a gap between
     # fragments. Check chronology across both sources, but report only slots.
     summarize(sorted(rows + usb, key=lambda r: r["seq"]))
-    return rows, dict(source="R19 residual slots", previous_header_available=False,
+    return rows, dict(source="R20 residual slots" if expected == b"dual-r20" else "R19 residual slots",
+                      previous_header_available=False,
                       current_slots_written=written, residual_samples=len(rows), **checked)
 
 
@@ -480,15 +481,33 @@ def duration_stats(values):
 def pipeline(points):
     """Per-request timings. Intervals can overlap. Do not charge fence time twice."""
     queue, fence, latch, before = [], [], [], []
+    validation_dt, submit_dt = [], []
+    prev_v = prev_q = None
+    reversed_v = reversed_q = 0
     clipped = missing = overlap = 0
     prev = None
     for stamp, stages in points:
         if UNKNOWN in stages:
             missing += 1
+            prev_v = prev_q = None
         elif CLIPPED in stages:
             clipped += 1
+            prev_v = prev_q = None
         else:
             q, f, l = stages
+            # Rebuild adjacent submissions before refresh quantization. A
+            # missing stage breaks both series, never bridge the gap.
+            v, sent = stamp-l-q, stamp-l
+            if prev_v is not None:
+                if v > prev_v:
+                    validation_dt.append(v-prev_v)
+                else:
+                    reversed_v += 1
+                if sent > prev_q:
+                    submit_dt.append(sent-prev_q)
+                else:
+                    reversed_q += 1
+            prev_v, prev_q = v, sent
             queue.append(q)
             fence.append(f)
             latch.append(l)
@@ -500,6 +519,8 @@ def pipeline(points):
                     before.append(gap)
         prev = stamp
     return dict(unknown=missing, saturated=clipped, overlapping=overlap,
+                validation_interval=frame_stats(validation_dt), flip_interval=frame_stats(submit_dt),
+                nonincreasing_validations=reversed_v, nonincreasing_flips=reversed_q,
                 previous_latch_to_validation=duration_stats(before),
                 validation_to_flip=duration_stats(queue), fence_inside_validation_to_flip=duration_stats(fence),
                 flip_to_latch=duration_stats(latch))
@@ -546,7 +567,8 @@ def touch_summary(rows):
             sample_rows = [by_seq[i] for i in range(start, end+1)]
             peaks = [max((r["heat"][i] for r in sample_rows
                           if -50000 <= r["heat"][i] <= 180000), default=None) for i in range(4)]
-            deltas = hardware_summary([baseline, by_seq[end]])["window_deltas"]
+            window = hardware_summary([baseline, by_seq[end]])
+            deltas = window["window_deltas"]
             counters = dict(baseline_slot=start-1, peak_mC=peaks,
                             min_free_MiB=round(min(r["mem"][5] for r in sample_rows)*PAGE/MIB, 3),
                             **{k: deltas[k] for k in ("throttle_windows", "gpu_waits", "total_gpu_wait_us",
@@ -555,6 +577,19 @@ def touch_summary(rows):
         runs.append(dict(slot_range=[start, end], contact_latches=len(contacts),
                          recent=frame_stats(dt), contact_bounded=frame_stats(bounded),
                          whole_slot_counters=counters))
+        starts = [i for i in contacts if i == 0 or run[i-1][1] != 1]
+        runs[-1]["contact_segments"] = len(starts)
+        # Report the edge intervals too. No automatic trimming of slow frames.
+        if len(starts) >= 2 and contacts[-1] > starts[1]:
+            core = starts[1]
+            last = contacts[-1]
+            runs[-1]["brackets"] = dict(first=frame_stats(dt[:core]),
+                                          steady=frame_stats(dt[core:last]), tail=frame_stats(dt[last:]))
+        if counters is not None and "planes" in deltas:
+            counters["planes"] = deltas["planes"]
+            counters["work"] = deltas["work"]
+            if "timing" in window:
+                counters["timing"] = window["timing"]
         if timings:
             runs[-1]["pipeline"] = pipeline((stamp, timings[stamp]) for stamp, _, _ in run)
     return runs
@@ -743,8 +778,8 @@ def main():
     cmd.add_argument("--wait", type=int, default=20, help="seconds to wait for the first trusted USB sample")
     cmd.add_argument("--seconds", type=int, default=90, help="USB capture duration after first valid sample")
     cmd.add_argument("--compare-usb", type=Path, help="verify overlapping USB rows against a --window dump")
-    cmd.add_argument("--recover-r19", action="store_true",
-                     help="check displaced R19 slots against a saved USB recording after a reboot")
+    cmd.add_argument("--recover", "--recover-r19", "--recover-r20", action="store_true",
+                     help="check displaced R19/R20 slots against a saved USB recording after a reboot")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
@@ -752,13 +787,13 @@ def main():
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
         cmd.error("--compare-usb requires --window")
-    if args.recover_r19 and not (args.window and args.compare_usb):
-        cmd.error("--recover-r19 requires --window and --compare-usb")
+    if args.recover and not (args.window and args.compare_usb):
+        cmd.error("--recover requires --window and --compare-usb")
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
         rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait))
-    elif args.recover_r19:
+    elif args.recover:
         rows, meta = residual_rows(args.window, load_rows(args.compare_usb))
     elif args.window:
         rows, meta = window_rows(args.window)
