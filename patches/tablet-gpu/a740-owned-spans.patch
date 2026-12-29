@@ -1,0 +1,71 @@
+--- a/NativeAdrenoMemory.cpp
++++ b/NativeAdrenoMemory.cpp
+@@ -142,15 +142,20 @@
+     if((cpu!=4096 && cpu!=16384) || !bytes || bytes>SIZE_MAX-(cpu-1))return 0;
+     return (bytes+cpu-1)&~(cpu-1);
+ }
++/* sheng 24A446: completed descriptor tables (moved, trimmed) and cumulative
++ * metadata space avoided in bytes. Counters never track buffer addresses. */
++extern "C" {uint32_t sheng_bo_spans[2]; uint64_t sheng_bo_saved_bytes;}
+ /* The descriptor's pages as spans (neighbours merged), each below `limit` and, for a contiguous allocation, following the first. */
+ IOReturn NativeAdrenoMemory::takeSegments(IOBufferMemoryDescriptor *descriptor,size_t bytes,uint64_t limit,bool contiguous)
+ {
+     const size_t cpu=NativeAdrenoCpuPageBytes();
+     if(!backing_bytes_ || backing_bytes_!=backingAllocationBytes(bytes))return kIOReturnUnsupported;
+-    span_capacity_=backing_bytes_/4096;
++    /* Each verified CPU page contributes at most one run. Still check
++     * every 4 KiB subpage, including those past the logical end. */
++    if(cpu!=4096 && cpu!=16384)return kIOReturnUnsupported;
++    span_capacity_=backing_bytes_/cpu;
+     backing_spans_=IONewData(NativeAdrenoPhysicalSpan,span_capacity_);
+-    spans_=IONewData(NativeAdrenoPhysicalSpan,span_capacity_);
+-    if(!backing_spans_ || !spans_)return kIOReturnNoMemory;
++    if(!backing_spans_)return kIOReturnNoMemory;
+     uint64_t cpu_start=0;
+     for(size_t offset=0;offset<backing_bytes_;offset+=4096) {
+         IOByteCount length=0;
+@@ -163,8 +168,24 @@
+         if(contiguous && offset && physical!=backing_spans_[0].physical+offset)return kIOReturnUnsupported;
+         if(backing_span_count_ && physical==backing_spans_[backing_span_count_-1].physical+backing_spans_[backing_span_count_-1].bytes)
+             backing_spans_[backing_span_count_-1].bytes+=4096;
+-        else backing_spans_[backing_span_count_++]={offset,physical,4096};
+-    }
++        else {
++            if(backing_span_count_>=span_capacity_)return kIOReturnUnsupported;
++            backing_spans_[backing_span_count_++]={offset,physical,4096};
++        }
++    }
++    const size_t old_entries=2*(backing_bytes_/4096);
++    if(bytes==backing_bytes_) {
++        /* Single owner. The existing backing accessors fall back to spans_. */
++        spans_=backing_spans_;span_count_=backing_span_count_;
++        backing_spans_=nullptr;backing_span_count_=0;
++        __atomic_fetch_add(&sheng_bo_spans[0],1u,__ATOMIC_RELAXED);
++        __atomic_fetch_add(&sheng_bo_saved_bytes,(old_entries-span_capacity_)*sizeof(*spans_),__ATOMIC_RELAXED);
++        return kIOReturnSuccess;
++    }
++    spans_=IONewData(NativeAdrenoPhysicalSpan,span_capacity_);
++    if(!spans_)return kIOReturnNoMemory;
++    __atomic_fetch_add(&sheng_bo_spans[1],1u,__ATOMIC_RELAXED);
++    __atomic_fetch_add(&sheng_bo_saved_bytes,(old_entries-2*span_capacity_)*sizeof(*spans_),__ATOMIC_RELAXED);
+     /* The GPU sees only the requested 4 KiB-multiple range; cache-mode and allocation ownership cover all CPU backing. */
+     for(size_t i=0;i<backing_span_count_ && backing_spans_[i].offset<bytes;++i) {
+         spans_[span_count_]=backing_spans_[i];
+@@ -228,7 +249,7 @@
+     status=NativeAdrenoMaintainOwnedPages(mapping_,backing,NativeAdrenoClean);
+     if(status!=kIOReturnSuccess)goto failed;
+     NativeAdrenoNotePhase(NativeAdrenoPhaseAllocate,bytes);
+-    noteOwned(backing_spans_,backing_span_count_,true);owned_=true;
++    noteOwned(backingSpans(),backingSpanCount(),true);owned_=true;
+     native_adreno_bo_memory[6]=native_adreno_bo_memory[6]+1;
+     return kIOReturnSuccess;
+ failed:
+@@ -359,7 +380,7 @@
+         if(descriptor_)status=descriptor_->getLength()==backing?takeSegments(descriptor_,bytes,UINT64_C(1)<<bits,false):kIOReturnUnsupported;
+         /* Default-attribute pages may still hold the zero fill in this CPU's cache: written back before the GPU reads them (unless owned-coherent). */
+         if(status==kIOReturnSuccess && descriptor_ && !write_combined && !coherent && !cleaned) {
+-            status=NativeAdrenoMaintainPhysicalSpans(backing_spans_,backing_span_count_,0,backing_bytes_,NativeAdrenoClean);
++            status=NativeAdrenoMaintainPhysicalSpans(backingSpans(),backingSpanCount(),0,backing_bytes_,NativeAdrenoClean);
+             NativeAdrenoNotePhase(NativeAdrenoPhaseAllocate,bytes);
+         }
+         if(status!=kIOReturnSuccess) {write_combined_=false;(void)release();}

@@ -45,6 +45,7 @@ def main():
         ('scripts/check-sheng-early-ufs.py',),
         ('scripts/check-tablet-clock.py', '--tree', a.tree),
         ('scripts/check-tablet-io.py', '--unixnu', a.unixnu),
+        ('scripts/check-tablet-spans.py', '--tree', a.tree),
         ('scripts/check-tablet-gpu.py', '--unixnu', a.unixnu, '--tree', a.tree, '--fuxi', a.fuxi, '--pm4'),
         ('scripts/tablet-graphics/check.py', '--native-metal', a.metal, '--unixnu', a.unixnu,
          '--fuxi', a.fuxi, '--os-root', a.os_root),

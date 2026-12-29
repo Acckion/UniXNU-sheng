@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Add the GMU kit and firmware planner objects to the NativeAdreno archive."""
-import hashlib, json, subprocess, sys
+import hashlib, json, os, runpy, subprocess, sys
 from pathlib import Path
 from kernel_target import TRIPLE
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,10 +16,19 @@ sources += [ROOT / 'kits/AdrenoFirmware' / name for name in
 sources += sorted(p for p in (ROOT / 'kits/ArmSmmu4K').glob('ArmSmmu4K*.c'))
 sources += [ROOT / 'kits/AdrenoPM4/AdrenoPM4.c']
 objects = []
+# Use a private, digest-checked source and fingerprint the bytes that are
+# actually compiled. The shared component remains pristine for other targets.
+replaced = {}
+if (TRIPLE == "arm64e-apple-ios27.0" and os.getenv("UNIXNU_XNU_TARGET") != "macosx" and
+        (os.getenv("UNIXNU_IPSW_BUILD") or "24A446") == "24A446"):
+    device = Path(os.environ.get("UNIXNU_DEVICE") or (ROOT / "kits/sheng").resolve().parent)
+    adapter = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
+    name = adapter["MEMORY"]
+    replaced[name] = adapter["stage"](ROOT / "drivers/Adreno740", name, out / "sheng")
 trace_hash = hashlib.sha256()
 for path in sorted((ROOT / "drivers/Adreno740").glob("Native*")):
     if path.is_file():
-        trace_hash.update(path.name.encode()); trace_hash.update(path.read_bytes())
+        trace_hash.update(path.name.encode()); trace_hash.update(replaced.get(path.name, path).read_bytes())
 trace_id = trace_hash.hexdigest()[:16]
 (out / 'gpu-trace-build.json').write_text(json.dumps({
     'source_sha256': trace_hash.hexdigest(), 'trace_source_id': trace_id, 'target': TRIPLE,
@@ -29,6 +38,7 @@ sources += sorted(p for p in (ROOT / 'drivers/Adreno740').glob('NativeAdreno*.cp
 # NativeAdrenoAccelerator.cpp is built staged by build-adreno740-accelerator.py (its initializer must not run at boot).
 # NativeAdrenoService.cpp is the archive's NativeAdreno.o from build-arm-driver.py; start from that object only.
 for source in sources:
+    source = replaced.get(source.name, source)
     recipe = c_recipe if source.suffix == '.c' else cxx_recipe
     obj = out / (source.stem + ('.kit.o' if source.suffix == '.c' else '.o'))
     command, i = [], 0

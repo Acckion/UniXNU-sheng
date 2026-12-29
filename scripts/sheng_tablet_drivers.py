@@ -10,7 +10,10 @@ BASE = Path(__file__).resolve().parents[1]
 DISPLAY = "NativeLegacyDisplay.cpp"
 AUDIO = "src/NativeIOA2Audio.cpp"
 AWDL = "src/nw_awdl_proto.c"
+MEMORY = "NativeAdrenoMemory.cpp"
 PROFILES = {
+    MEMORY: ("12faa5a22331f716fa7a3a045c1fc604dfb64fd90e0ce8f72b1b504266c30d35",
+             "tablet-gpu/a740-owned-spans.patch"),
     AWDL: ("094bd6cccfee915d433c26cf99c5cbd5d43b3c13f4e25835e2ab3a4462c20631",
            "tablet-awdl/cn-discovery.patch"),
     DISPLAY: ("0b68e10cb4eafb8ab71b130fcefe479017b37faea72118f8edab29f410c6b1a7",
