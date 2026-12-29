@@ -47,6 +47,15 @@ def require(condition, error):
         raise ValueError(error)
 
 
+def number_format(name, index):
+    if name == "heat" or (name == "wdt" and index == 3):
+        return "%d"
+    if (name in ("us", "panic_us", "start_us") or (name == "mem" and index < 3) or
+            (name == "buffers" and index == 9)):
+        return "%llu"
+    return "%u"
+
+
 def parse(raw):
     """Reject untrusted/partial data. Only numeric fields can appear in the output file."""
     require(isinstance(raw, bytes) and raw.startswith((LINE, LINE2)), "not a performance row")
@@ -66,12 +75,11 @@ def parse(raw):
                 "invalid counter array " + name)
         ints = list(map(int, values))
         for i, value in enumerate(ints):
-            if name == "heat" or (name == "wdt" and i == 3):
+            fmt = number_format(name, i)
+            if fmt == "%d":
                 require(-(1 << 31) <= value < (1 << 31), "signed counter out of range")
             else:
-                wide = (name in ("us", "panic_us", "start_us") or (name == "mem" and i < 3) or
-                        (name == "buffers" and i == 9))
-                require(0 <= value < 1 << (64 if wide else 32), "unsigned counter out of range")
+                require(0 <= value < 1 << (64 if fmt == "%llu" else 32), "unsigned counter out of range")
         sample[name] = ints if size > 1 else ints[0]
     require(0 < sample["us"] and sample["panic_us"] <= sample["us"], "invalid clock")
     encoded = fields["frames"]
@@ -189,8 +197,8 @@ def memory_snapshot(node):
                 outside_use="handoff-only", dma_kept_bytes=0x70000)
 
 
-def window_rows(path):
-    """Trust committed slots of the newest R18/R19 boot only, including after a wrap."""
+def read_window(path):
+    """Read one bounded, local v5 window without decoding unrelated log content."""
     with path.open("rb") as source:
         zipped = source.read(2) == b"\x1f\x8b"
         source.seek(0)
@@ -204,26 +212,41 @@ def window_rows(path):
     require((h["magic"], h["version"], h["first_lba"], h["window_blocks"], h["slot_first"],
              h["slot_blocks"], h["slot_count"]) ==
             (b"SHLOG001", 5, 257737472, 8192, 33, 16, 509), "wrong log layout or release")
+    return data, h
+
+
+def read_slot(data, index, tag):
+    """Check a slot's physical position, version, sequence and logger clock together."""
+    at = (33 + index * 16) * 4096
+    lines = data[at:at+65536].split(b"\0", 1)[0].splitlines()
+    if not lines:
+        return None
+    head = re.fullmatch(rb"#slot ([0-9]{1,10}) t=([0-9]{1,10})s tag=" + re.escape(tag), lines[0])
+    if not head or int(head[1]) % 509 != index:
+        return None
+    values = [x for x in lines if x.startswith((LINE, LINE2))]
+    if len(values) != 1 or not values[0].startswith(LINE2 if tag == b"dual-r19" else LINE):
+        return None
+    try:
+        row = parse(values[0])
+    except ValueError:
+        return None
+    if row["seq"] != int(head[1]) or row.get("logger_s", int(head[2])) != int(head[2]):
+        return None
+    return row
+
+
+def window_rows(path):
+    """Trust committed slots of the newest R18/R19 boot only, including after a wrap."""
+    data, h = read_window(path)
     tag = h["tag"].rstrip(b"\0")
     require(tag in (b"dual-r18", b"dual-r19"), "wrong log layout or release")
-    expected = LINE2 if tag == b"dual-r19" else LINE
     count, written = h["slot_count"], h["slots_written"]
     stats = {k: h[k] for k in ("slots_written", "rounds", "state", "write_errors", "uptime_s")}
     out = []
     for i in range(max(0, written - count), written):
-        at = (33 + (i % count) * 16) * 4096
-        lines = data[at:at+65536].split(b"\0", 1)[0].splitlines()
-        if not lines or not re.fullmatch(rb"#slot %d t=[0-9]+s tag=%s" % (i, tag), lines[0]):
-            continue
-        values = [x for x in lines if x.startswith((LINE, LINE2))]
-        if len(values) != 1 or not values[0].startswith(expected):
-            continue
-        try:
-            row = parse(values[0])
-        except ValueError:
-            continue
-        if row["seq"] == i and ("logger_s" not in row or
-                                row["logger_s"] == int(lines[0].split(b" t=")[1].split(b"s")[0])):
+        row = read_slot(data, i % count, tag)
+        if row and row["seq"] == i:
             out.append(row)
     stats["unreadable"] = min(count, written) - len(out)
     return out, stats
@@ -248,6 +271,41 @@ def compare(local, usb, written=None):
     if missing := len(usb) - checked - outside:
         result["usb_without_matching_slot"] = missing
     return result
+
+
+def residual_rows(path, usb):
+    """Find a displaced R19 run, anchored by two consecutive matching numeric USB rows.
+
+    No previous header survives. These rows are evidence only and never counted
+    as current or committed. A first-sample clock alone is not a boot identity.
+    """
+    require(usb and all("start_us" in r for r in usb), "recovery requires R19 USB data")
+    summarize(usb)
+    data, h = read_window(path)
+    count, written = h["slot_count"], h["slots_written"]
+    current = h["tag"].rstrip(b"\0")
+    require(current in (b"dual-r17", b"dual-r18", b"dual-r19") and 0 < written < count,
+            "no qualified residual range")
+    clock = usb[0]["start_us"]
+    if current == b"dual-r19":
+        latest = [read_slot(data, i, current) for i in range(written)]
+        require(all(r and r["seq"] == i and r["start_us"] != clock for i, r in enumerate(latest)),
+                "current R19 session is ambiguous or matches the recording")
+    rows = []
+    for i in range(written, count):
+        row = read_slot(data, i, b"dual-r19")
+        if row and row["start_us"] == clock:
+            rows.append(row)
+    rows.sort(key=lambda r: r["seq"])
+    require(rows and rows[-1]["seq"] - rows[0]["seq"] < count, "no single residual generation")
+    checked = compare(rows, usb)
+    matches = {r["seq"] for r in rows} & {r["seq"] for r in usb}
+    require(any(i+1 in matches for i in matches), "need two consecutive exact USB matches")
+    # Adjacent anchors alone do not catch a clock reset in a gap between
+    # fragments. Check chronology across both sources, but report only slots.
+    summarize(sorted(rows + usb, key=lambda r: r["seq"]))
+    return rows, dict(source="R19 residual slots", previous_header_available=False,
+                      current_slots_written=written, residual_samples=len(rows), **checked)
 
 
 def frame_stats(intervals):
@@ -566,7 +624,7 @@ async def capture(duration, path, waiting):
                         phone = await asyncio.wait_for(connect(), 12)
                     row, handoff = await asyncio.wait_for(read_usb(phone), 7)
                     if not rows:
-                        print("R18 handoff", json.dumps(handoff), flush=True)
+                        print("R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
                         started = time.monotonic()
                     if rows and (handoff != original_handoff or
                                  (row["seq"] == rows[-1]["seq"] and row != rows[-1])):
@@ -605,7 +663,7 @@ async def capture(duration, path, waiting):
                     if rows and time.monotonic() - last > 12:
                         break
                     if not rows and time.monotonic() >= limit:
-                        raise ValueError("no usable R18 USB sample before deadline (" + reason + ")") from None
+                        raise ValueError("no usable R18/R19 USB sample before deadline (" + reason + ")") from None
                 await asyncio.sleep(.9 if rows else 1.5)
             else:
                 reason = "duration"
@@ -629,6 +687,8 @@ def main():
     cmd.add_argument("--wait", type=int, default=20, help="seconds to wait for the first trusted USB sample")
     cmd.add_argument("--seconds", type=int, default=90, help="USB capture duration after first valid sample")
     cmd.add_argument("--compare-usb", type=Path, help="verify overlapping USB rows against a --window dump")
+    cmd.add_argument("--recover-r19", action="store_true",
+                     help="check displaced R19 slots against a saved USB recording after a reboot")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
@@ -636,10 +696,14 @@ def main():
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
         cmd.error("--compare-usb requires --window")
+    if args.recover_r19 and not (args.window and args.compare_usb):
+        cmd.error("--recover-r19 requires --window and --compare-usb")
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
         rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait))
+    elif args.recover_r19:
+        rows, meta = residual_rows(args.window, load_rows(args.compare_usb))
     elif args.window:
         rows, meta = window_rows(args.window)
         if args.compare_usb:

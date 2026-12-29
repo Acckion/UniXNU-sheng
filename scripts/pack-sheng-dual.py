@@ -229,7 +229,7 @@ def build(args):
           "unsupported board or OS")
     check_tablet_model(ctx.board["adt"])
     check(ctx.board["firmware"]["defines"].get("SHENG_RAM_GB") == "16",
-          "the R18 kernel requires the 16 GiB sheng firmware")
+          "the R19 kernel requires the 16 GiB sheng firmware")
     kernel = ctx.work / "kernel/kernel.macho"
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
@@ -255,7 +255,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r18", "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r19", "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

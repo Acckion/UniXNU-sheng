@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import struct
 import sys
@@ -421,6 +422,68 @@ class ControlImage(unittest.TestCase):
             bad['firmware_files'][key] += '-bad'
             with self.subTest(key=key), self.assertRaises(ValueError):
                 compare(old, bad)
+
+    def test_r19_keeps_10_gib_and_only_graphics_runtime_changes(self):
+        api = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        compare, mod = api['compare_r18a'], api['payload']
+        args = ('build-tag=dual-r18 epoch=8 buttons=1 sheng-tap-ms=175 '
+                'dpu-layers=2 audio=4 log-audio=1 offline-legacy-unit-scale=2 usb=1 '
+                'gpu-dcvs=1 gpu-dcvs-active-min=5 gpu-metal=1 vsync=120 cpufreq=4 '
+                'backlight=1 touch=4 dpu-ubwc=2 log=1 log-display=1 log-power=1 '
+                'log-sys=1 diag=0 window-auto=0')
+        old = dict(self.before, kernel_args=args, kernel_sha256='r18a', tablet_model=pack['TABLET_MODEL'])
+        new = copy.deepcopy(old)
+        new.update(kernel_args=args.replace('dual-r18', 'dual-r19').replace('epoch=8', 'epoch=9'),
+                   kernel_sha256='r19', payload_kernel_sha256='r19-compact')
+        changed = {mod.CONFIG, mod.KERNEL, mod.KERNEL + '.adt', mod.KERNEL + '.crypto-hmac.json',
+                   mod.KERNEL + '.gpuaddon', mod.KERNEL + '.trustcache'}
+        for key in changed:
+            new['firmware_files'][key] += '-changed'
+        compare(old, new)
+        for key in mod.FILES:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][key] = old['firmware_files'][key] if key in changed else 'unexpected'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                compare(old, bad)
+        for a, b in (('window-auto=0', 'window-auto=1'), ('gpu-metal=1', 'gpu-metal=0'),
+                     ('diag=0', 'diag=0 data-reset=1'), ('dual-r19', 'dual-r18'),
+                     ('log-power=1', 'log-power=1 log-power=1')):
+            with self.subTest(arg=a), self.assertRaises(ValueError):
+                compare(old, dict(new, kernel_args=new['kernel_args'].replace(a, b)))
+        with self.assertRaises(ValueError):
+            compare(old, dict(new, tablet_model='other'))
+
+    def test_r19_metal_inventory_modes_and_assets(self):
+        check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['compare_metal']
+        base = 'addons/NativeAdrenoMetal.bundle/'
+        program, info, signature = (base + name for name in
+                                    ('NativeAdrenoMetal', 'gpu-build.json', '_CodeSignature/CodeResources'))
+        def metadata(value, shaders=384):
+            return 0o644, json.dumps(dict(unsigned_executable_sha256=value, shaders=shaders)).encode()
+        old = {str(i): (0o644, b'asset') for i in range(65)}
+        old.update({program: (0o755, b'old'), info: metadata('a'*64), signature: (0o644, b'sig1')})
+        new = old | {program: (0o755, b'new'), info: metadata('b'*64), signature: (0o644, b'sig2')}
+        self.assertEqual(check(old, new)['unchanged_files'], 65)
+        for changes in ({program: (0o644, b'new')}, {info: metadata('c'*64, 383)},
+                        {signature: old[signature]}, {program: old[program]}, {info: metadata('z'*64)},
+                        {'1': (0o644, b'unexpected')}, {'extra': (0o644, b'')}):
+            with self.assertRaises(ValueError):
+                check(old, new | changes)
+        del new['1']
+        with self.assertRaises(ValueError):
+            check(old, new)
+
+    def test_r19_encoder_reader_contract(self):
+        check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['verify_perf_schema']
+        source = (SCRIPTS.parent / 'package/ShengPerf.inc').read_text()
+        fmt = source.split('static const char fmt[]', 1)[1].split(';', 1)[0]
+        prefix = ''.join(re.findall('"([^"]*)"', fmt)).encode()
+        kernel = prefix + b'\0 lost=%u,%u,%u\n\0'
+        self.assertEqual(check(kernel)['simulated_latches'], 360)
+        for bad in (kernel + kernel, kernel[:-2], kernel.replace(b'us=%llu', b'us=%u'),
+                    kernel.replace(b'heat=%d', b'heat=%u'), kernel.replace(b'usb_link', b'wrong')):
+            with self.assertRaises(ValueError):
+                check(bad)
 
     def test_r17_packed_gpu_policy(self):
         check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['check_gpu_tail']

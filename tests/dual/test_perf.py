@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Host-only replay of R18 handoffs, latch encoding and v5 slots using invented data."""
+"""Host-only replay of R18/R19 handoffs, latch encoding and v5 slots using invented data."""
 import gzip
 import json
 import os
@@ -166,6 +166,36 @@ class Perf2(unittest.TestCase):
 
 
 class Frames(unittest.TestCase):
+    def test_published_sampler_to_host(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = (ROOT / "package/ShengPerf.inc").read_text()
+            # Supply storage for the kernel externs in this translation unit.
+            # Keep the sampling function and its format arguments intact.
+            declarations, body = src[src.index('extern "C" {'):].split('\n}', 1)
+            body = declarations.replace('\nextern ', '\n') + '\n}' + body
+            body = body.replace('__attribute__((section("__DATA_CONST,__const")))', '')
+            (Path(d)/"perf_body.inc").write_text(body)
+            exe = Path(d)/"perf-snapshot"
+            subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", ROOT/"package", "-I", d, Path(__file__).with_name("perf_snapshot.cpp"),
+                            "-o", exe], check=True)
+            data = subprocess.check_output([exe]).splitlines()
+            self.assertEqual(len(data), 3)
+            a, b, c = rows = [perf.parse(raw) for raw in data]
+            self.assertEqual([len(r["frames"]) for r in rows], [0, 360, 0])
+            self.assertEqual([r["usb_fail"] for r in rows], [0, 1, 1])
+            self.assertEqual(c["panic_us"], c["us"])
+            self.assertEqual(a["start_us"], b["start_us"])
+            self.assertEqual(b["stages"], [[1000, 250, 800]] * 360)
+            self.assertEqual(b["wdt"][3], -1)
+            self.assertEqual(b["irq"], list(range(20, 28)))
+            self.assertEqual(b["planes"], list(range(5, 14))+[19, 20])
+            self.assertEqual(b["buffers"][9], (1 << 37)+7)
+            self.assertEqual(b["pressure"][4], 3)
+            self.assertEqual(b["heat"][1], -(1 << 31))
+            self.assertEqual(b["usb_link"][0], 1)
+            self.assertEqual(perf.summarize(rows)["first_observed_panic_slot"], 2)
+
     def test_encoder(self):
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d) / "perf-events"
@@ -356,6 +386,60 @@ class Recorder(unittest.TestCase):
             path.write_bytes(b"partial")
             with self.assertRaises(ValueError):
                 perf.window_rows(path)
+
+    def test_displaced_r19_with_matching_usb_anchor(self):
+        # Simulate the two surviving ranges of a 964-sample recording after a
+        # 193-slot fallback boot. This is invented V2 data, not an R19 run.
+        buf = bytearray(perf.WINDOW)
+        def header(tag=b"dual-r17", count=193):
+            rlog["HEADER"].pack_into(buf, 0, b"SHLOG001", 5, 168, 200, 257737472,
+                                     8192, 1, 32, 30, 33, 16, 509, count, count*2, count, 0, 0, 0, 2, tag)
+        def write(n, index=None, **extra):
+            pos = n % 509 if index is None else index
+            at = (33 + pos*16)*4096
+            data = f"#slot {n} t={2*n}s tag=dual-r19\n".encode() + line2(n, **extra) + b"[private] text\n\0"
+            buf[at:at+len(data)] = data
+        header()
+        for n in range(455, 964):
+            write(n)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"window.gz"
+            def save():
+                path.write_bytes(gzip.compress(buf, compresslevel=1))
+            save()
+            usb = [perf.parse(line2(n)) for n in range(4, 569)]
+            with self.assertRaises(ValueError):
+                perf.window_rows(path)
+            rows, stats = perf.residual_rows(path, usb)
+            self.assertEqual(stats["usb_verified"], 54)
+            self.assertFalse(stats["previous_header_available"])
+            self.assertEqual([r["seq"] for r in rows], [*range(455,509), *range(702,964)])
+            summary = perf.summarize(rows)
+            self.assertEqual(summary["missing_slots"], 193)
+            self.assertNotIn("private", json.dumps(summary))
+            for bad in ([], [sample(456), sample(457)], usb[:452], usb[452:490:2],
+                        usb[:454] + [dict(usb[454], usb_fail=1)], usb[::-1]):
+                with self.assertRaises(ValueError):
+                    perf.residual_rows(path, bad)
+            # Two independently monotonic sources can still contradict one
+            # another at the boundary of a gap without sharing those slots.
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb[:-1] + [dict(usb[-1], us=2_000_000_000)])
+            # Never consume occupied positions. Reject inconsistent slot numbers
+            # and different clocks even after an independent anchor succeeded.
+            write(964, index=194)
+            write(704, start_us=1)
+            save()
+            self.assertEqual(len(perf.residual_rows(path, usb)[0]), 314)
+            header(b"dual-r19", 1)
+            write(0)
+            save()
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb)
+            header(count=509)
+            save()
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb)
 
     def test_non_overwriting(self):
         import asyncio

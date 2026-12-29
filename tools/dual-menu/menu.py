@@ -117,7 +117,7 @@ DARWIN_BOOT = "e27fa7b0708023282b7bc9850e2b913efe96b51c"
 DARWIN_BOOT_PE = "e4594d1d3999261a1d57a1080ba9c2f04da9af3f31aa86c1bf74444a131b27db"
 # Same BootShim, DTB, 16 KiB / 32 MiB DarwinBoot source. New platform SEC
 # and 16 GiB descriptors from uefi-sheng f8cd578. The earlier tuple remains
-# usable for exact historical verification and rollback, never for R18.
+# usable for exact historical verification and rollback, never for 10 GiB releases.
 UEFI_16G = "61b80a5c84d82c84840fa0621039b690697fcba943176444f918438bdbe7a692"
 FD_16G = "ae63ac9668e4c332229be0a3bc859028301e495f8607c785f547d8149e998573"
 PE_16G = "bf2ef92644333f7d2df94804d9c8f9bbc2edb16604e10949b017de2f6253b1cc"
@@ -187,11 +187,13 @@ def inputs(tool, args, work):
     uefi = prepare_loader(uefi, dtb, args.uefi_fd, args.payload is not None)
     files, inventory, payload_sha = payload.load_input(tool, donor, args, work)
     args_xnu = tomllib.loads(files[payload.CONFIG].decode())["entry"][0]["args"].split()
-    extended = "build-tag=dual-r18" in args_xnu
+    tags = [v for v in args_xnu if v.startswith("build-tag=")]
+    require(len(tags) == 1, "missing or conflicting release tag")
+    extended = tags[0] in ("build-tag=dual-r18", "build-tag=dual-r19")
     require((sha(uefi) == UEFI_16G) == extended, "payload and RAM SKU differ")
     if extended:
         require([v for v in args_xnu if v.startswith("window-auto=")] == ["window-auto=0"],
-                "R18 requires a fixed memory window")
+                "10 GiB releases require a fixed memory window")
         # Also check the actual handoff properties when menu.py is used alone.
         import runpy
         scripts = HERE.parents[1] / "scripts"
