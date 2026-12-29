@@ -234,6 +234,28 @@ uint32_t kFdtHbb(void *) {
 }
 #endif
 
+// Resource decisions also depend on SmartDMA eligibility and DP reservations.
+// Surface keys, IOVAs, mappings, fences and buffers are never cached here.
+struct PlanScope {
+    uint32_t width, height, mixers, fmt, pat, count, mrMask, epoch;
+    bool allowDma45;
+    bool matches(const PlanScope &s) const {
+        return width == s.width && height == s.height && mixers == s.mixers &&
+               fmt == s.fmt && pat == s.pat && count == s.count && mrMask == s.mrMask &&
+               epoch == s.epoch && allowDma45 == s.allowDma45;
+    }
+};
+struct PlanMemo {
+    uint32_t busy = 0, epoch = 0;
+    bool valid = false;
+    PlanScope scope{};
+    native_dpu::FetchLayout layout{};
+    sm8550_dpu9::rm::Plan plan{};
+    void invalidate() {
+        if (kTabletOptimizations) __atomic_fetch_add(&epoch, 1u, __ATOMIC_RELAXED);
+    }
+};
+
 struct Dpu9State {
     MmioOps io{};
     sm8550_dpu9::PanelTopology topo{kShengPanelWidth, kShengPanelHeight, kShengPanelMixers};
@@ -261,6 +283,8 @@ struct Dpu9State {
     uint32_t dscSliceW = kShengDscSliceW;
     uint32_t dscSliceH = kShengDscSliceH;
 
+    PlanScope lastScope{};
+    PlanMemo memo{};
     native_dpu::FetchLayout lastLayout{};
     sm8550_dpu9::rm::Plan lastPlan{};
     native_dpu::SurfaceKey liveKeys[native_dpu::kMaxLayers]{};
@@ -309,7 +333,7 @@ static void convertLayers(const native_dpu::LayerDesc *layers, uint32_t count,
 }
 
 static bool validateAndPlan(const Dpu9State &st, const native_dpu::LayerDesc *layers, uint32_t count,
-                            sm8550_dpu9::rm::Plan &plan) {
+                            bool allowDma45, sm8550_dpu9::rm::Plan &plan) {
     if (!layers || !count || count > native_dpu::kMaxLayers) return false;
     bool active[sm8550_dpu9::kMaxLayers];
     sm8550_dpu9::Geometry geom[sm8550_dpu9::kMaxLayers];
@@ -346,8 +370,52 @@ static bool validateAndPlan(const Dpu9State &st, const native_dpu::LayerDesc *la
             }
         }
     }
-    const bool allowDma45 = !(&sheng_dp_dpu_is_active && sheng_dp_dpu_is_active());
     return sm8550_dpu9::rm::allocate(st.topo, active, geom, video, caps, allowDma45, true, plan);
+}
+
+// Validate every active address before a memo or fast-flip hit. Only cache
+// complete RGB layout decisions for the internal one/two-layer composition.
+static bool planInputs(Dpu9State &st, const native_dpu::LayerDesc *layers, uint32_t count,
+                       PlanScope &scope, bool &eligible) {
+    if (!layers || !count || count > native_dpu::kMaxLayers) return false;
+    eligible = kTabletOptimizations && count <= 2u;
+    uint32_t mr = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!layers[i].active) continue;
+        if (!layers[i].iova) return false;
+        if (layers[i].video.enabled()) eligible = false;
+        if (layers[i].mrEligible) mr |= 1u << i;
+    }
+    scope = {st.topo.width, st.topo.height, st.topo.mixers, st.defaultBgraFmt, st.defaultBgraPat,
+             count, mr, __atomic_load_n(&st.memo.epoch, __ATOMIC_RELAXED),
+             !(&sheng_dp_dpu_is_active && sheng_dp_dpu_is_active())};
+    return true;
+}
+
+static bool acquirePlan(Dpu9State &st, const native_dpu::LayerDesc *layers, const PlanScope &scope,
+                        bool eligible, const native_dpu::FetchLayout &layout, sm8550_dpu9::rm::Plan &plan) {
+    // canScanout can race another query. Never wait or use a partially copied plan.
+    auto &m = st.memo;
+    if (!eligible || __atomic_exchange_n(&m.busy, 1u, __ATOMIC_ACQUIRE)) {
+        countDpu(6);
+        return validateAndPlan(st, layers, scope.count, scope.allowDma45, plan);
+    }
+    bool ok = true;
+    if (m.valid && m.scope.matches(scope) && m.layout.matches(layout)) {
+        plan = m.plan;
+        countDpu(4);
+    } else {
+        countDpu(5);
+        ok = validateAndPlan(st, layers, scope.count, scope.allowDma45, plan);
+        if (ok) {
+            m.scope = scope;
+            m.layout = layout;
+            m.plan = plan;
+            m.valid = true;
+        }
+    }
+    __atomic_store_n(&m.busy, 0u, __ATOMIC_RELEASE);
+    return ok;
 }
 
 static void programPipeAddresses(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
@@ -409,10 +477,8 @@ static void programPipeFull(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
             if (L.ubwc.active) {
                 // Mainline dpu_hw_sspp.c (UBWC 4.0 RGB + WZYX unpack).
                 const uint32_t reqSize = (srcH << 16) | srcW;
-                st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc0Addr, L.iova + L.ubwc.pixelOffset);
-                st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, 0u);
-                st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc2Addr, L.iova);
-                st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc3Addr, 0u);
+                programPipeAddresses(st, a, L);
+                countDpu(8);
                 st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcYstride0, L.ubwc.pixelPitch);
                 st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcYstride1, L.ubwc.flagPitch);
                 st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcFormat, pf.srcFormat | kUbwcFetchMode);
@@ -480,7 +546,9 @@ static void programPipeFull(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcYstride1, L.stride);
     }
 
-    programPipeAddresses(st, a, L);
+    // Full UBWC REC0 already programmed all four addresses before the format.
+    if (!kTabletOptimizations || a.rect || L.video.enabled() || !L.ubwc.active)
+        programPipeAddresses(st, a, L);
 }
 
 static void programCtl0Mixers(Dpu9State &st, const sm8550_dpu9::rm::Plan &plan, bool blank) {
@@ -597,6 +665,7 @@ static bool dpu9Start(void *ctx, uint32_t width, uint32_t height, uint32_t hz) {
     // Record counters on every start/present/latch so BootLog always reflects live state.
     st->started = true;
     st->blanked = false;
+    st->memo.invalidate();
     st->hasLayout = false;
     st->pendingFlushMask = 0u;
     syncUbwcDiag();
@@ -607,6 +676,7 @@ static void dpu9Stop(void *ctx) {
     auto *st = static_cast<Dpu9State *>(ctx);
     if (!st) return;
     st->started = false;
+    st->memo.invalidate();
     st->hasLayout = false;
     st->ubwcReady = false;
     st->ubwcPipeMask = 0u;
@@ -623,10 +693,18 @@ static void dpu9Stop(void *ctx) {
 }
 
 static bool dpu9CanScanout(void *ctx, const native_dpu::LayerDesc *layers, uint32_t layerCount) {
-    auto *st = static_cast<const Dpu9State *>(ctx);
+    auto *st = static_cast<Dpu9State *>(ctx);
     if (!st || !st->started) return false;
+    PlanScope scope{};
+    bool eligible;
+    if (!planInputs(*st, layers, layerCount, scope, eligible)) return false;
     sm8550_dpu9::rm::Plan plan{};
-    return validateAndPlan(*st, layers, layerCount, plan);
+    if (!eligible) {
+        countDpu(6);
+        return validateAndPlan(*st, layers, layerCount, scope.allowDma45, plan);
+    }
+    return acquirePlan(*st, layers, scope, eligible,
+                       native_dpu::FetchLayout::fromLayers(layers, layerCount), plan);
 }
 
 static bool dpu9Present(void *ctx, const native_dpu::LayerDesc *layers, uint32_t layerCount,
@@ -634,8 +712,12 @@ static bool dpu9Present(void *ctx, const native_dpu::LayerDesc *layers, uint32_t
     auto *st = static_cast<Dpu9State *>(ctx);
     if (!st || !st->started) return false;
 
+    PlanScope scope{};
+    bool eligible;
+    if (!planInputs(*st, layers, layerCount, scope, eligible)) return false;
     const native_dpu::FetchLayout nextLayout = native_dpu::FetchLayout::fromLayers(layers, layerCount);
-    const bool reusePlan = fastFlip && st->hasLayout && !st->blanked && st->lastLayout.matches(nextLayout);
+    const bool reusePlan = fastFlip && st->hasLayout && !st->blanked &&
+        (!kTabletOptimizations || st->lastScope.matches(scope)) && st->lastLayout.matches(nextLayout);
 
     if (reusePlan) {
         uint32_t flushMask = 0u;
@@ -651,13 +733,14 @@ static bool dpu9Present(void *ctx, const native_dpu::LayerDesc *layers, uint32_t
         ++st->fastFlips;
     } else {
         sm8550_dpu9::rm::Plan plan{};
-        if (!validateAndPlan(*st, layers, layerCount, plan)) return false;
+        if (!acquirePlan(*st, layers, scope, eligible, nextLayout, plan)) return false;
         for (unsigned i = 0; i < plan.count; ++i) {
             const auto &a = plan.items[i];
             programPipeFull(*st, a, layers[a.layer]);
         }
         programCtl0Mixers(*st, plan, false);
         st->lastPlan = plan;
+        st->lastScope = scope;
         st->lastLayout = nextLayout;
         st->hasLayout = true;
         st->blanked = false;
@@ -691,6 +774,7 @@ static bool dpu9Present(void *ctx, const native_dpu::LayerDesc *layers, uint32_t
             break;
         }
     }
+    if (st->stagedKeyCount > 1u) countDpu(7);
     ++st->presents;
     if (outLatchHint && st->io.nowAbs) *outLatchHint = st->io.nowAbs(st->io.cookie);
     syncUbwcDiag();
@@ -708,6 +792,7 @@ static bool dpu9Blank(void *ctx, bool blankOn) {
         st->stagedKeyCount = 0u;
     } else {
         st->blanked = false;
+        st->memo.invalidate();
         st->hasLayout = false; // force full re-program on next present
     }
     return true;

@@ -5,7 +5,8 @@
 #define SHENG_DPU9_TABLET_R19 1
 #include "../ShengDpu9Backend.cpp"
 
-extern "C" bool sheng_dp_dpu_is_active(void) { return false; }
+static bool externalActive;
+extern "C" bool sheng_dp_dpu_is_active(void) { return externalActive; }
 
 #include <cassert>
 #include <cstdio>
@@ -20,12 +21,13 @@ struct MockRegs {
     uint64_t ticks = 1000u;
     uint32_t hbb = 15u;
     uint32_t barriers = 0u;
+    std::unordered_map<uint32_t, uint32_t> writes;
 };
 
 uint32_t mRdMdss(void *c, uint32_t o) { auto *m = static_cast<MockRegs *>(c); return m->mdss[o]; }
 void     mWrMdss(void *c, uint32_t o, uint32_t v) { static_cast<MockRegs *>(c)->mdss[o] = v; }
 uint32_t mRdMdp(void *c, uint32_t o) { auto *m = static_cast<MockRegs *>(c); return m->mdp[o]; }
-void     mWrMdp(void *c, uint32_t o, uint32_t v) { static_cast<MockRegs *>(c)->mdp[o] = v; }
+void     mWrMdp(void *c, uint32_t o, uint32_t v) { auto *m = static_cast<MockRegs *>(c); m->mdp[o] = v; ++m->writes[o]; }
 uint32_t mRdDsi(void *c, unsigned i, uint32_t o) { return static_cast<MockRegs *>(c)->dsi[i][o]; }
 void     mWrDsi(void *c, unsigned i, uint32_t o, uint32_t v) { static_cast<MockRegs *>(c)->dsi[i][o] = v; }
 uint64_t mNow(void *c) { return ++static_cast<MockRegs *>(c)->ticks; }
@@ -76,8 +78,10 @@ int main() {
     layers[1].surface = {0x902000000ull, 0x902040000ull, 0x902080000ull, 0x12000000u, 80u, 2u};
 
     assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[5] == 1 && sheng_dpu_perf[4] == 0);
     uint64_t hint = 0u;
     assert(ops->present(ops->context, layers, 2u, false, &hint));
+    assert(sheng_dpu_perf[4] == 1 && sheng_dpu_perf[7] == 1);
     assert(hint > 1000u && gDpu9.fullPrograms == 1u && gDpu9.fastFlips == 0u);
     assert(ops->scanoutBusy(ops->context, layers[0].surface.first));
 
@@ -95,6 +99,37 @@ int main() {
     assert(ops->present(ops->context, layers, 2u, true, &hint));
     assert(gDpu9.fastFlips == 1u && gDpu9.fullPrograms == 1u);
 
+    // Addresses must be valid even on cached hits. The candidate and the
+    // fast-flip path must not bypass a topology or DP reservation change.
+    assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[4] == 2);
+    auto bad = layers[0];
+    layers[0].iova = 0u;
+    assert(!ops->canScanout(ops->context, layers, 2u));
+    assert(!ops->present(ops->context, layers, 2u, true, &hint));
+    layers[0] = bad;
+    layers[0].stride = 1u;
+    assert(!ops->canScanout(ops->context, layers, 2u));
+    layers[0] = bad;
+    assert(!ops->present(ops->context, nullptr, 1u, true, &hint));
+    assert(!ops->present(ops->context, layers, 5u, true, &hint));
+    assert(!ops->canScanout(ops->context, layers, 0u));
+    uint32_t misses = sheng_dpu_perf[5];
+    externalActive = true;
+    assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[5] == ++misses && !gDpu9.memo.scope.allowDma45);
+    externalActive = false;
+    assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[5] == ++misses);
+    layers[0].mrEligible = !layers[0].mrEligible;
+    assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[5] == ++misses);
+    layers[0] = bad;
+    gDpu9.memo.busy = 1;
+    assert(ops->canScanout(ops->context, layers, 2u));
+    assert(sheng_dpu_perf[6] == 1 && gDpu9.memo.busy == 1);
+    gDpu9.memo.busy = 0;
+    assert(gDpu9.pendingFlushMask != 0);
     // 3. Scaled NV12 video layer with CSC10 + QSEED4 v3.2.
     native_dpu::LayerDesc vid{};
     vid.active = true;
@@ -105,7 +140,7 @@ int main() {
     vid.surface = {0x910000000ull, 0x910100000ull, 0x910200000ull, 0x20000000u, 768u, 3u};
     assert(ops->canScanout(ops->context, &vid, 1u));
     assert(ops->present(ops->context, &vid, 1u, false, &hint));
-    assert(gDpu9.fullPrograms == 2u);
+    assert(gDpu9.fullPrograms == 2u && sheng_dpu_perf[6] == 3u);
     assert(mock.mdp[sm8550_dpu9::vigBase(0u) + sm8550_dpu9::kSsppCsc10Offset] == 3u);
     assert((mock.mdp[sm8550_dpu9::vigBase(0u) + sm8550_dpu9::kSsppQseed4OpMode] & 1u) == 1u);
 
@@ -131,7 +166,20 @@ int main() {
     ubwcLayer.ubwc = {true, 98304u, 12288u, 192u, 25067520u};
     ubwcLayer.surface = {0x920000000ull, 0x920800000ull, 0x921000000ull, 0x30000000u, 6120u, 4u};
     assert(ops->canScanout(ops->context, &ubwcLayer, 1u));
+    mock.writes.clear();
+    const auto b0 = mock.barriers;
     assert(ops->present(ops->context, &ubwcLayer, 1u, false, &hint));
+    assert(mock.barriers >= b0 + 2 && sheng_dpu_perf[8] == 2u);
+    auto checkAddresses = [&] {
+        assert(gDpu9.lastPlan.count == 2);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto base = sm8550_dpu9::ssppBase(gDpu9.lastPlan.items[i].pipe);
+            for (auto off : {sm8550_dpu9::kSsppSrc0Addr, sm8550_dpu9::kSsppSrc1Addr,
+                             sm8550_dpu9::kSsppSrc2Addr, sm8550_dpu9::kSsppSrc3Addr})
+                assert(mock.writes[base + off] == 1u);
+        }
+    };
+    checkAddresses();
     const uint32_t v0 = sm8550_dpu9::vigBase(0u);
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrc0Addr] == 0x30000000u + 98304u);
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrc1Addr] == 0u);
@@ -150,11 +198,23 @@ int main() {
     assert(native_dpu9_ubwc_diag[5] == 1u);
 
     // UBWC fast flip updates addresses only.
+    auto shortUBWC = ubwcLayer;
+    shortUBWC.ubwc.totalBytes = 1024;
+    assert(!ops->canScanout(ops->context, &shortUBWC, 1u));
+    assert(!ops->present(ops->context, &shortUBWC, 1u, true, &hint));
+    mock.writes.clear();
     ubwcLayer.iova = 0x32000000u;
     assert(ops->present(ops->context, &ubwcLayer, 1u, true, &hint));
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrc0Addr] == 0x32000000u + 98304u);
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrc2Addr] == 0x32000000u);
     assert(native_dpu9_ubwc_diag[5] == 2u);
+    checkAddresses();
+    assert(sheng_dpu_perf[8] == 2);
+    const auto full = gDpu9.fullPrograms;
+    externalActive = true;
+    assert(ops->present(ops->context, &ubwcLayer, 1u, true, &hint));
+    assert(gDpu9.fullPrograms == full + 1);
+    externalActive = false;
 
     // Switching back to linear clears UBWC pipe state.
     assert(ops->present(ops->context, &layers[0], 1u, false, &hint));
