@@ -87,6 +87,12 @@ def check_joint(d):
                 "inconsistent attachment action partition")
         require(int(size["sys"] > 0) <= enc["batches"] <= size["sys"],
                 "inconsistent timed batch count")
+    if "compose" in d:
+        comp = d["compose"]
+        require(comp["saved"] <= size["elide"] and comp["saved"] <= size["over"],
+                "inconsistent compositor viewport counts")
+        if "passes" in d:
+            require(comp["kept"] <= d["passes"]["gmem"], "inconsistent tiled counts")
     return lower
 
 
@@ -113,14 +119,21 @@ def measure(rows):
         result["large_fp16"] = {k: st[k] for k in ("big", "clear", "load", "ubwc", "fb", "one")}
         result["encoding"] = {k: enc[k] for k in ("batches", "ns", "us250", "ms1", "ms3")}
         result["encoding"]["mean_us"] = summary["encode"]["mean_encode_us"]
+    if "compose" in groups:
+        # size.elide includes compose.saved. Keep the subset separate.
+        comp = summary["compose"]
+        result["composition"] = dict(comp["delta"], active=comp["active"],
+             extra_viewport_bytes_avoided=comp["viewport_bytes_avoided"],
+             scissor_bytes_avoided=comp["scissor_bytes_avoided"])
     return result
 
 
-def report(records, first, last, *, baseline=False):
+def report(records, first, last, *, baseline=False, compose=False):
     """Require two or more consecutive, fully aligned snapshots in one session."""
     require(all(type(n) is int and 0 < n < 2**32 and (n in (16, 64) or n % 256 == 0)
                 for n in (first, last)) and first < last, "invalid submission endpoints")
-    names = COMMON if baseline else COMMON + EXTRA
+    require(not (baseline and compose), "choose one packet schema")
+    names = COMMON if baseline else COMMON + EXTRA + (("compose",) if compose else ())
     buckets, seen = {}, {}
     previous = -1
     for raw in records:
@@ -163,9 +176,10 @@ def main():
     parser.add_argument("first", type=int, help="first submission counter, inclusive snapshot")
     parser.add_argument("last", type=int, help="last submission counter, inclusive snapshot")
     parser.add_argument("--baseline", action="store_true", help="only use fields shared with R23P")
+    parser.add_argument("--compose", action="store_true", help="require R25 counters in one activation state")
     a = parser.parse_args()
     try:
-        out = report(read(a.capture), a.first, a.last, baseline=a.baseline)
+        out = report(read(a.capture), a.first, a.last, baseline=a.baseline, compose=a.compose)
     except (OSError, ValueError):
         parser.error("unable to certify a continuous, matched numeric window")
     print(json.dumps(out, sort_keys=True, indent=2))

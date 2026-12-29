@@ -16,6 +16,11 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "screen": ("nmv2-sheng-screen-v1", "n pw ph fw fh cw ch sw sh ww wh ori locked scale100 "
+               "native100 maxfps low thermal"),
+    "blur": ("nmv2-sheng-blur-v1", "n policy rt rt3 frag fr3 cs cap rd fb g1 g3 sh other match"),
+    "compose": ("nmv2-sheng-compose-v1", "n on linear fetch raster planned bounded reads barriers "
+                "offered kept tiles saved clipped scissors lost"),
     "fp16": ("nmv2-sheng-fp16-v1", "n clear small ubwc planned match tried kept pixels lost"),
     "state": ("nmv2-sheng-state-v1", "n single hit direct big clear load ubwc fb one lost"),
     "encode": ("nmv2-sheng-encode-v1", "n batches ns us250 ms1 ms3 lost"),
@@ -26,7 +31,7 @@ SCHEMAS = {
     "passes": ("nmv2-pass-emit", "submits gmem sysmem a740_demote msaa_gmem fb_gmem fb_sysmem "
                "pool_h pool_m stage_a ios_h ios_ah ios_m ios_e ios_rej nc_h nc_m th tm sa"),
 }
-CURRENT = {"entries", "bytes"}
+CURRENT = {"entries", "bytes", "on", "policy"}
 REJECTIONS = ("no_ext", "volatile", "overlap", "budget")
 UINT = re.compile("[0-9]{1,20}")
 
@@ -59,13 +64,58 @@ def decode(text):
             return None
         if group == "air" and (data["entries"] > 512 or data["bytes"] > 4194304):
             return None
-        if group in ("size", "rt", "fp16", "state", "encode") and not pass_counts_valid(group, data):
+        if group == "screen":
+            if (sorted([data["pw"], data["ph"]]) != [2032, 3048] or
+                    any(not 0 < data[k] <= 16384 for k in "fw fh cw ch sw sh ww wh".split()) or
+                    not 0 < data["maxfps"] <= 240 or data["ori"] > 4 or data["thermal"] > 3 or
+                    max(data["locked"], data["low"]) > 1 or
+                    any(not 0 < data[k] <= 800 for k in ("scale100", "native100"))):
+                return None
+        if group == "blur" and (data["policy"] > 4 or not blur_valid(data)):
+            return None
+        if group in ("size", "rt", "fp16", "state", "encode", "compose") and not pass_counts_valid(group, data):
             return None
         return group, data
     return None
 
 
+def blur_valid(d):
+    return (d["rt3"] <= d["rt"] and d["fr3"] <= d["frag"] and
+            d["match"] <= min(d["g3"], d["fb"]) and d["fb"] <= d["rd"] <= d["cap"] <= d["cs"] and
+            d["rd"] == d["g1"] + d["g3"] + d["sh"] + d["other"])
+
+
+def geometry(rows):
+    if any(t < last or r["n"] <= prior["n"] for (last, prior), (t, r) in zip(rows, rows[1:])):
+        return dict(samples=len(rows), status="reset-or-out-of-order")
+    changes = []
+    previous = None
+    for ms, r in rows:
+        fields = {k: v for k, v in r.items() if k != "n"}
+        if fields == previous:
+            continue
+        previous = fields
+        expected = None if not r["ori"] else r["ori"] in (3, 4)
+        full = abs(r["ww"]-r["cw"]) <= 1 and abs(r["wh"]-r["ch"]) <= 1
+        changes.append(dict(ms=ms, **fields, fixed_portrait=r["fw"] < r["fh"], full_window=full,
+            orientation_matches_screen=(None if expected is None or r["ch"] == r["cw"] else
+                                        expected == (r["cw"] > r["ch"]))))
+    return dict(samples=len(rows), status="observed", changes=changes)
+
+
 def pass_counts_valid(kind, d):
+    if kind == "compose":
+        # A fetch pipeline may be bound without issuing a draw. Only ordered
+        # draws reaching the optional tiled path have a minimum read count.
+        if "on" in d and (d["on"] > 1 or (d["on"] and d["n"] < 1024) or
+                          (not d["on"] and any(d[k] for k in ("offered", "saved", "scissors")))):
+            return False
+        return (max(d["fetch"], d["raster"], d["planned"], d["bounded"]) <= d["linear"] and
+                d["bounded"] <= d["clipped"] <= 16384**2*d["bounded"] and
+                d["kept"] <= d["offered"] <= min(d["planned"], d["fetch"], d["bounded"]) and
+                d["kept"] + d["saved"] <= min(d["fetch"], d["bounded"]) and
+                2*d["kept"] <= d["tiles"] <= 3*d["kept"] and
+                4*d["offered"] <= min(d["reads"], d["barriers"]))
     if kind == "state":
         return (d["direct"] <= d["hit"] <= d["single"] and
                 max(d["clear"] + d["load"], d["ubwc"], d["fb"], d["one"]) <= d["big"] <= d["single"])
@@ -94,6 +144,9 @@ def summarize(records):
     out = {}
     for kind in SCHEMAS:
         rows = [(ms, stats) for ms, label, stats in records if label == kind]
+        if kind == "screen" and rows:
+            out[kind] = geometry(rows)
+            continue
         if len(rows) < 2:
             out[kind] = dict(samples=len(rows), status="insufficient")
             continue
@@ -104,15 +157,28 @@ def summarize(records):
             out[kind] = dict(samples=len(rows), status="reset-or-out-of-order")
             continue
         (t0, a), (t1, b) = rows[0], rows[-1]
+        if kind == "compose" and any(r["on"] != a["on"] for _, r in rows):
+            out[kind] = dict(samples=len(rows), status="activation-boundary")
+            continue
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
-        if kind in ("size", "rt", "fp16", "state", "encode"):
+        if kind == "blur":
+            if any(r["policy"] != a["policy"] for _, r in rows) or not blur_valid(delta):
+                out[kind] = dict(samples=len(rows), status="incomplete")
+                continue
+            result.update(policy=("default", "option-unavailable", "option-set", "already-set",
+                                  "not-confirmed")[a["policy"]], matched_rotated_source=bool(delta["match"]))
+        if kind in ("size", "rt", "fp16", "state", "encode", "compose"):
             if delta["lost"] or not pass_counts_valid(kind, delta):
                 out[kind] = dict(samples=len(rows), status="incomplete", dropped=delta["lost"])
                 continue
             if kind == "fp16":
                 result.update(kept_per_submit=round(delta["kept"] / delta["n"], 3),
                               fallback=delta["tried"] - delta["kept"])
+            if kind == "compose":
+                result.update(active=bool(a["on"]), tile_trial_used=bool(delta["kept"]),
+                              viewport_bytes_avoided=120*delta["saved"],
+                              scissor_bytes_avoided=108*delta["scissors"])
             if kind == "size":
                 result.update(sysmem_per_submit=round(delta["sys"] / delta["n"], 3),
                               viewport_bytes_avoided=delta["elide"] * 30 * 4,

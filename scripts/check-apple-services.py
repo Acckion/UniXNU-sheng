@@ -16,6 +16,7 @@ import re
 from sheng_addon import require, read
 import tablet_runtime as tablet
 import sheng_ui_policy
+import sheng_refresh
 
 GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
@@ -301,11 +302,12 @@ def check_kernel(image, args):
         key, _, value = arg.partition('=')
         require(key not in selected, 'duplicate boot argument ' + key)
         selected[key] = value
+    sheng_ui_policy.state_tag(image)  # R25 shares the measured passive R24 kernel.
     expected = {'data-persist': '2', 'native-ufs-root': '1', 'board-clock': '8', 'lite': '0',
                 'audio': '4', 'wifi': '5', 'bluetooth': '1', 'gpu-addon': '1',
                 'sheng-tap-ms': '175', 'backlight': '1', 'usb': '1', 'awdl': '1',
                 'dpu-ubwc': '2', 'gpu-owned-coherent': '1', 'dpu-layers': '2',
-                'build-tag': sheng_ui_policy.state_tag(image), 'window-auto': '0',
+                'build-tag': sheng_refresh.profile(args), 'window-auto': '0',
                 'offline-legacy-unit-scale': '2',
                 'als': '1', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')

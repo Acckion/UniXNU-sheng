@@ -12,6 +12,7 @@ import subprocess
 import sys
 import sheng_data_volume
 import sheng_ui_policy
+import sheng_refresh as refresh
 import sheng_ipad_features as features
 import tempfile
 import time
@@ -124,7 +125,7 @@ def check_memory(tree):
     return {(("device-tree", "chosen"), key) for key in expected}
 
 
-def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False):
+def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False, apt=False):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -133,6 +134,9 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     # Values never go to the build log, including when a check fails.
     audio = ("device-tree", "product", "audio")
     extra = {features.MAPS} if ipad_features else set()
+    if apt:
+        refresh.check_display(before, after)
+        extra.add(refresh.DISPLAY)
     check(set(after) == set(before) | {audio} | extra, "board node set changed")
     check(after[audio] == {"name": b"audio\0", "acoustic-id": struct.pack("<I", 2029)},
           "missing or unexpected J820AP audio properties")
@@ -156,6 +160,8 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
           and after["device-tree", "product"].get("product-soc-name") == soc.encode("ascii") + b"\0",
           "unexpected tablet product or vnode limit")
     changes = sorted([k for _, k in delta] + ([] if audio in before else ["acoustic-id"]))
+    if apt:
+        changes = sorted(changes + ["disp0/" + refresh.APT])
     if ipad_features and features.MAPS not in before:
         changes = sorted(changes + ["maps/adaptive-ui"])
     return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
@@ -179,7 +185,7 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True)
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True, apt=True)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -198,7 +204,7 @@ def log_options(enabled, early=False):
 
 def build(args):
     sys.path.insert(0, str(args.unixnu / "scripts"))
-    from unixnu import cli, payload
+    from unixnu import cli, payload, devicetree
     from unixnu.config import Context
     records = load(args.runtime_check)
     proof = load(args.prelink)
@@ -242,6 +248,8 @@ def build(args):
     menu.check_kernel(kernel.read_bytes())
     sheng_data_volume.verify(ctx.tree, seed.read_bytes(), kernel.read_bytes())
     spec = ctx.board["payload"]
+    spec["kernel_args"] = refresh.select(spec["kernel_args"], args.fixed_refresh, args.ui_review)
+    check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
     check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
           and spec["panic_screen"] and spec["adt"].get("persistent_data")
           and spec["adt"].get("packed_data_ramdisk"), "unsafe EFI profile")
@@ -256,7 +264,8 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    tag = sheng_ui_policy.state_tag(kernel.read_bytes())
+    sheng_ui_policy.state_tag(kernel.read_bytes())  # retain the passive governor
+    tag = refresh.profile(expected)
     check({"build-tag=" + tag, "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
@@ -273,7 +282,8 @@ def build(args):
     ctx.work, ctx.tree, ctx.logs = args.out, tree, args.out / "logs"
     ctx.logs.mkdir()
     payload.begin_build(ctx)
-    image = payload.build(ctx, kernel)
+    with refresh.display_node(devicetree):
+        image = payload.build(ctx, kernel)
     meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line, TABLET_MODEL)
     sys.path[:0] = [str(tree / "kits/XnuPrelink"), str(HERE / "sheng-prelink")]
     from kc_image import Image
@@ -307,6 +317,9 @@ def main():
     p.add_argument("--out", type=lambda v: Path(v).absolute(), required=True)
     p.add_argument("--boot-log", action="store_true", help="Record kernel diagnostics in the reserved darwin ring")
     p.add_argument("--early-log", action="store_true", help="With --boot-log, trade audio rows for root startup checkpoints")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--fixed-refresh", action="store_true", help="R25F control, report only 120 Hz")
+    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U geometry or R25B backdrop comparison")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
           and not args.out.exists(), "use a fresh private output outside the device repo")

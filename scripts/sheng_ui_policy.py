@@ -2,6 +2,7 @@
 """R23 policy profiles and numeric telemetry. Offline only."""
 from pathlib import Path
 import re
+import sheng_refresh
 
 PROFILES = (("Observe", "dual-p23", "R23P"),
             ("Gold", "dual-s23", "R23S"),
@@ -15,6 +16,9 @@ TAGS[b"dual-f23"] = 0
 RELEASES["R23F"] = b"dual-f23"
 TAGS[STATE_TAG.encode()] = 0
 RELEASES["R24"] = STATE_TAG.encode()
+for release, tag in sheng_refresh.RELEASES.items():
+    TAGS[tag.encode()] = 0
+    RELEASES[release] = tag.encode()
 NAMES = ("profile valid windows framing boosted headroom gold_possible gold_requested "
          "gold_raised contacts bcm_ready memory_possible memory_requested memory_sent "
          "tier1 tier2 limited failures gpu_busy").split()

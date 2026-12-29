@@ -1,0 +1,259 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -8,6 +8,9 @@
+ #include <arm_neon.h>
+ #endif
+ #import <Foundation/Foundation.h>
++#if TARGET_OS_IOS
++#import <UIKit/UIKit.h>
++#endif
+ #import <Metal/Metal.h>
+ #if __has_include(<IOSurface/IOSurface.h>)
+ #import <IOSurface/IOSurface.h>
+@@ -3252,6 +3255,118 @@
+     return nm_v2_bootarg_token(args, token) != nullptr;
+ }
+ 
++
++// Composite geometry is read inside a foreground client on its own main
++// thread. The plugin also runs in processes that do not link UIKit. Only
++// use already-loaded classes. Never walk a view hierarchy or record content.
++#if TARGET_OS_IOS
++static bool shengClientGeometryEnabled() {
++    static const bool client = []() {
++        const char *name = getprogname();
++        return name && (strcmp(name, "SpringBoard") == 0 ||
++                        strcmp(name, "Preferences") == 0);
++    }();
++    return client;
++}
++
++static void shengGeometryTick() {
++    if (!pthread_main_np()) return;
++    Class appClass = objc_lookUpClass("UIApplication");
++    Class sceneClass = objc_lookUpClass("UIWindowScene");
++    if (!appClass || !sceneClass || ![appClass respondsToSelector:@selector(sharedApplication)]) return;
++    UIApplication *app = [(id)appClass sharedApplication];
++    UIWindow *w = nil;
++    for (UIScene *s in app.connectedScenes) {
++        if (s.activationState != UISceneActivationStateForegroundActive ||
++            ![s isKindOfClass:sceneClass]) continue;
++        UIWindowScene *ws = (UIWindowScene *)s;
++        CGSize px = ws.screen.nativeBounds.size;
++        if (!((px.width == 3048 && px.height == 2032) ||
++              (px.width == 2032 && px.height == 3048))) continue;
++        UIWindow *key = ws.keyWindow;
++        if (!key || key.hidden) continue;
++        if (w) return; // Ambiguous foreground windows
++        w = key;
++    }
++    if (!w) return;
++    UIWindowScene *scene = w.windowScene;
++    UIWindowSceneGeometry *geometry = scene.effectiveGeometry;
++    UIScreen *screen = scene.screen;
++    if (!screen || !geometry) return;
++    CGSize px = screen.nativeBounds.size;
++    CGSize fixed = screen.fixedCoordinateSpace.bounds.size;
++    CGSize cur = screen.coordinateSpace.bounds.size;
++    CGSize space = geometry.coordinateSpace.bounds.size;
++    CGSize win = w.bounds.size;
++    auto dim = [](double v) -> unsigned { return (v > 0 && v <= 16384) ? (unsigned)(v + 0.5) : 0u; };
++    static unsigned seq = 0;
++    os_log(nm_v2_os_log(),
++           "nmv2-sheng-screen-v1 n=%{public}u pw=%{public}u ph=%{public}u fw=%{public}u fh=%{public}u cw=%{public}u ch=%{public}u sw=%{public}u sh=%{public}u ww=%{public}u wh=%{public}u ori=%{public}u locked=%{public}u scale100=%{public}u native100=%{public}u maxfps=%{public}u low=%{public}u thermal=%{public}u",
++           ++seq, dim(px.width), dim(px.height), dim(fixed.width), dim(fixed.height),
++           dim(cur.width), dim(cur.height), dim(space.width), dim(space.height), dim(win.width), dim(win.height),
++           unsigned(geometry.interfaceOrientation), unsigned(geometry.isInterfaceOrientationLocked),
++           dim(100.0 * screen.scale), dim(100.0 * screen.nativeScale), unsigned(screen.maximumFramesPerSecond),
++           unsigned(NSProcessInfo.processInfo.lowPowerModeEnabled), unsigned(NSProcessInfo.processInfo.thermalState));
++}
++
++static void shengQueueGeometry() {
++    if (!shengClientGeometryEnabled()) return;
++    // Schedule only after the host has committed using the plugin. Coalesce
++    // rotation and activation notifications, then sample the settled scene.
++    static std::atomic<bool> pending{false};
++    if (pending.exchange(true, std::memory_order_relaxed)) return;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++        static dispatch_once_t once;
++        dispatch_once(&once, ^{
++            for (NSString *event in @[@"UIWindowDidBecomeKeyNotification",
++                                      @"UIApplicationDidBecomeActiveNotification",
++                                      @"UIDeviceOrientationDidChangeNotification",
++                                      @"UISceneDidActivateNotification",
++                                      @"UIScreenModeDidChangeNotification"]) {
++                [NSNotificationCenter.defaultCenter addObserverForName:event object:nil
++                    queue:nil usingBlock:^(NSNotification *) { shengQueueGeometry(); }];
++            }
++        });
++        @autoreleasepool { shengGeometryTick(); }
++        pending.store(false, std::memory_order_relaxed);
++    });
++}
++#endif
++
++// Sheng: compositor-only observation, no captures of user data or resource IDs.
++// A counter denotes an encode observation, not completion or an on-screen frame.
++static std::atomic<unsigned> shengRenderStatus{0};
++static inline bool shengBlurProbeEnabled() {
++    static const bool enabled = nm_v2_is_window_server_proc();
++    return enabled;
++}
++struct ShengBlurProbe {
++    std::atomic<unsigned long long> rt{0}, rt3{0}, frag{0}, fr3{0}, cs{0}, cap{0}, rd{0}, fb{0}, g1{0}, g3{0}, sh{0}, other{0}, match{0};
++};
++static ShengBlurProbe shengBlur;
++static inline void shengBlurIncrement(std::atomic<unsigned long long>& value) {
++    value.fetch_add(1ULL, std::memory_order_relaxed);
++}
++static inline void shengBlurLog(uint32_t n) {
++    if (!shengBlurProbeEnabled()) return;
++    os_log(nm_v2_os_log(),
++           "nmv2-sheng-blur-v1 n=%{public}u policy=%{public}u rt=%{public}llu rt3=%{public}llu frag=%{public}llu fr3=%{public}llu cs=%{public}llu cap=%{public}llu rd=%{public}llu fb=%{public}llu g1=%{public}llu g3=%{public}llu sh=%{public}llu other=%{public}llu match=%{public}llu",
++           n, shengRenderStatus.load(std::memory_order_relaxed),
++           shengBlur.rt.load(std::memory_order_relaxed),
++           shengBlur.rt3.load(std::memory_order_relaxed),
++           shengBlur.frag.load(std::memory_order_relaxed),
++           shengBlur.fr3.load(std::memory_order_relaxed),
++           shengBlur.cs.load(std::memory_order_relaxed),
++           shengBlur.cap.load(std::memory_order_relaxed),
++           shengBlur.rd.load(std::memory_order_relaxed),
++           shengBlur.fb.load(std::memory_order_relaxed),
++           shengBlur.g1.load(std::memory_order_relaxed),
++           shengBlur.g3.load(std::memory_order_relaxed),
++           shengBlur.sh.load(std::memory_order_relaxed),
++           shengBlur.other.load(std::memory_order_relaxed),
++           shengBlur.match.load(std::memory_order_relaxed));
++}
++
+ static std::atomic<uint64_t> gNmCaUpdateBeganNs{0};
+ static std::atomic<uint64_t> gNmCaLastAskNs{0};
+ static void (*gNmCaSetDebugOption)(unsigned, bool) = nullptr;
+@@ -3313,8 +3428,42 @@
+ static void nm_v2_ws_register_queue(id queue);
+ static void nm_v2_ws_drain_pending_submits(void);
+ 
++#if TARGET_OS_IPHONE
++
++// Separate diagnostic. Keep drawing the effect, ask CA to use its render path.
++// Do not change device-family reporting, display rotation, or stored preferences.
++static unsigned shengRequestRenderBackdrop(const char *(*name)(unsigned),
++                                          bool (*read)(unsigned),
++                                          void (*write)(unsigned, bool)) {
++    if (!name || !read || !write) return 0u;
++    for (unsigned i = 0; i < 1024u; ++i) {
++        const char *s = name(i);
++        if (!s) break;
++        if (strcmp(s, "CA_DISABLE_BACKDROP_COMPUTE") != 0) continue;
++        if (read(i)) return 2u;
++        write(i, true);
++        return read(i) ? 1u : 3u;
++    }
++    return 0u;
++}
++
++#endif
++
+ __attribute__((constructor)) static void nm_v2_init_ca_pacing_from_bootargs(void) {
+     if (!nm_v2_is_compositor_name(getprogname())) return;
++
++#if TARGET_OS_IPHONE
++    if (nm_v2_bootarg_set("build-tag=dual-b25")) {
++        auto name = reinterpret_cast<const char *(*)(unsigned)>(
++            dlsym(RTLD_DEFAULT, "CAGetDebugOptionEnvVariableName"));
++        auto read = reinterpret_cast<bool (*)(unsigned)>(dlsym(RTLD_DEFAULT, "CAGetDebugOption"));
++        auto write = reinterpret_cast<void (*)(unsigned, bool)>(dlsym(RTLD_DEFAULT, "CASetDebugOption"));
++        const unsigned result = shengRequestRenderBackdrop(name, read, write);
++        // Repeat the outcome in each later snapshot, including if the
++        // application opened its USB logging stream after the constructor.
++        shengRenderStatus.store(1u + result, std::memory_order_relaxed);
++    }
++#endif
+ 
+     // 1. ca-triple-buffer (default on; override with ca-triple-buffer=0) -> CA_FORCE_TRIPLE_BUFFERED_LATENCY
+     if (!nm_v2_bootarg_set("ca-triple-buffer=0")) {
+@@ -10558,8 +10707,13 @@
+     static std::atomic<uint32_t> sPassEmitLogSubmits{0u};
+     auto logPassEmitPeriodic = [self]() {
+         const uint32_t n = sPassEmitLogSubmits.fetch_add(1u, std::memory_order_relaxed) + 1u;
++#if TARGET_OS_IOS
++        if (n == 1u || n == 16u || n == 64u || (n & 255u) == 0u)
++            shengQueueGeometry();
++#endif
+         if (n == 16u || n == 64u || (n & 255u) == 0u) {
+             if (nm_v2_is_window_server_proc()) {
++                shengBlurLog(n);
+                 os_log(nm_v2_os_log(),
+                        "nmv2-sheng-region-v1 n=%{public}u ext=%{public}llu disjoint=%{public}llu later=%{public}llu full=%{public}llu",
+                        n,
+@@ -15232,6 +15386,37 @@
+         gNmCpuProf.lastCapBtLen.store(cnt, std::memory_order_relaxed);
+     }
+     return YES;
++}
++
++
++// The 24A446 renderer labels its display texture before encoding. Count only that
++// fixed label and the known backdrop kernel family. Never print or hash other labels.
++static inline bool shengBlurIsFrame(__unsafe_unretained NMV2Texture *t) {
++    return t && t->_hasIosurfaceBacking &&
++        [t.label isEqualToString:@"com.apple.coreanimation.framebuffer-surface"];
++}
++
++static inline void shengBlurCompute(__unsafe_unretained NMV2ComputePipelineState *p,
++                                    __unsafe_unretained NMV2Texture *t) {
++    shengBlurIncrement(shengBlur.cs);
++    if (!p || !p->_function ||
++        ![p->_function->_name hasPrefix:@"backdrop_capture_compute_tile"]) return;
++    shengBlurIncrement(shengBlur.cap);
++    if (!t) return;
++    shengBlurIncrement(shengBlur.rd);
++    __unsafe_unretained NMV2Texture *r = t;
++    for (unsigned i = 0; i < 16 && r->_parentTexture; ++i) r = r->_parentTexture;
++    const bool fb = shengBlurIsFrame(r);
++    if (fb) shengBlurIncrement(shengBlur.fb);
++    if (r->_gpuRotMode == 1) shengBlurIncrement(shengBlur.g1);
++    else if (r->_gpuRotMode == 3) shengBlurIncrement(shengBlur.g3);
++    else if (r->_iosurfaceShadowRoot && r->_iosurfaceShadowRoot->_rotMode)
++        shengBlurIncrement(shengBlur.sh);
++    else shengBlurIncrement(shengBlur.other);
++    // Narrow discriminator only. Do not alter bindings or sample from scanout.
++    if (fb && r == t && r->_gpuRotMode == 3 && r->_rotation == 3 &&
++        r->_desc.width == 2032 && r->_desc.height == 3048)
++        shengBlurIncrement(shengBlur.match);
+ }
+ 
+ static inline NMV2Texture *nm_v2_texture_gpu_rot_root(__unsafe_unretained NMV2Texture *tex) {
+@@ -34181,6 +34366,11 @@
+     uint32_t gpuRotClearCount = 0u;
+     for (int i = 0; i < 8; ++i) {
+         if (colorTextures[i]) {
++
++            if (i == 0 && shengBlurProbeEnabled() && shengBlurIsFrame(colorTextures[i])) {
++                shengBlurIncrement(shengBlur.rt);
++                if (colorTextures[i]->_rotation == 3) shengBlurIncrement(shengBlur.rt3);
++            }
+             NMV2Texture *rotRoot = nm_v2_texture_gpu_rot_root(colorTextures[i]);
+             if (rotRoot && !rotRoot->_gpuRotLogicalInitialized) {
+                 const BOOL fullCover =
+@@ -38562,6 +38752,9 @@
+                                      !nm_v2_disable_bindless_skip());
+     const uint64_t preActiveTexLo = csUseReflFilterPre ? (_csTexMaskLo & _pipeline->_usedTexSlotMaskLo) : _csTexMaskLo;
+     const uint64_t preActiveTexHi = csUseReflFilterPre ? (_csTexMaskHi & _pipeline->_usedTexSlotMaskHi) : _csTexMaskHi;
++    if (shengBlurProbeEnabled()) {
++        shengBlurCompute(_pipeline, (preActiveTexLo & 1ULL) ? _boundTextures[0] : nil);
++    }
+     if ((preActiveTexLo | preActiveTexHi) != 0ULL && _scratchCsTexSnaps.size() < 128u) {
+         _scratchCsTexSnaps.resize(128u);
+     }
+@@ -40729,6 +40922,10 @@
+         nm_v2_refresh_ycbcr_rgb_texture(t, _cmdBuf);
+     }
+     if (_slots->fragmentTextures[index] == t) return;
++    if (shengBlurProbeEnabled() && shengBlurIsFrame(t)) {
++        shengBlurIncrement(shengBlur.frag);
++        if (t->_rotation == 3) shengBlurIncrement(shengBlur.fr3);
++    }
+     _slots->fragmentTextures[index] = t;
+     if (index < 64u) _fsTexMaskLo |= (1ULL << index);
+     else _fsTexMaskHi |= (1ULL << (index - 64u));

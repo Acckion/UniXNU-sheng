@@ -154,10 +154,20 @@ def verify(directory, tree, ipsw, seed):
                      device / "patches/tablet-gpu/fuxi-air-cache.patch",
                      device / "scripts/tablet-graphics/ShengPassStats.h",
                      device / "patches/tablet-gpu/sheng-viewport.patch",
-                     device / "patches/tablet-gpu/sheng-state.patch"])
+                     device / "patches/tablet-gpu/sheng-state.patch",
+                     device / "patches/tablet-gpu/a740-overlap-1a15702.patch",
+                     device / "patches/tablet-gpu/sheng-compose.patch"])
     driver = entries[PLUGIN + "/NativeAdrenoMetal"][1]
+    ui_probe = "sheng-ui-geometry.patch" in report["graphics"]["patches"]
+    if ui_probe:
+        expected.append(device / "patches/tablet-gpu/sheng-ui-geometry.patch")
+    for marker in (b"nmv2-sheng-screen-v1 ", b"nmv2-sheng-blur-v1 ", b"CA_DISABLE_BACKDROP_COMPUTE",
+                   b"build-tag=dual-b25"):
+        check(driver.count(marker) == int(ui_probe), "mismatched graphics diagnostics")
     for marker in (b"nmv2-sheng-size-v1 ", b"nmv2-sheng-rt-v1 ", b"NATIVE_METAL_DISABLE_SHENG_VP",
-                   b"nmv2-sheng-state-v1 ", b"nmv2-sheng-encode-v1 ", b"NATIVE_METAL_DISABLE_SHENG_STATE"):
+                   b"nmv2-sheng-state-v1 ", b"nmv2-sheng-encode-v1 ", b"NATIVE_METAL_DISABLE_SHENG_STATE",
+                   b"nmv2-sheng-compose-v1 ", b"NATIVE_METAL_DISABLE_SHENG_COMPOSE",
+                   b"NATIVE_METAL_SHENG_TILE_TRIAL"):
         check(marker in driver, "compositor statistics or viewport switch missing")
     check(report["graphics"] == {"original": info["driver_rev"],
                                  "patches": {p.name: digest(p) for p in expected}},
@@ -195,7 +205,7 @@ def verify(directory, tree, ipsw, seed):
                 firmware_files=len(firmware), driver=info["driver_rev"], cache_entries=count,
                 wallpaper_files=len(walls), wallpaper_references=references,
                 seed_bytes=size, seed_sha256=digest(seed), addon_sha256=sha(raw),
-                trust_sha256=digest(trust), device_verified=False)
+                trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}))
 
 
 def main():

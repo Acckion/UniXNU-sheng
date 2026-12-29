@@ -769,6 +769,21 @@ async def read_usb(phone):
     return parse(data), memory_snapshot(node)
 
 
+async def close_usb(phone):
+    """The service may have cancelled its own stream waiter during a timeout.
+
+    A cancelled transport must not mask the end reason of the capture. An
+    explicit cancellation of the recorder itself still propagates.
+    """
+    try:
+        await asyncio.wait_for(phone.close(), 2)
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+    except Exception:
+        pass
+
+
 async def capture(duration, path, waiting, stop_file=None):
     """Stop on a local marker, timeout or loss of the measured session."""
     if stop_file is not None:
@@ -826,10 +841,7 @@ async def capture(duration, path, waiting, stop_file=None):
                     reason = type(exc).__name__
                     errors[reason] += 1
                     if phone is not None:
-                        try:
-                            await asyncio.wait_for(phone.close(), 2)
-                        except Exception:
-                            pass
+                        await close_usb(phone)
                         phone = None
                     if rows and time.monotonic() - last > 12:
                         break
@@ -840,10 +852,7 @@ async def capture(duration, path, waiting, stop_file=None):
                 reason = "duration"
         finally:
             if phone is not None:
-                try:
-                    await asyncio.wait_for(phone.close(), 2)
-                except Exception:
-                    pass
+                await close_usb(phone)
     return rows, {"end": reason, "last_sample_age_s": round(time.monotonic()-last, 1),
                   "transport_errors": dict(errors)}
 
@@ -870,7 +879,7 @@ def main():
     displaced.add_argument("--recover-r23", action="store_true",
                            help="require R23 slot tags when checking displaced slots against USB")
     displaced.add_argument("--recover-policy", choices=list(policy.RELEASES),
-                           help="require matching R23P, R23F, R24, R23S or R23D tags and governor counters")
+                           help="require the selected release tag and matching governor counters")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()

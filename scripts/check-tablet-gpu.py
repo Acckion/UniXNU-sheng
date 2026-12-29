@@ -71,7 +71,7 @@ def policy(work):
     require(all(c in components for c in ("NativeMetal", "Adreno740")), "missing iPadOS GPU component")
     argv = board["payload"]["kernel_args"]
     for arg in ("gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-addon=1", "gpu-owned-coherent=1",
-                "fb-gpu=1", "fb-bgra=1", "dpu-scanout=2", "vsync=120", "vsync-fixed=1"):
+                "fb-gpu=1", "fb-bgra=1", "dpu-scanout=2", "vsync=120", "vsync-fixed=0", "dpu-vblank=1", "build-tag=dual-r25"):
         require([a for a in argv if a.partition("=")[0] == arg.partition("=")[0]] == [arg], f"check {arg}")
     require(not any(a.startswith(("fuxi-canvas=", "tu-cb=")) for a in argv), "incompatible GPU arguments")
     pins = section(DEVICE / "configs/companion-pins.toml")["companion"]

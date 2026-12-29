@@ -202,6 +202,58 @@ def metal_sources(tree, work):
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
             raise ValueError("unexpected state replay input " + name)
     patches.append(state)
+    # A740 overlap ordering (NativeMetal 1a15702d6), then tablet-only
+    # compositor packet elision. Keep separate patch and output digests.
+    current = HERE.parent / "patches/tablet-gpu/a740-overlap-1a15702.patch"
+    if hashlib.sha256(current.read_bytes()).hexdigest() != \
+            "656750541ba493a87b84b63866b96e380d5abf567d27e7fa568ee0d3aafcd70d":
+        raise ValueError("unexpected patch " + current.name)
+    apply_checked(current)
+    for name, expected in (
+            ("cpp/pm4-a740/src/emitter.cpp",
+             "c8c2e8cc4b80b617d46cb6511093b2ee66c5379cb43d96d681ada2d8f4d42357"),
+            ("cpp/pm4-a740/tests/pm4_a740_test.cpp",
+             "2f9bca928877f32871140ec9ba8c5663a3aeb904fbafb48e81d345530966e46c"),
+    ):
+        if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("different R25 compositor source " + name)
+    patches.append(current)
+    current = HERE.parent / "patches/tablet-gpu/sheng-compose.patch"
+    if hashlib.sha256(current.read_bytes()).hexdigest() != \
+            "d000c2997ee7349a037f3c7a8e636074b17007914f11d805d72ade7a397742d9":
+        raise ValueError("unexpected patch " + current.name)
+    apply_checked(current)
+    for name, expected in (
+            ("cpp/pm4-a740/include/pm4_a740/ShengPassStats.h",
+             "21d2790993ae16125315aa7a7ec9c1ae96abcacfb41eb08aa1e928ee889fc98e"),
+            ("cpp/pm4-a740/include/pm4_a740/ib_writer.hpp",
+             "c3c1b1c0f4760761afe110036f548e756d85e9a7f9c735edc829e49d1c7444cf"),
+            ("cpp/pm4-a740/src/emitter.cpp",
+             "9a3600e712956d38dadbe19c8b38d755b429cd6a6441221ba5afad0f99c46137"),
+            ("cpp/pm4-a740/src/sysmem_3d.cpp",
+             "5f1d0f66c0c495ae7aa9a142aaa02552570f0cc124955e599d05279a003e384e"),
+            ("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm",
+             "b739dd8e79295dfb683f77e00ef15d3ea9152735e9b7c2113b58a3adfcc827be"),
+    ):
+        if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("different R25 compositor source " + name)
+    patches.append(current)
+    ui = os.environ.get("SHENG_R25_UI", "0")
+    if ui not in ("0", "1"):
+        raise ValueError("SHENG_R25_UI must be 0 or 1")
+    if ui == "1":
+        # Optional, offline geometry instrumentation. Keep the performance
+        # build byte-for-byte free of UIKit sampling and backdrop switches.
+        current = HERE.parent / "patches/tablet-gpu/sheng-ui-geometry.patch"
+        if hashlib.sha256(current.read_bytes()).hexdigest() != \
+                "ac6cfd88913039c8afe8950cfcaff0b6e34458e3bfc64d732d9fd0561d1b7270":
+            raise ValueError("unexpected patch " + current.name)
+        apply_checked(current)
+        plugin = source / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
+        if hashlib.sha256(plugin.read_bytes()).hexdigest() != \
+                "1b6259c9801e0b65d46a903179ad98f40da313b513ecd319f18323e8aad76173":
+            raise ValueError("different UI measurement code")
+        patches.append(current)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})
