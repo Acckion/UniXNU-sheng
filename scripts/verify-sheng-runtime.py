@@ -159,8 +159,15 @@ def verify(directory, tree, ipsw, seed):
                      device / "patches/tablet-gpu/sheng-compose.patch"])
     driver = entries[PLUGIN + "/NativeAdrenoMetal"][1]
     ui_probe = "sheng-ui-geometry.patch" in report["graphics"]["patches"]
+    import sheng_refresh as refresh
+    textures = "sheng-rotation-g3.patch" in report["graphics"]["patches"]
+    check(not textures or ui_probe, "the texture observer requires the UI variant")
     if ui_probe:
         expected.append(device / "patches/tablet-gpu/sheng-ui-geometry.patch")
+    if textures:
+        expected.append(device / "patches/tablet-gpu/sheng-rotation-g3.patch")
+    for marker in refresh.ROTATION_MARKERS:
+        check(driver.count(marker) == int(textures), "mismatched texture observer")
     for marker in (b"nmv2-sheng-screen-v1 ", b"nmv2-sheng-blur-v1 ", b"CA_DISABLE_BACKDROP_COMPUTE",
                    b"build-tag=dual-b25"):
         check(driver.count(marker) == int(ui_probe), "mismatched graphics diagnostics")
@@ -205,7 +212,8 @@ def verify(directory, tree, ipsw, seed):
                 firmware_files=len(firmware), driver=info["driver_rev"], cache_entries=count,
                 wallpaper_files=len(walls), wallpaper_references=references,
                 seed_bytes=size, seed_sha256=digest(seed), addon_sha256=sha(raw),
-                trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}))
+                trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}),
+                **({"texture_probe": True} if textures else {}))
 
 
 def main():

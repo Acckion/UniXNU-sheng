@@ -15,9 +15,13 @@ FIXED = 'dual-f25'
 OBSERVE = 'dual-u25'
 RENDER = 'dual-b25'
 MOUNT = 'dual-g25'
-UI = {'observe': OBSERVE, 'render': RENDER, 'mount': MOUNT}
-MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0, MOUNT: 0}
-RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER, 'R25G': MOUNT}
+TEXTURES = 'dual-t25'
+MOUNTED = (MOUNT, TEXTURES)
+ROTATION_MARKERS = tuple(('nmv2-sheng-' + kind + '-v1 ').encode()
+                         for kind in ('rotpath', 'rotpack', 'rotsample', 'rotflow'))
+UI = {'observe': OBSERVE, 'render': RENDER, 'mount': MOUNT, 'textures': TEXTURES}
+MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0, MOUNT: 0, TEXTURES: 0}
+RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER, 'R25G': MOUNT, 'R25T': TEXTURES}
 
 
 def check(ok, message):

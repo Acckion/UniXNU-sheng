@@ -195,7 +195,7 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
     summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True,
-                      apt=True, mounted=refresh.profile(bootargs.split()) == refresh.MOUNT)
+                      apt=True, mounted=refresh.profile(bootargs.split()) in refresh.MOUNTED)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -260,6 +260,8 @@ def build(args):
     spec = ctx.board["payload"]
     spec["kernel_args"] = refresh.select(spec["kernel_args"], args.fixed_refresh, args.ui_review)
     check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
+    check(records.get("texture_probe", False) is (args.ui_review == "textures"),
+          "wrong R25 texture observer")
     check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
           and spec["panic_screen"] and spec["adt"].get("persistent_data")
           and spec["adt"].get("packed_data_ramdisk"), "unsafe EFI profile")
@@ -276,8 +278,8 @@ def build(args):
     service_checks["check_kernel"](kernel.read_bytes(), expected)
     sheng_ui_policy.state_tag(kernel.read_bytes())  # retain the passive governor
     tag = refresh.profile(expected)
-    check((args.mount_tree is not None) == (tag == refresh.MOUNT), "supply --mount-tree only for the mount trial")
-    if tag == refresh.MOUNT:
+    check((args.mount_tree is not None) == (tag in refresh.MOUNTED), "supply --mount-tree for the mounted display profiles")
+    if tag in refresh.MOUNTED:
         mount.configure(ctx.board["adt"], args.mount_tree)
     check({"build-tag=" + tag, "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
@@ -332,7 +334,7 @@ def main():
     p.add_argument("--early-log", action="store_true", help="With --boot-log, trade audio rows for root startup checkpoints")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--fixed-refresh", action="store_true", help="R25F control, report only 120 Hz")
-    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U, R25B or R25G display comparison")
+    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U, R25B, R25G or R25T display comparison")
     p.add_argument("--mount-tree", type=Path, help="stock J820AP tree JSON for display resource names only")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)

@@ -41,7 +41,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(ui.kernel_tag(blob), "dual-p23")
         self.assertEqual(ui.state_tag(blob), "dual-r24")
         self.assertEqual((ROOT/'board.toml').read_text().count("build-tag=" + ui.RELEASES["R25"].decode()), 1)
-        for name in ("R25", "R25F", "R25U", "R25B", "R25G"):
+        for name in ("R25", "R25F", "R25U", "R25B", "R25G", "R25T"):
             self.assertEqual(ui.TAGS[ui.RELEASES[name]], ui.TAGS[ui.RELEASES["R24"]])
             self.assertNotEqual(ui.RELEASES[name], ui.RELEASES["R24"])
         self.assertEqual(ui.TAGS[ui.RELEASES["R24"]], ui.TAGS[ui.RELEASES["R23P"]])
@@ -119,7 +119,7 @@ class Counters(unittest.TestCase):
             self.assertEqual(report['release'], ui.PROFILES[mode][2] if mode else None)
             if not mode:
                 self.assertEqual(report['compatible_releases'],
-                                 ['R23P', 'R23F', 'R24', 'R25', 'R25F', 'R25U', 'R25B', 'R25G'])
+                                 ['R23P', 'R23F', 'R24', 'R25', 'R25F', 'R25U', 'R25B', 'R25G', 'R25T'])
             self.assertEqual(report['slots'], [2,5])
             self.assertEqual(report['counts']['gold_raised'], 21 if mode == 1 else 0)
             self.assertEqual(report['counts']['memory_sent'], 3 if mode == 2 else 0)

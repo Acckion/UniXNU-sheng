@@ -1,0 +1,425 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -3347,6 +3347,22 @@
+ static inline void shengBlurIncrement(std::atomic<unsigned long long>& value) {
+     value.fetch_add(1ULL, std::memory_order_relaxed);
+ }
++// Optional R25G orientation telemetry. No texture contents, identifiers or uniforms.
++static inline bool shengR3Enabled() {
++#if TARGET_OS_IPHONE
++    static const bool enabled = shengBlurProbeEnabled() && !nm_v2_bootarg_set("sheng-rotation=0");
++    return enabled;
++#else
++    return false;
++#endif
++}
++struct ShengR3Counts {
++    std::atomic<unsigned long long> target0{0}, target1{0}, target3{0}, tGpu{0}, tShadow{0}, tPlain{0}, tLogical{0}, tPhysical{0}, tCrop{0}, fetch{0}, dirty{0}, barrier{0}, blit{0}, src0{0}, src1{0}, src3{0}, anonymous{0}, cs0{0}, cs1{0}, cs3{0}, csWrite{0}, csCap{0};
++    std::atomic<unsigned long long> vertex{0}, shared{0}, unknown{0}, write{0}, read{0}, view{0}, gpu{0}, shadow{0}, plain{0}, cold{0}, reversed{0}, covered{0}, copied{0}, physVA{0}, checked{0}, badVA{0}, badPitch{0}, badWH{0}, logical{0}, physical{0}, hwWH{0};
++    std::atomic<unsigned long long> same{0}, alias{0}, surface{0}, offPort{0}, offLand{0}, offPart{0}, absent{0}, slot0{0}, one{0}, norm{0}, texel{0}, mixed{0}, none{0}, coord{0}, fb{0}, capture{0}, blur{0}, glass{0}, copy{0}, layer{0}, other{0};
++    std::atomic<unsigned long long> input{0}, fullP{0}, fullL{0}, halfP{0}, halfL{0}, downP{0}, downL{0}, targetIO{0}, inputIO{0}, inputFx{0}, inPost{0}, sameFetch{0}, toSide{0}, sideNorm{0}, sideCoord{0}, sideFx{0}, sideFb{0}, fp16{0}, bgra{0};
++};
++static ShengR3Counts r3;
+ static inline void shengBlurLog(uint32_t n) {
+     if (!shengBlurProbeEnabled()) return;
+     os_log(nm_v2_os_log(),
+@@ -3365,6 +3381,95 @@
+            shengBlur.sh.load(std::memory_order_relaxed),
+            shengBlur.other.load(std::memory_order_relaxed),
+            shengBlur.match.load(std::memory_order_relaxed));
++    if (shengR3Enabled()) {
++        os_log(nm_v2_os_log(), "nmv2-sheng-rotpath-v1 n=%{public}u target0=%{public}llu target1=%{public}llu target3=%{public}llu tGpu=%{public}llu tShadow=%{public}llu tPlain=%{public}llu tLogical=%{public}llu tPhysical=%{public}llu tCrop=%{public}llu fetch=%{public}llu dirty=%{public}llu barrier=%{public}llu blit=%{public}llu src0=%{public}llu src1=%{public}llu src3=%{public}llu anonymous=%{public}llu cs0=%{public}llu cs1=%{public}llu cs3=%{public}llu csWrite=%{public}llu csCap=%{public}llu",
++               n, r3.target0.load(std::memory_order_relaxed),
++               r3.target1.load(std::memory_order_relaxed),
++               r3.target3.load(std::memory_order_relaxed),
++               r3.tGpu.load(std::memory_order_relaxed),
++               r3.tShadow.load(std::memory_order_relaxed),
++               r3.tPlain.load(std::memory_order_relaxed),
++               r3.tLogical.load(std::memory_order_relaxed),
++               r3.tPhysical.load(std::memory_order_relaxed),
++               r3.tCrop.load(std::memory_order_relaxed),
++               r3.fetch.load(std::memory_order_relaxed),
++               r3.dirty.load(std::memory_order_relaxed),
++               r3.barrier.load(std::memory_order_relaxed),
++               r3.blit.load(std::memory_order_relaxed),
++               r3.src0.load(std::memory_order_relaxed),
++               r3.src1.load(std::memory_order_relaxed),
++               r3.src3.load(std::memory_order_relaxed),
++               r3.anonymous.load(std::memory_order_relaxed),
++               r3.cs0.load(std::memory_order_relaxed),
++               r3.cs1.load(std::memory_order_relaxed),
++               r3.cs3.load(std::memory_order_relaxed),
++               r3.csWrite.load(std::memory_order_relaxed),
++               r3.csCap.load(std::memory_order_relaxed));
++        os_log(nm_v2_os_log(), "nmv2-sheng-rotpack-v1 n=%{public}u vertex=%{public}llu shared=%{public}llu unknown=%{public}llu write=%{public}llu read=%{public}llu view=%{public}llu gpu=%{public}llu shadow=%{public}llu plain=%{public}llu cold=%{public}llu reversed=%{public}llu covered=%{public}llu copied=%{public}llu physVA=%{public}llu checked=%{public}llu badVA=%{public}llu badPitch=%{public}llu badWH=%{public}llu logical=%{public}llu physical=%{public}llu hwWH=%{public}llu",
++               n, r3.vertex.load(std::memory_order_relaxed),
++               r3.shared.load(std::memory_order_relaxed),
++               r3.unknown.load(std::memory_order_relaxed),
++               r3.write.load(std::memory_order_relaxed),
++               r3.read.load(std::memory_order_relaxed),
++               r3.view.load(std::memory_order_relaxed),
++               r3.gpu.load(std::memory_order_relaxed),
++               r3.shadow.load(std::memory_order_relaxed),
++               r3.plain.load(std::memory_order_relaxed),
++               r3.cold.load(std::memory_order_relaxed),
++               r3.reversed.load(std::memory_order_relaxed),
++               r3.covered.load(std::memory_order_relaxed),
++               r3.copied.load(std::memory_order_relaxed),
++               r3.physVA.load(std::memory_order_relaxed),
++               r3.checked.load(std::memory_order_relaxed),
++               r3.badVA.load(std::memory_order_relaxed),
++               r3.badPitch.load(std::memory_order_relaxed),
++               r3.badWH.load(std::memory_order_relaxed),
++               r3.logical.load(std::memory_order_relaxed),
++               r3.physical.load(std::memory_order_relaxed),
++               r3.hwWH.load(std::memory_order_relaxed));
++        os_log(nm_v2_os_log(), "nmv2-sheng-rotsample-v1 n=%{public}u same=%{public}llu alias=%{public}llu surface=%{public}llu offPort=%{public}llu offLand=%{public}llu offPart=%{public}llu absent=%{public}llu slot0=%{public}llu one=%{public}llu norm=%{public}llu texel=%{public}llu mixed=%{public}llu none=%{public}llu coord=%{public}llu fb=%{public}llu capture=%{public}llu blur=%{public}llu glass=%{public}llu copy=%{public}llu layer=%{public}llu other=%{public}llu",
++               n, r3.same.load(std::memory_order_relaxed),
++               r3.alias.load(std::memory_order_relaxed),
++               r3.surface.load(std::memory_order_relaxed),
++               r3.offPort.load(std::memory_order_relaxed),
++               r3.offLand.load(std::memory_order_relaxed),
++               r3.offPart.load(std::memory_order_relaxed),
++               r3.absent.load(std::memory_order_relaxed),
++               r3.slot0.load(std::memory_order_relaxed),
++               r3.one.load(std::memory_order_relaxed),
++               r3.norm.load(std::memory_order_relaxed),
++               r3.texel.load(std::memory_order_relaxed),
++               r3.mixed.load(std::memory_order_relaxed),
++               r3.none.load(std::memory_order_relaxed),
++               r3.coord.load(std::memory_order_relaxed),
++               r3.fb.load(std::memory_order_relaxed),
++               r3.capture.load(std::memory_order_relaxed),
++               r3.blur.load(std::memory_order_relaxed),
++               r3.glass.load(std::memory_order_relaxed),
++               r3.copy.load(std::memory_order_relaxed),
++               r3.layer.load(std::memory_order_relaxed),
++               r3.other.load(std::memory_order_relaxed));
++        os_log(nm_v2_os_log(), "nmv2-sheng-rotflow-v1 n=%{public}u input=%{public}llu fullP=%{public}llu fullL=%{public}llu halfP=%{public}llu halfL=%{public}llu downP=%{public}llu downL=%{public}llu targetIO=%{public}llu inputIO=%{public}llu inputFx=%{public}llu inPost=%{public}llu sameFetch=%{public}llu toSide=%{public}llu sideNorm=%{public}llu sideCoord=%{public}llu sideFx=%{public}llu sideFb=%{public}llu fp16=%{public}llu bgra=%{public}llu",
++               n, r3.input.load(std::memory_order_relaxed),
++               r3.fullP.load(std::memory_order_relaxed),
++               r3.fullL.load(std::memory_order_relaxed),
++               r3.halfP.load(std::memory_order_relaxed),
++               r3.halfL.load(std::memory_order_relaxed),
++               r3.downP.load(std::memory_order_relaxed),
++               r3.downL.load(std::memory_order_relaxed),
++               r3.targetIO.load(std::memory_order_relaxed),
++               r3.inputIO.load(std::memory_order_relaxed),
++               r3.inputFx.load(std::memory_order_relaxed),
++               r3.inPost.load(std::memory_order_relaxed),
++               r3.sameFetch.load(std::memory_order_relaxed),
++               r3.toSide.load(std::memory_order_relaxed),
++               r3.sideNorm.load(std::memory_order_relaxed),
++               r3.sideCoord.load(std::memory_order_relaxed),
++               r3.sideFx.load(std::memory_order_relaxed),
++               r3.sideFb.load(std::memory_order_relaxed),
++               r3.fp16.load(std::memory_order_relaxed),
++               r3.bgra.load(std::memory_order_relaxed));
++    }
+ }
+ 
+ static std::atomic<uint64_t> gNmCaUpdateBeganNs{0};
+@@ -12643,6 +12748,7 @@
+     NMV2PhysRange _gpuRotPhysRange;    // Physical IOSurface range for _gpuRotPhysView (written only at present)
+     uint8_t _gpuRotMode;               // 1=90, 2=180, 3=270 when backed by GPU-rotated IOSurface
+     BOOL _gpuRotLogicalInitialized;    // YES once _res has been initialized (reverse-blit from _gpuRotPhysView or full overwrite/clear)
++    std::atomic<uint8_t> _shengR3Init; // Mirror first initialization path without racing BOOL reads
+     uint32_t _diagGpuRotInitBlits;     // Count of inverse-rotation phys->logical init blits emitted for this wrapper
+     NMV2IoSurfaceShadowRoot *_iosurfaceShadowRoot; // #510: non-nil when plane 0 is 64B-pitched shadow BO
+     NMV2IoSurfaceShadowRoot *_plane1ShadowRoot;    // #510: non-nil when bi-planar plane 1 is shadow BO
+@@ -13611,6 +13717,7 @@
+     NMV2BackendBox *_backendBox;
+     NMV2Function *_vertexFunction;
+     NMV2Function *_fragmentFunction;
++    uint8_t _shengR3Kind;
+     NSArray<NMV2Function *> *_vertexLinkedFunctions;
+     NSArray<NMV2Function *> *_fragmentLinkedFunctions;
+     NmV2ResourceInfo _vsRes;
+@@ -14979,6 +15086,7 @@
+     // for the full command-buffer lifetime; `__unsafe_unretained` avoids 476 ARC store/release
+     // operations per render pass (inspired by ios-on-switch-lmao RenderEncoder slimming).
+     __unsafe_unretained NMV2Texture *_colorAttachments[8];
++    bool _shengR3Target;
+     __unsafe_unretained NMV2Texture *_resolveAttachments[8];
+     __unsafe_unretained NMV2Texture *_depthAttachment;
+     __unsafe_unretained NMV2Texture *_stencilAttachment;
+@@ -15428,6 +15536,184 @@
+         cur = cur->_parentTexture;
+     }
+     return nil;
++}
++
++// Snapshot classification only. No coordinate, binding, ordering or shader changes.
++static inline uint8_t shengR3Kind(NSString *name) {
++    if (!name) return 0;
++    auto has = [&](NSString *word) {
++        return [name rangeOfString:word options:NSCaseInsensitiveSearch].location != NSNotFound;
++    };
++    if (has(@"backdrop") || has(@"capture")) return 1;
++    if (has(@"blur")) return 2;
++    if (has(@"glass")) return 3;
++    if (has(@"copy") || has(@"blit")) return 4;
++    if (has(@"image") || has(@"layer")) return 5;
++    return 0;
++}
++static inline NMV2Texture *shengR3Root(__unsafe_unretained NMV2Texture *t) {
++    for (unsigned i = 0; t && i < 16u; ++i) {
++        if (!t->_parentTexture) return t;
++        t = t->_parentTexture;
++    }
++    return nil;
++}
++static inline bool shengR3Frame(__unsafe_unretained NMV2Texture *t) {
++    return t && t->_hasIosurfaceBacking &&
++        (shengBlurIsFrame(t) || (t->_parentTexture && shengBlurIsFrame(shengR3Root(t))));
++}
++static inline bool shengR3Target(__unsafe_unretained NMV2Texture *t, uint32_t w, uint32_t h) {
++    if (!shengR3Frame(t)) return false;
++    if (t->_rotation == 0u) shengBlurIncrement(r3.target0);
++    if (t->_rotation == 1u) shengBlurIncrement(r3.target1);
++    if (t->_rotation != 3u) return false;
++    shengBlurIncrement(r3.target3);
++    NMV2Texture *r = shengR3Root(t);
++    if (r && r->_gpuRotMode == 3u && r->_gpuRotPhysView.token_id) shengBlurIncrement(r3.tGpu);
++    else if (r && r->_iosurfaceShadowRoot && r->_iosurfaceShadowRoot->_rotMode) shengBlurIncrement(r3.tShadow);
++    else shengBlurIncrement(r3.tPlain);
++    if (w == 2032 && h == 3048) shengBlurIncrement(r3.tLogical);
++    else if (w == 3048 && h == 2032) shengBlurIncrement(r3.tPhysical);
++    else shengBlurIncrement(r3.tCrop);
++    return true;
++}
++static inline void shengR3Compute(__unsafe_unretained NMV2Texture *t, bool wr,
++                                  __unsafe_unretained NMV2ComputePipelineState *p) {
++    if (!shengR3Frame(t)) return;
++    if (t->_rotation == 0u) shengBlurIncrement(r3.cs0);
++    if (t->_rotation == 1u) shengBlurIncrement(r3.cs1);
++    if (t->_rotation != 3u) return;
++    shengBlurIncrement(r3.cs3);
++    if (wr) shengBlurIncrement(r3.csWrite);
++    if (p && p->_function && [p->_function->_name hasPrefix:@"backdrop_capture_compute_tile"])
++        shengBlurIncrement(r3.csCap);
++}
++// Inline samplers are already packed using A6XX_TEX_SAMP_1_UNNORM_COORDS.
++// Classify only a unique declared sampler. A shader can also use integer reads.
++static inline unsigned shengR3Sampler(__unsafe_unretained NMV2RenderCommandEncoder *e) {
++    __unsafe_unretained NMV2RenderPipelineState *p = e->_pipeline;
++    const uint32_t mask = p->_fsUsedSampSlotMask;
++    if (!mask && !p->_fsInlineSamplerCount) return 0;
++    if (!mask && p->_fsInlineSamplerCount == 1)
++        return (p->_fsInlineSamplers[0].dwords[1] & 0x20u) ? 2u : 1u;
++    if (p->_fsInlineSamplerCount || __builtin_popcount(mask) != 1) return 3;
++    const unsigned s = (unsigned)__builtin_ctz(mask);
++    if (!e->_slots || !(e->_fsSampMask & (1u << s))) return 3;
++    __unsafe_unretained NMV2SamplerState *sm = e->_slots->fragmentSamplers[s];
++    return sm && sm->_hasParams ? (sm->_params.unnormalized_coords ? 2u : 1u) : 3u;
++}
++static inline void shengR3Graphics(__unsafe_unretained NMV2RenderCommandEncoder *e,
++        __unsafe_unretained NMV2Texture *t, unsigned slot, unsigned set, bool wr,
++        const uint32_t *dw, const NmV2ResourceInfo &snap) {
++    if (!e || !t || !e->_pipeline || !dw || slot >= 128u) return;
++    __unsafe_unretained NMV2RenderPipelineState *p = e->_pipeline;
++    __unsafe_unretained NMV2Texture *dst = e->_colorAttachments[0];
++    // Corresponds to descriptors_a740.cpp, not the dimensions requested by CA.
++    const uint32_t w = dw[1] & 0x7fffu, h = (dw[1] >> 15u) & 0x7fffu;
++    const uint64_t bit = 1ULL << (slot & 63u);
++    const bool fs = !!(bit & (slot < 64u ? p->_fsUsedTexSlotMaskLo : p->_fsUsedTexSlotMaskHi));
++    const bool vs = !!(bit & (slot < 64u ? p->_vsUsedTexSlotMaskLo : p->_vsUsedTexSlotMaskHi));
++    const bool vertex = p->_fsUsesDescSet1 && set != 1u;
++    const bool shared = !p->_fsUsesDescSet1 && (vs || !p->_vsHasBindingReflection || p->_vsUsesArgbufSlots);
++    const bool known = fs && p->_fragmentFunction && p->_fsHasBindingReflection && !p->_fsUsesArgbufSlots &&
++        e->_slots && e->_slots->fragmentTextures[slot] == t;
++    const bool effect = p->_shengR3Kind >= 1u && p->_shengR3Kind <= 3u;
++    const bool frame = shengR3Frame(t);
++    if (e->_shengR3Target && !vertex && !shared && known && !wr) {
++        shengBlurIncrement(r3.input);
++        if (t->_hasIosurfaceBacking) shengBlurIncrement(r3.inputIO);
++        if (effect) shengBlurIncrement(r3.inputFx);
++        if (w == 2032 && h == 3048) shengBlurIncrement(r3.fullP);
++        if (w == 3048 && h == 2032) shengBlurIncrement(r3.fullL);
++        if (w == 1016 && h == 1524) shengBlurIncrement(r3.halfP);
++        if (w == 1524 && h == 1016) shengBlurIncrement(r3.halfL);
++        if ((w == 508 && h == 762) || (w == 254 && h == 381)) shengBlurIncrement(r3.downP);
++        if ((w == 762 && h == 508) || (w == 381 && h == 254)) shengBlurIncrement(r3.downL);
++        if (!frame && ((w == 3048 && h == 2032) || (w == 1524 && h == 1016) ||
++                       (w == 762 && h == 508) || (w == 381 && h == 254))) shengBlurIncrement(r3.inPost);
++    }
++    if (!frame) {
++        if (t->_rotation == 3u && t->_hasIosurfaceBacking) shengBlurIncrement(r3.anonymous);
++        return;
++    }
++    if (t->_rotation == 0u) shengBlurIncrement(r3.src0);
++    if (t->_rotation == 1u) shengBlurIncrement(r3.src1);
++    if (t->_rotation != 3u) return;
++    shengBlurIncrement(r3.src3);
++    if (vertex) { shengBlurIncrement(r3.vertex); return; }
++    if (shared) { shengBlurIncrement(r3.shared); return; }
++    if (!known) { shengBlurIncrement(r3.unknown); return; }
++    if (wr) { shengBlurIncrement(r3.write); return; }
++    shengBlurIncrement(r3.read);
++    if (t->_parentTexture) shengBlurIncrement(r3.view);
++    if (w == 2032 && h == 3048) shengBlurIncrement(r3.logical);
++    if (w == 3048 && h == 2032) shengBlurIncrement(r3.physical);
++    if (w != t->_desc.width || h != t->_desc.height) shengBlurIncrement(r3.hwWH);
++    NMV2Texture *r = shengR3Root(t);
++    const bool gpu = r && r->_gpuRotMode == 3u && r->_gpuRotPhysView.token_id;
++    if (gpu) {
++        shengBlurIncrement(r3.gpu);
++        switch (r->_shengR3Init.load(std::memory_order_relaxed)) {
++            case 1: shengBlurIncrement(r3.reversed); break;
++            case 2: shengBlurIncrement(r3.covered); break;
++            case 3: shengBlurIncrement(r3.copied); break;
++            default: shengBlurIncrement(r3.cold); break;
++        }
++        // Compare in process. Never log a GPU address or identity.
++        const uint64_t va = (uint64_t(dw[5] & 0x1ffffu) << 32u) | dw[4];
++        if (va && va == r->_gpuRotPhysView.gpu_va) shengBlurIncrement(r3.physVA);
++        if (r == t) {
++            shengBlurIncrement(r3.checked);
++            if (va != snap.gpu_va) shengBlurIncrement(r3.badVA);
++            if (((dw[2] & 0x1fffff80u) >> 7u) != r->_bytesPerRow) shengBlurIncrement(r3.badPitch);
++            if (w != r->_desc.width || h != r->_desc.height) shengBlurIncrement(r3.badWH);
++        }
++    } else if (r && r->_iosurfaceShadowRoot && r->_iosurfaceShadowRoot->_rotMode)
++        shengBlurIncrement(r3.shadow);
++    else shengBlurIncrement(r3.plain);
++    const bool same = dst && (dst == t || (r && shengR3Root(dst) == r));
++    const bool alias = dst && t->_iosurface && t->_iosurface == dst->_iosurface;
++    const bool side = dst && !same && !alias && !dst->_hasIosurfaceBacking;
++    if (!dst) shengBlurIncrement(r3.absent);
++    else if (same) shengBlurIncrement(r3.same);
++    else if (alias) shengBlurIncrement(r3.alias);
++    else if (dst->_hasIosurfaceBacking) shengBlurIncrement(r3.surface);
++    else if (dst->_desc.width == 2032 && dst->_desc.height == 3048) shengBlurIncrement(r3.offPort);
++    else if (dst->_desc.width == 3048 && dst->_desc.height == 2032) shengBlurIncrement(r3.offLand);
++    else shengBlurIncrement(r3.offPart);
++    const bool single = __builtin_popcountll(p->_fsUsedTexSlotMaskLo) +
++                        __builtin_popcountll(p->_fsUsedTexSlotMaskHi) == 1;
++    if (!slot) shengBlurIncrement(r3.slot0);
++    if (single) shengBlurIncrement(r3.one);
++    const unsigned sampler = shengR3Sampler(e);
++    if (sampler == 1) shengBlurIncrement(r3.norm);
++    else if (sampler == 2) shengBlurIncrement(r3.texel);
++    else if (sampler == 3) shengBlurIncrement(r3.mixed);
++    else shengBlurIncrement(r3.none);
++    const bool coord = p->_fragmentFunction->_fsCoordXyRegid < 0xfcu;
++    const bool fetch = p->_fsFbFetchMask & 1u;
++    if (coord) shengBlurIncrement(r3.coord);
++    if (fetch) shengBlurIncrement(r3.fb);
++    if (same && fetch) shengBlurIncrement(r3.sameFetch);
++    if (e->_shengR3Target) shengBlurIncrement(r3.targetIO);
++    if (t->_desc.pixelFormat == MTLPixelFormatRGBA16Float) shengBlurIncrement(r3.fp16);
++    if (t->_desc.pixelFormat == MTLPixelFormatBGRA8Unorm ||
++        t->_desc.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB) shengBlurIncrement(r3.bgra);
++    if (side) {
++        shengBlurIncrement(r3.toSide);
++        if (single && !slot && sampler == 1) shengBlurIncrement(r3.sideNorm);
++        if (coord) shengBlurIncrement(r3.sideCoord);
++        if (effect) shengBlurIncrement(r3.sideFx);
++        if (fetch) shengBlurIncrement(r3.sideFb);
++    }
++    switch (p->_shengR3Kind) {
++        case 1: shengBlurIncrement(r3.capture); break;
++        case 2: shengBlurIncrement(r3.blur); break;
++        case 3: shengBlurIncrement(r3.glass); break;
++        case 4: shengBlurIncrement(r3.copy); break;
++        case 5: shengBlurIncrement(r3.layer); break;
++        default: shengBlurIncrement(r3.other); break;
++    }
+ }
+ 
+ #if NM_V2_HAS_AIR_COMPILER
+@@ -32322,6 +32608,7 @@
+         return NO;
+     }
+     rotRoot->_gpuRotLogicalInitialized = YES;
++    rotRoot->_shengR3Init.store(1u, std::memory_order_relaxed);
+     rotRoot->_diagGpuRotInitBlits += 1u;
+     cb->_hasGpuCommands = YES;
+     return YES;
+@@ -34478,6 +34765,7 @@
+     for (uint32_t gi = 0u; gi < gpuRotClearCount; ++gi) {
+         if (gpuRotClearRoots[gi]) {
+             gpuRotClearRoots[gi]->_gpuRotLogicalInitialized = YES;
++            gpuRotClearRoots[gi]->_shengR3Init.store(2u, std::memory_order_relaxed);
+         }
+     }
+     for (NSUInteger pi = 0; pi < passTextureCount; ++pi) {
+@@ -34598,6 +34886,8 @@
+         shengCompact = st && st->_devInfo.chip_id == NM_ADRENO740_CHIP_ID;
+     }
+ #endif
++    enc->_shengR3Target = colorTextures[0] && colorTextures[0]->_hasIosurfaceBacking &&
++        shengR3Enabled() && shengR3Target(colorTextures[0], rp.render_width, rp.render_height);
+     enc->_slots->fetchRegions.begin(shengCompact);
+     enc->_fbDirtyMask = 0u;
+     enc->_ended = NO;
+@@ -35180,6 +35470,7 @@
+     NMV2Texture *s = (NMV2Texture *)sourceTexture;
+     NMV2Texture *d = (NMV2Texture *)destinationTexture;
+     if (__builtin_expect(s->_hasIosurfaceBacking, 0)) {
++        if (s->_rotation == 3u && shengR3Enabled() && shengR3Frame(s)) shengBlurIncrement(r3.blit);
+         [_cmdBuf _recordLinearAnchorUse:s];
+     }
+     if (__builtin_expect(s->_ycbcrSourceTex != nil, 0)) {
+@@ -35199,6 +35490,7 @@
+                                         sourceSize.height >= dRotRoot->_desc.height);
+             if (fullOverwrite) {
+                 dRotRoot->_gpuRotLogicalInitialized = YES;
++                dRotRoot->_shengR3Init.store(3u, std::memory_order_relaxed);
+             } else if (!nm_v2_init_gpu_rot_logical_from_phys(_cmdBuf, dRotRoot)) {
+                 return;
+             }
+@@ -36071,6 +36363,7 @@
+                                         sourceSize.height >= dRotRoot->_desc.height);
+             if (fullOverwrite) {
+                 dRotRoot->_gpuRotLogicalInitialized = YES;
++                dRotRoot->_shengR3Init.store(3u, std::memory_order_relaxed);
+             } else if (!nm_v2_init_gpu_rot_logical_from_phys(_cmdBuf, dRotRoot)) {
+                 return;
+             }
+@@ -38801,6 +39094,8 @@
+             }
+             sn.writable = texWritable;
+             sn.valid = YES;
++            if (__builtin_expect(tex->_hasIosurfaceBacking, 0) && shengR3Enabled())
++                shengR3Compute(tex, texWritable, _pipeline);
+             nm_v2_append_texture_accesses(
+                 _scratchPhysAcc, tex, texWritable,
+                 &sn.res, &sn.plane1,
+@@ -41656,6 +41951,8 @@
+                         packedOk ? &snapPlane1 : nullptr,
+                         (packedOk && snapPhys.byteExtent > 0ULL) ? &snapPhys : nullptr);
+                 }
++                if (__builtin_expect(_shengR3Target || tex->_hasIosurfaceBacking, 0) && shengR3Enabled())
++                    shengR3Graphics(self, tex, t, bindlessSlot, texWritable, dstDesc, snapRes);
+                 const uint8_t tw = texWritable ? 1u : 0u;
+                 pushRef(snapRes, tw);
+                 if (snapPlane1.token_id != 0) pushRef(snapPlane1, tw);
+@@ -42228,6 +42525,11 @@
+             return NO;
+         }
+         _cmdBuf->_hasGpuCommands = YES;
++    }
++    if (__builtin_expect(_shengR3Target && (_pipeline->_fsFbFetchMask & 1u), 0)) {
++        shengBlurIncrement(r3.fetch);
++        if (readsDirty) shengBlurIncrement(r3.dirty);
++        if (emittedFbBarrier) shengBlurIncrement(r3.barrier);
+     }
+     if (readsDirty) regions.fetched(emittedFbBarrier);
+     if (emittedFbBarrier) _fbDirtyMask = 0u;
+@@ -47935,6 +48237,7 @@
+                         tex->_gpuRotPhysRange = p0PhysRange;
+                         tex->_gpuRotMode = p0RotMode;
+                         tex->_gpuRotLogicalInitialized = NO;
++                        tex->_shengR3Init.store(0u, std::memory_order_relaxed);
+                         tex->_diagGpuRotInitBlits = 0u;
+                         tex->_desc = [desc copy];
+                         tex->_hwSampleCount = 1u;
+@@ -52688,6 +52991,7 @@
+     pso->_backendBox = st->_backendBox;
+     pso->_vertexFunction = vsFn;
+     pso->_fragmentFunction = fsFn;
++    if (fsFn && shengR3Enabled()) pso->_shengR3Kind = shengR3Kind(fsFn->_name);
+     pso->_vertexLinkedFunctions = [vsResolvedLinked copy];
+     pso->_fragmentLinkedFunctions = [fsResolvedLinked copy];
+     pso->_vsRes = vsInfo;

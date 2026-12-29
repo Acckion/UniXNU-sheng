@@ -59,6 +59,17 @@ class DisplayTrial(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.select(commands, ui="mount", fixed=True)
 
+    def test_texture_profile_preserves_coordinates(self):
+        keys = "build-tag=dual-r25 vsync=120 vsync-fixed=0 dpu-vblank=1 dpu-scanout=2 dpu-layers=2".split()
+        observed = r.select(keys, ui='textures')
+        self.assertEqual(r.profile(observed), 'dual-t25')
+        self.assertEqual(r.MOUNTED, (r.MOUNT, r.TEXTURES))
+        self.assertEqual(observed[1:], r.select(keys, ui='mount')[1:])
+        self.assertNotIn(r.RENDER, r.MOUNTED)
+        self.assertNotIn(r.OBSERVE, r.MOUNTED)
+        with self.assertRaises(ValueError):
+            r.select(keys, ui='textures', fixed=True)
+
     def test_panel_and_legacy_coordinate_model(self):
         # Older UI rotations 0, 90, 180, 270 are now 270, 0, 90, 180.
         # The raw axis orientation never changes.

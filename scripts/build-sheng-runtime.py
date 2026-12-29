@@ -241,6 +241,9 @@ def metal_sources(tree, work):
     ui = os.environ.get("SHENG_R25_UI", "0")
     if ui not in ("0", "1"):
         raise ValueError("SHENG_R25_UI must be 0 or 1")
+    rotation = os.environ.get("SHENG_R25_TEXTURES", "0")
+    if rotation not in ("0", "1") or (rotation == "1" and ui != "1"):
+        raise ValueError("the texture observer requires the UI variant")
     if ui == "1":
         # Optional, offline geometry instrumentation. Keep the performance
         # build byte-for-byte free of UIKit sampling and backdrop switches.
@@ -253,6 +256,14 @@ def metal_sources(tree, work):
         if hashlib.sha256(plugin.read_bytes()).hexdigest() != \
                 "1b6259c9801e0b65d46a903179ad98f40da313b513ecd319f18323e8aad76173":
             raise ValueError("different UI measurement code")
+        patches.append(current)
+    if rotation == "1":
+        current = HERE.parent / "patches/tablet-gpu/sheng-rotation-g3.patch"
+        if hashlib.sha256(current.read_bytes()).hexdigest() != "e2ea65c0a437dd6e237447d801104225be2f8c4192740b51d9f0d1914f17acb4":
+            raise ValueError("unexpected patch " + current.name)
+        apply_checked(current)
+        if hashlib.sha256(plugin.read_bytes()).hexdigest() != "6ad22dc1559b40844e01e174a1f34220d2f519a1d82f89f48182c5b1b2be4b45":
+            raise ValueError("different rotated texture observation code")
         patches.append(current)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()

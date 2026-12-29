@@ -16,6 +16,10 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "rotpath": ("nmv2-sheng-rotpath-v1", "n target0 target1 target3 tGpu tShadow tPlain tLogical tPhysical tCrop fetch dirty barrier blit src0 src1 src3 anonymous cs0 cs1 cs3 csWrite csCap"),
+    "rotpack": ("nmv2-sheng-rotpack-v1", "n vertex shared unknown write read view gpu shadow plain cold reversed covered copied physVA checked badVA badPitch badWH logical physical hwWH"),
+    "rotsample": ("nmv2-sheng-rotsample-v1", "n same alias surface offPort offLand offPart absent slot0 one norm texel mixed none coord fb capture blur glass copy layer other"),
+    "rotflow": ("nmv2-sheng-rotflow-v1", "n input fullP fullL halfP halfL downP downL targetIO inputIO inputFx inPost sameFetch toSide sideNorm sideCoord sideFx sideFb fp16 bgra"),
     "screen": ("nmv2-sheng-screen-v1", "n pw ph fw fh cw ch sw sh ww wh ori locked scale100 "
                "native100 maxfps low thermal"),
     "blur": ("nmv2-sheng-blur-v1", "n policy rt rt3 frag fr3 cs cap rd fb g1 g3 sh other match"),

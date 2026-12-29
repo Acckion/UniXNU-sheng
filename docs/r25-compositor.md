@@ -38,13 +38,15 @@ observation measures GPU execution time.
 | R25U | `--ui-review=observe` | variable | scene sizes and backdrop counters |
 | R25B | `--ui-review=render` | variable | request the render path for backdrop capture |
 | R25G | `--ui-review=mount --mount-tree PATH` | variable | portrait display coordinates with the R25U runtime |
+| R25T | `--ui-review=textures --mount-tree PATH` | variable | R25G with numeric texture observations |
 
-The last three profiles need the runtime built with `SHENG_R25_UI=1`.
+The last four profiles need the runtime built with `SHENG_R25_UI=1`.
+R25T also requires `SHENG_R25_TEXTURES=1`.
 Only R25B requests the alternative CA option. Its diagnostic flag reports
 whether the option was confirmed. Check active texture reads before using it.
 These profiles record no images, window text or user input content.
 
-All five profiles publish the J820AP built-in display capability
+All six profiles publish the J820AP built-in display capability
 `/arm-io/disp0/supports-apt` as one little-endian 32-bit word set to 1.
 The ordinary display driver still owns scanout. The variable profiles
 allow the client to choose a longer frame interval. There is no change
@@ -98,7 +100,8 @@ separately. Leave the GOP, touch transform and panel timing unchanged.
 All seven captured Home samples reported native bounds of 2032 by 3048
 pixels, a fixed reference of 1016 by 1524 points and a 1524 by 1016
 landscape window with orientation 4. The operator confirmed the visible
-layout correction. Portrait backdrop alignment remains untested on R25G.
+layout correction. A later portrait check still showed a landscape
+backdrop. See [R25T observations](r25-portrait.md).
 The active interval from submission 1792 to 6144 skipped 1394 viewport
 and 3351 scissor setups. This measures command bytes only.
 

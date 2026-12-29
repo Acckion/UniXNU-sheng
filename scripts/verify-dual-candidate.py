@@ -449,7 +449,7 @@ def verify_r24(a, meta, work, new, actual):
             'unexpected R24 control')
     compare_r22(previous, meta, pacing=True)
     tag = refresh.profile(meta['kernel_args'].split())
-    mounted = tag == refresh.MOUNT
+    mounted = tag in refresh.MOUNTED
     changes = pack['compare'](old, new, meta['tablet_model'], apt=True, mounted=mounted)['changed_properties']
     expected = ['disp0/supports-apt', 'random-seed']
     if mounted:
@@ -472,12 +472,16 @@ def verify_r24(a, meta, work, new, actual):
                    b'NATIVE_METAL_SHENG_TILE_TRIAL'):
         require(marker not in left and right.count(marker) == 1, 'wrong R25 compositor')
     ui_probe = tag in refresh.UI.values()
+    for marker in refresh.ROTATION_MARKERS:
+        require(marker not in left and right.count(marker) == int(tag == refresh.TEXTURES),
+                'wrong rotated texture telemetry')
     for marker in (b'nmv2-sheng-screen-v1 ', b'nmv2-sheng-blur-v1 ', b'CA_DISABLE_BACKDROP_COMPUTE',
                    b'build-tag=dual-b25'):
         require(marker not in left and right.count(marker) == int(ui_probe), 'wrong UI variant')
     return previous, old, files, dict(image=receipt['file_sha256'], **metal, kernel_equal=True, tag=tag,
         vsync_fixed=refresh.MODES[tag], vsync_hz=120, supports_apt=1, changed_properties=changes,
-        ui_probe=ui_probe, request_backdrop_render=tag == refresh.RENDER,
+        ui_probe=ui_probe, texture_probe=tag == refresh.TEXTURES,
+        request_backdrop_render=tag == refresh.RENDER,
         telemetry='nmv2-sheng-compose-v1', performance='needs-device')
 
 
@@ -1049,7 +1053,7 @@ def main():
         require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
         comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=16, memory=True,
                                      apt=bool(a.reference_r24), mounted=bool(a.reference_r24) and
-                                     refresh.profile(meta['kernel_args'].split()) == refresh.MOUNT)
+                                     refresh.profile(meta['kernel_args'].split()) in refresh.MOUNTED)
         require(comparison == meta['adt_comparison'], 'different ADT')
         require(all(k in actual[payload.KERNEL] for k in (b'dot-pitch\0', b'dot-pitch-float\0',
                     b'display-boot-rotation\0', b'display-default-color\0')), 'missing tablet panel metadata')
