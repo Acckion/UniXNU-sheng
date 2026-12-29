@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Observe display capability and numeric R25U/R25B events. USB read-only, one boot."""
+"""Observe display capability and numeric R25U, R25B or R25G events over USB."""
 import argparse
 import asyncio
 import json
@@ -15,6 +15,7 @@ import sheng_perf as perf
 import sheng_refresh as refresh
 
 PANEL = ("supports-apt",)
+MOUNT = ("display-rotation", "display-scale", "surface-type")
 CHOSEN = ("display-rotation", "display-boot-rotation", "display-scale", "dot-pitch", "dot-pitch-float")
 GESTALT = ("SupportsPerseus", "MainScreenScale", "MainScreenWidth", "MainScreenHeight")
 SOURCES = {"backboardd": ("blur", "compose"), "SpringBoard": ("screen",), "Preferences": ("screen",)}
@@ -65,7 +66,7 @@ def release(chosen):
 async def capabilities(phone):
     from pymobiledevice3.services.diagnostics import DiagnosticsService
     result = {"source_status": {}}
-    for name, keys in (("disp0", PANEL), ("chosen", CHOSEN), ("gestalt", GESTALT)):
+    for name, keys in (("disp0", PANEL), ("display0", MOUNT), ("chosen", CHOSEN), ("gestalt", GESTALT)):
         status = "read"
         try:
             async with asyncio.timeout(6):
@@ -138,7 +139,7 @@ async def capture(folder, seconds, probe_only):
             print(json.dumps(result, sort_keys=True), file=stream)
         if probe_only:
             return result
-        if result["release_if_reported"] not in ("R25U", "R25B", None):
+        if result["release_if_reported"] not in ("R25U", "R25B", "R25G", None):
             raise ValueError("UI plugin missing")
         async with asyncio.timeout(12):
             async with OsTraceService(phone) as catalog:

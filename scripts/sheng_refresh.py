@@ -14,9 +14,10 @@ ADAPTIVE = 'dual-r25'
 FIXED = 'dual-f25'
 OBSERVE = 'dual-u25'
 RENDER = 'dual-b25'
-UI = {'observe': OBSERVE, 'render': RENDER}
-MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0}
-RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER}
+MOUNT = 'dual-g25'
+UI = {'observe': OBSERVE, 'render': RENDER, 'mount': MOUNT}
+MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0, MOUNT: 0}
+RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER, 'R25G': MOUNT}
 
 
 def check(ok, message):

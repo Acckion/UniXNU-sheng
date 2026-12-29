@@ -37,13 +37,14 @@ observation measures GPU execution time.
 | R25F | `--fixed-refresh` | fixed 120 | same graphics bundle as R25 |
 | R25U | `--ui-review=observe` | variable | scene sizes and backdrop counters |
 | R25B | `--ui-review=render` | variable | request the render path for backdrop capture |
+| R25G | `--ui-review=mount --mount-tree PATH` | variable | portrait display coordinates with the R25U runtime |
 
-The last two profiles need the runtime built with `SHENG_R25_UI=1`.
+The last three profiles need the runtime built with `SHENG_R25_UI=1`.
 Only R25B requests the alternative CA option. Its diagnostic flag reports
 whether the option was confirmed. Check active texture reads before using it.
-Neither profile records images, window text or user input content.
+These profiles record no images, window text or user input content.
 
-All four profiles publish the J820AP built-in display capability
+All five profiles publish the J820AP built-in display capability
 `/arm-io/disp0/supports-apt` as one little-endian 32-bit word set to 1.
 The ordinary display driver still owns scanout. The variable profiles
 allow the client to choose a longer frame interval. There is no change
@@ -82,3 +83,64 @@ issues. During the portrait Today view, submissions 4352 through 4864
 added 2,203 rotated fragment bindings and zero additional recognized
 compute captures. Recheck the physical mount and fragment sources before
 changing backdrop computation or the panel timing.
+
+## Display orientation on R25G
+
+Use the decoded stock 24A446 J820AP tree as the mount input. Only the
+two checked display resource names are read. The panel described by
+`/product/display0` has a native rotation of 90 degrees, scale 2 and four
+33-point corner radii. The chosen boot rotation is 270 degrees. Together
+these keep the hardware startup transform at zero. The system reported
+boot rotation 270, display rotation 0 and scale 2 on USB. The direct
+display0 query returned no scalar fields. The packaged tree was checked
+separately. Leave the GOP, touch transform and panel timing unchanged.
+
+All seven captured Home samples reported native bounds of 2032 by 3048
+pixels, a fixed reference of 1016 by 1524 points and a 1524 by 1016
+landscape window with orientation 4. The operator confirmed the visible
+layout correction. Portrait backdrop alignment remains untested on R25G.
+The active interval from submission 1792 to 6144 skipped 1394 viewport
+and 3351 scissor setups. This measures command bytes only.
+
+## Cadence on the second R25U boot
+
+| Scene | Slots | Seconds | Latches per second | P99 ms | Gaps near 8.33 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Home | 307–315 | 16.450 | 66.38 | 58.381 | 417 of 1092 |
+| Settings | 395–400 | 11.509 | 44.23 | 33.401 | 1 of 509 |
+| Home with Limit Frame Rate selected | 432–439 | 13.425 | 68.97 | 58.334 | 414 of 926 |
+
+These are the recent-touch intervals. The operator restored the original
+setting. No 60 fps cap is evident at this measurement point. The UI reports
+a maximum of 120 Hz. Neither a sustained 120 fps nor variable panel timing
+has been demonstrated. R25G lacks a comparable paging run.
+
+## R25G stability hold
+
+The operator reported a freeze while trying to edit the lock screen and
+manually restarted to Fastboot. The installed RF01B boot had already
+replaced the log header and six slots. Its boot image remained intact.
+Only a single boot of R25G was requested. The exact test image SHA-256 is
+`ae4ad1651c526c33c09cc09333750c07a2ef6c19f9fbd622ba26ac83ab780200`.
+
+Run `python3 scripts/sheng_ui_tail.py R25G USB.jsonl WINDOW.gz` on saved
+files. The reader requires two consecutive exact USB matches and a
+continuous event timeline. It only reports numeric observations. Here
+235 overlapping records matched. Slots 238 and 241 fill the two USB gaps.
+The combined 239 samples span 480.126 seconds and end at logger second 488.
+The state of the old commit header and events beyond that point are unknown.
+
+From second 484 to 488 all eight CPUs were at least 99.99 percent busy.
+The Mercury poster extension's GPU open count rose from 1 to 5 with
+zero refusals. Live GPU page tables rose from 13 to 22 and system graphics
+buffers from 283 to 558 MiB. Imported buffers can overlap these allocations.
+Free pages dropped to 40.7 MiB while estimated available memory was still
+4539.9 MiB. Recorded VM pressure and free-page waiter counts were zero.
+This is evidence of an allocation burst. It does not prove exhaustion.
+
+During these two intervals 188 GPU jobs completed and the display latched
+72 more frames. The last inner wait timeout referenced fence 8668. A later
+completion recorded fence 8704. UFS timeouts stayed at five. There was no
+recorded panic, GPU hang, GPU fault or watchdog failure. Preserve the mount
+change for further testing. Compare idle lock, editor entry and exit with
+the same wallpaper before altering allocation or thermal policy.

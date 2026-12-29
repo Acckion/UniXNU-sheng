@@ -13,6 +13,7 @@ import sys
 import sheng_data_volume
 import sheng_ui_policy
 import sheng_refresh as refresh
+import sheng_display_mount as mount
 import sheng_ipad_features as features
 import tempfile
 import time
@@ -125,7 +126,7 @@ def check_memory(tree):
     return {(("device-tree", "chosen"), key) for key in expected}
 
 
-def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False, apt=False):
+def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False, apt=False, mounted=False):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -137,6 +138,10 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     if apt:
         refresh.check_display(before, after)
         extra.add(refresh.DISPLAY)
+    if mounted:
+        check(apt and tablet_model == TABLET_MODEL, "unexpected display profile")
+        mount.verify(before, after)
+        extra.add(mount.PANEL)
     check(set(after) == set(before) | {audio} | extra, "board node set changed")
     check(after[audio] == {"name": b"audio\0", "acoustic-id": struct.pack("<I", 2029)},
           "missing or unexpected J820AP audio properties")
@@ -145,6 +150,8 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     allowed = {(("device-tree", "chosen"), "random-seed"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
+    if mounted:
+        allowed.add((mount.CHOSEN, mount.BOOT_KEY))
     if memory:
         allowed.update(check_memory(after))
     if tablet_model is not None:
@@ -162,6 +169,8 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     changes = sorted([k for _, k in delta] + ([] if audio in before else ["acoustic-id"]))
     if apt:
         changes = sorted(changes + ["disp0/" + refresh.APT])
+    if mounted:
+        changes = sorted(changes + ["product/display0"])
     if ipad_features and features.MAPS not in before:
         changes = sorted(changes + ["maps/adaptive-ui"])
     return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
@@ -185,7 +194,8 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True, apt=True)
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True,
+                      apt=True, mounted=refresh.profile(bootargs.split()) == refresh.MOUNT)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -266,6 +276,9 @@ def build(args):
     service_checks["check_kernel"](kernel.read_bytes(), expected)
     sheng_ui_policy.state_tag(kernel.read_bytes())  # retain the passive governor
     tag = refresh.profile(expected)
+    check((args.mount_tree is not None) == (tag == refresh.MOUNT), "supply --mount-tree only for the mount trial")
+    if tag == refresh.MOUNT:
+        mount.configure(ctx.board["adt"], args.mount_tree)
     check({"build-tag=" + tag, "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
@@ -319,7 +332,8 @@ def main():
     p.add_argument("--early-log", action="store_true", help="With --boot-log, trade audio rows for root startup checkpoints")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--fixed-refresh", action="store_true", help="R25F control, report only 120 Hz")
-    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U geometry or R25B backdrop comparison")
+    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U, R25B or R25G display comparison")
+    p.add_argument("--mount-tree", type=Path, help="stock J820AP tree JSON for display resource names only")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
           and not args.out.exists(), "use a fresh private output outside the device repo")

@@ -449,8 +449,12 @@ def verify_r24(a, meta, work, new, actual):
             'unexpected R24 control')
     compare_r22(previous, meta, pacing=True)
     tag = refresh.profile(meta['kernel_args'].split())
-    changes = pack['compare'](old, new, meta['tablet_model'], apt=True)['changed_properties']
-    require(changes == ['disp0/supports-apt', 'random-seed'], 'unexpected R25 display properties')
+    mounted = tag == refresh.MOUNT
+    changes = pack['compare'](old, new, meta['tablet_model'], apt=True, mounted=mounted)['changed_properties']
+    expected = ['disp0/supports-apt', 'random-seed']
+    if mounted:
+        expected += ['display-boot-rotation', 'product/display0']
+    require(changes == sorted(expected), 'unexpected R25 display properties')
     addon = payload.KERNEL + '.gpuaddon'
     files = {}
     for key in (payload.KERNEL, addon):
@@ -1044,7 +1048,8 @@ def main():
         new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
         require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
         comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=16, memory=True,
-                                     apt=bool(a.reference_r24))
+                                     apt=bool(a.reference_r24), mounted=bool(a.reference_r24) and
+                                     refresh.profile(meta['kernel_args'].split()) == refresh.MOUNT)
         require(comparison == meta['adt_comparison'], 'different ADT')
         require(all(k in actual[payload.KERNEL] for k in (b'dot-pitch\0', b'dot-pitch-float\0',
                     b'display-boot-rotation\0', b'display-default-color\0')), 'missing tablet panel metadata')

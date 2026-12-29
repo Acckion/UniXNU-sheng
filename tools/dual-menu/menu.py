@@ -192,7 +192,8 @@ def inputs(tool, args, work):
     extended = tags[0] in ("build-tag=dual-r18", "build-tag=dual-r19", "build-tag=dual-r20", "build-tag=dual-r22",
                            "build-tag=dual-c22", "build-tag=dual-r23", "build-tag=dual-p23",
                            "build-tag=dual-s23", "build-tag=dual-d23", "build-tag=dual-r24",
-                           "build-tag=dual-r25", "build-tag=dual-f25", "build-tag=dual-u25", "build-tag=dual-b25")
+                           "build-tag=dual-r25", "build-tag=dual-f25", "build-tag=dual-u25", "build-tag=dual-b25",
+                           "build-tag=dual-g25")
     require((sha(uefi) == UEFI_16G) == extended, "payload and RAM SKU differ")
     if extended:
         require([v for v in args_xnu if v.startswith("window-auto=")] == ["window-auto=0"],
