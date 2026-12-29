@@ -25,7 +25,7 @@ def main():
     for name in ("status", "tree", "os-root", "ipsw-cache", "seed", "out"):
         ap.add_argument("--" + name, type=Path, required=True)
     ap.add_argument("--hardware-runtime", nargs=2, type=Path, metavar=("RUNTIME", "CHECK"),
-                    help="reuse only the verified display plugin and Wi-Fi program from the control build")
+                    help="reuse only the verified Wi-Fi program, always rebuild the Metal plugin")
     args = ap.parse_args()
     os.umask(0o077)
     tree = args.tree.resolve(strict=True)

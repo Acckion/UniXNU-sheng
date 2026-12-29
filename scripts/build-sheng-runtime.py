@@ -88,6 +88,22 @@ def metal_sources(tree, work):
     if hashlib.sha256(implementation.read_bytes()).hexdigest() != \
             "65090eff346419b79f8395e2dd25ddb225aff90117904b59d28ea959e1c33642":
         raise ValueError("unexpected A740 private texture implementation")
+    # This only changes temporary columns passed to synchronous retirement.
+    # The Rust eligibility, fence and generation checks are untouched.
+    scratch = HERE / "tablet-graphics/ShengRetireScratch.h"
+    retire = HERE.parent / "patches/tablet-gpu/a740-retire-scratch.patch"
+    if (hashlib.sha256(scratch.read_bytes()).hexdigest() !=
+            "0aa20f0ab34867c1a9b6f73fb1644f8fab7e66517152211200ae4ee2cfaeaa76" or
+            hashlib.sha256(retire.read_bytes()).hexdigest() !=
+            "5e9f89eaf81da563f6ec2755eec8a1311948c64ce1e92c6b71658bbd194c2dbd"):
+        raise ValueError("unreviewed batch retirement change")
+    apply_checked(retire)
+    with (implementation.parent / scratch.name).open("xb") as out:
+        out.write(scratch.read_bytes())
+    if hashlib.sha256(implementation.read_bytes()).hexdigest() != \
+            "00124768fa6a3086fac09ce4b86813bd004cfb6afec4928c71695585c7726279":
+        raise ValueError("unexpected retirement implementation")
+    patches.extend((scratch, retire))
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

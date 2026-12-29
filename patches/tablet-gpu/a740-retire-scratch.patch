@@ -1,0 +1,38 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -154,4 +154,5 @@
+ #include <utility>
+ #include <vector>
++#include "ShengRetireScratch.h"
+ 
+ #define NM_V2_INLINE_FORMAT_HELPERS 1
+@@ -5604,9 +5605,9 @@
+     std::vector<NmV2ResourceInfo> toDestroy;
+     const size_t nBatch = batch.size();
+-    std::vector<uint64_t> bIds(nBatch);
+-    std::vector<uint32_t> bGens(nBatch);
+-    std::vector<uint16_t> bKinds(nBatch);
+-    std::vector<uint16_t> bFlags(nBatch);
+-    std::vector<uint32_t> bReuse(nBatch, 0u);
++    ShengRetireColumn<uint64_t> bIds(nBatch);
++    ShengRetireColumn<uint32_t> bGens(nBatch);
++    ShengRetireColumn<uint16_t> bKinds(nBatch);
++    ShengRetireColumn<uint16_t> bFlags(nBatch);
++    ShengRetireColumn<uint32_t> bReuse(nBatch, 0u);
+     for (size_t i = 0; i < nBatch; ++i) {
+         bIds[i] = batch[i].first.token_id;
+@@ -7437,9 +7438,9 @@
+     ready.reserve(batch.size());
+     const size_t nOwned = batch.size();
+-    std::vector<uint64_t> oIds(nOwned);
+-    std::vector<uint32_t> oGens(nOwned);
+-    std::vector<uint16_t> oKinds(nOwned);
+-    std::vector<uint16_t> oFlags(nOwned);
+-    std::vector<uint32_t> oReuse(nOwned, 0u);
++    ShengRetireColumn<uint64_t> oIds(nOwned);
++    ShengRetireColumn<uint32_t> oGens(nOwned);
++    ShengRetireColumn<uint16_t> oKinds(nOwned);
++    ShengRetireColumn<uint16_t> oFlags(nOwned);
++    ShengRetireColumn<uint32_t> oReuse(nOwned, 0u);
+     for (size_t i = 0; i < nOwned; ++i) {
+         oIds[i] = batch[i].res.token_id;

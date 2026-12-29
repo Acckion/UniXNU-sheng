@@ -39,6 +39,7 @@ def main():
         ('tests/tablet-audio/replay.py', a.tree),
         ('tests/dual/test_release.py',),
         ('tests/dual/test_perf.py',),
+        ('tests/dual/test_retire_scratch.py',),
         ('tests/dual/test_startup.py',),
         ('tests/dual/test_service_sample.py',),
         ('scripts/check-sheng-dual-ufs.py', '--sanitize'),

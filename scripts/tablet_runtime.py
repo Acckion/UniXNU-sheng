@@ -105,8 +105,8 @@ def install(core, tree, settings, work, plugin, os_root=None):
     control = settings.get("hardware_runtime")
     if control:
         # The caller verified the control archive and original IPSW modules.
-        # Bind this pass to those bytes. Only the GPU bundle and Wi-Fi tool
-        # are reused. The normal builder signs and checks the new self-check.
+        # Reuse the Wi-Fi program only. The graphics plugin must always be
+        # built from the tablet sources and checked by the normal signing pass.
         import sheng_addon
         base = Path(control["root"]).resolve(strict=True)
         paths = json.loads((base / "generated.json").read_text())
@@ -116,23 +116,10 @@ def install(core, tree, settings, work, plugin, os_root=None):
         check(hashlib.sha256(raw).hexdigest() == control["sha256"], "hardware control drift")
         entries = sheng_addon.read(raw)
         report["hardware_runtime_sha256"] = control["sha256"]
-        report["graphics"] = json.loads((base / "tablet-runtime.json").read_text())["graphics"]
 
     def native(target, pagesize=None):
         check(target == "ios27" and pagesize == 16384 and len(mounted) == 1, "unexpected plugin request")
         report["display"] = display(mounted[0], Path(endpoint), display_dir)
-        if control:
-            plugin_dir = work / "hardware"
-            for name, (mode, data) in entries.items():
-                if name.startswith("addons/NativeAdrenoMetal.bundle/"):
-                    file = plugin_dir / name.removeprefix("addons/")
-                    check(file.resolve().is_relative_to(plugin_dir.resolve()), "bundle path")
-                    file.parent.mkdir(parents=True, exist_ok=True)
-                    file.write_bytes(data)
-                    file.chmod(mode)
-            subprocess.run(["codesign", "--verify", "--strict",
-                            plugin_dir / "NativeAdrenoMetal.bundle"], check=True)
-            return plugin_dir
         result = plugin(tree, mounted[0], work / "plugin")
         report["graphics"] = json.loads((work / "plugin/sources.json").read_text())
         return result
