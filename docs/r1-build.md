@@ -18,6 +18,8 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | PREVIOUS | The same tablet's prior private EFI Payloads folder with kernel.macho.adt, kernel.macho.vroot and scratch-data.img. The sparse seed describes 215 GiB. |
 | SHENG_B1_ENDPOINT | The matching display-only backboardd endpoint from the previous sheng build. The code verifies its digest. Never supply an account library. |
 | KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the pinned local v0 intermediate. Supply the R18A 16 GiB sheng FD separately. Preserve the existing AS1 boot backup separately. Set LEGACY_BOOT to the older v0 donor for the firmware replacement test. |
+| R10_RUNTIME, R10_RUNTIME_CHECK | The local R10 runtime and its verified receipt provide the Wi-Fi control. R19 always rebuilds the Metal plug-in. |
+| R18A_MENU, R18A_PAYLOAD, R18A_RECEIPT | Matching 192 MiB R18A image, its separate FAT and host verification receipt. Keep the original payload report beside each reference FAT. |
 | R17_MENU, R17_PAYLOAD, R16_MENU, R16_PAYLOAD, R15_MENU, R15_PAYLOAD | Complete earlier menus and their original verified FAT payloads. R14 is an optional additional control. |
 | OUT | A fresh private directory for reports and images. Use a volume with enough space for the kernel build, intermediate graphics compiler and local verification. |
 
@@ -40,7 +42,7 @@ set -eu
 umask 077
 mkdir "$OUT"
 export PYTHONDONTWRITEBYTECODE=1 SHENG_RAM_GB=16 UNIXNU_PAGE_SIZE=16384
-export UNIXNU_GPU_BACKEND=native SHENG_NATIVE_METAL_SOURCE="$M" SHENG_B1_ENDPOINT
+export UNIXNU_GPU_BACKEND=native SHENG_NATIVE_METAL_SOURCE="$M" SHENG_B1_ENDPOINT UNIXNU_IOS_AIR_CACHE=1
 export NATIVE_METAL_DIR="$U/drivers/NativeMetal" UNIXNU_NATIVEMETAL_DIR="$U/drivers/NativeMetal"
 export XNU_EXTRA_CFLAGS="-Os -Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding"
 cd "$U"
@@ -53,7 +55,8 @@ cd "$D"
 python3 scripts/verify-sheng-prelink.py --unixnu "$U" --device "$D" --kernelcache "$KC" --out "$OUT/prelink.json"
 python3 scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" --status "$OUT/status.json" --tree "$T"
 python3 scripts/build-mounted-runtime.py --tree "$T" --status "$OUT/status.json" --os-root "$OS_ROOT" \
-  --ipsw-cache "$CACHE" --seed "$PREVIOUS/scratch-data.img" --out "$OUT/runtime"
+  --ipsw-cache "$CACHE" --seed "$PREVIOUS/scratch-data.img" \
+  --hardware-runtime "$R10_RUNTIME" "$R10_RUNTIME_CHECK" --out "$OUT/runtime"
 python3 scripts/verify-sheng-runtime.py --runtime "$OUT/runtime" --tree "$T" --ipsw-cache "$CACHE" \
   --seed "$PREVIOUS/scratch-data.img" --out "$OUT/runtime-check.json"
 ```
@@ -73,7 +76,8 @@ python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
 python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
   --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --tree "$T" \
   --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
-  --previous "$PREVIOUS" --reference-r17 "$R17_MENU" "$R17_PAYLOAD" \
+  --previous "$PREVIOUS" --reference-r18a "$R18A_MENU" "$R18A_PAYLOAD" "$R18A_RECEIPT" \
+  --reference-r17 "$R17_MENU" "$R17_PAYLOAD" \
   --reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
   --reference-r15 "$R15_MENU" "$R15_PAYLOAD" --out "$OUT/receipt.json"
 python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
@@ -333,7 +337,7 @@ is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
 For the optional historical comparison, pass all of the following controls.
-For R18A supply the R17 release, R16 panel release and R15 control. Earlier pairs extend the historical comparison.
+For R19 supply the R18A, R17, R16 and R15 controls. Earlier pairs extend the historical comparison.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -349,12 +353,15 @@ For R18A supply the R17 release, R16 panel release and R15 control. Earlier pair
 --reference-r14 "$R14_MENU" "$R14_PAYLOAD" \
 --reference-r15 "$R15_MENU" "$R15_PAYLOAD" \
 --reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
---reference-r17 "$R17_MENU" "$R17_PAYLOAD"
+--reference-r17 "$R17_MENU" "$R17_PAYLOAD" \
+--reference-r18a "$R18A_MENU" "$R18A_PAYLOAD" "$R18A_RECEIPT"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
 All 68 entries must match across R10, R11, R12, R13, R14, R15, R16, R17 and R18A.
+The [R19 comparison](r19-monitoring.md) requires exactly three changes from R18A in the Metal bundle.
+Check the signed program, its build record and signature resources. Keep the other 65 files byte-identical.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
 audio and USB paths. Keep the verified R13 readback locally for recovery.
@@ -690,7 +697,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R18A recipe uses the dual-r18 build tag and window-auto=0. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R19 recipe uses the dual-r19 build tag and window-auto=0. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

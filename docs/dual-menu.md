@@ -1,12 +1,12 @@
 # Dual boot on sheng
 
-The menu has two entries, **Android** (HyperOS) and **iPadOS 27**. R9I waits five seconds and starts iPadOS 27. Press Volume Up to select Android. A short press of Power confirms the selection. A volume key cancels the timer. The menu uses a solid dark background, physical keys and no saved last-boot preference.
+The menu has two entries, **Android** (HyperOS) and **iPadOS 27**. The R9I through R19 profiles wait five seconds and starts iPadOS 27. Press Volume Up to select Android. A short press of Power confirms the selection. A volume key cancels the timer. The menu uses a solid dark background, physical keys and no saved last-boot preference.
 
 This is an offline host tool for the existing 1 TB sheng layout with a dedicated 256 GiB `darwin` partition. It never communicates with a tablet or changes partitions. Keep every device image, backup, payload report and output outside the source checkout. The tested layout has a 192 MiB `boot_b` partition. Check the device layout and keep an independent recovery backup before considering deployment. An Android update can change the required base image.
 
-## R18A menu inputs
+## R18A and R19 menu inputs
 
-[The R18A profile](r18-monitoring.md) pairs a reviewed 16 GiB FD with a 10 GiB XNU handoff. Both build and verify must use the same FD and the fresh R18A FAT. The v0 donor supplies only its shim and appended DTB when an FD is passed. The menu refuses a cross-profile loader, an ambiguous automatic window, or a different handoff. Select the complete historical menu when rolling back. Keep the old and new loaders separate.
+[The R18A profile](r18-monitoring.md) pairs a reviewed 16 GiB FD with a 10 GiB XNU handoff. Both build and verify must use the same FD and the release's own FAT. [R19](r19-monitoring.md) keeps the same loader and requires its own kernel and matching signed Metal plug-in. The v0 donor supplies only its shim and appended DTB when an FD is passed. The menu refuses a cross-profile loader, an ambiguous automatic window, or a different handoff. Select the complete historical menu when rolling back. Keep the old and new loaders separate.
 
 ## Timeout and rollback
 

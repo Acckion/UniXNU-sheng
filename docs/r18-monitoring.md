@@ -64,3 +64,13 @@ On the revised image the owner unlocked the tablet, swiped between icon pages, l
 | Later scrolling, 195–207 | 1,135 | 24.117 s | 47.06 | 25.204 | 41.433 | 9 |
 
 The corresponding first-to-last contact rates were 59.34 and 47.72 FPS. Neither whole-slot interval recorded an 8 ms display-side GPU wait, a copy fallback or a GPU hang. Shorter runs and all phase statistics remain in the local report. Different warm-up and gestures prevent a claim of an FPS improvement over R17. The one-time boot does not change the installed menu or verify long-term stability.
+
+## Later lock-screen incident
+
+This update supersedes any inference of long-term stability from the first 19 minutes. The one-time boot did not replace R17 on slot B. The owner reported no deliberate restart before the lock-screen failure.
+
+* The earlier R18A USB trace covered slots 4–568. After a reboot the remaining 316 R18A slots covered 455–508 and 702–963. All 54 overlaps matched and both residual ranges carried the same board clock record. Slots 569–701 are missing from both sources. There is no previous header.
+* The last R18A record was about 2,001 seconds into that boot. In the preceding 2.017 seconds, 50 additional touch reports and 74 timed GPU jobs coincided with zero new validations, flips or latches. All eight interrupt counters moved and no GPU fault, hang or panic was visible in those samples. USB power had just returned. Free memory fell from 211.5 to 26.0 MiB, with about 1,592 MiB speculative. Free pages alone cannot establish memory exhaustion.
+* The newest committed header belongs to R17. Its 193 slots include 172 with the previous Image4 encryption failure. The first observation is slot 21, logger second 42, around 83 seconds after that boot began. Its first six frames match the previous R17 and first R18 incidents.
+
+The R17 panic explains the later unresponsive session. The earlier R18A reset remains unresolved. A retained panic, a unique power reset reason and a complete final log are all absent. Keep this distinction when evaluating [R19 telemetry](r19-monitoring.md).

@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md)
 
+**R19** is an offline [graphics and monitoring candidate](docs/r19-monitoring.md) for the 16 GiB model. It covers the upper internal scanout slots, caches a validated two-layer resource plan and reduces descriptor and Metal retirement allocations. The fixed 10 GiB handoff remains. Boot, lock-screen stability and frame time changes need device tests.
+
 **R18A** targets the 16 GiB sheng only. [Memory and telemetry](docs/r18-monitoring.md) covers the fixed 10 GiB window, 10,072.5 MiB in managed pages, USB and recovery diagnostics, and the unsupported platform request behind the observed panic. The outside table remains informational. R17's 200 ms GPU boost and the R16 panel profile are unchanged.
 
 **R17** extends the [GPU input boost](docs/r1-build.md#r17-gpu-input-window) from 100 to 200 ms for swipe and scroll animations. The R16 panel profile, clock ceiling and thermal limits stay in place. The host test measures governor decisions only.
