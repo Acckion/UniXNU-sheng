@@ -648,6 +648,9 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R7 against the installed two-layer R6')
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--query-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='verify a separate sheng query link against the original R20 runtime tree')
     a = p.parse_args()
     require(not a.out.exists() and not a.out.resolve().is_relative_to(BASE), 'use a new private report path')
     a.default_os = "ipados"
@@ -661,6 +664,17 @@ def main():
             and hashfile(vad) == 'fb4535df6bbb4ea362b2108d607ecd4c216f6bc7f59c012c9ebd47742361a375',
             'different J820AP tree or speaker tuning')
     kernel = a.tree.parent / 'kernel/kernel.macho'
+    native_path = a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
+    if a.query_trial:
+        control = hashfile(kernel)
+        kernel, native_path = a.query_trial
+        trial = json.loads(kernel.with_suffix('.json').read_text())
+        require(control == 'a97dfa94e0658599ae512d6bce421b48e3d1572a32498803acc66a4563cd2024'
+                and trial['inputs']['native_sha256'] == hashfile(native_path)
+                and trial['candidate_sha256'] == proof['candidate_sha256']
+                and trial['adreno_abi_sha256'] == proof['adreno_abi_sha256']
+                == hashfile(a.tree / 'drivers/Adreno740/NativeAdrenoABI.h')
+                and proof['candidate_sha256'] != control, 'foreign query trial or runtime baseline')
     require(proof['independent_prelink'] is True and proof['candidate_sha256'] ==
             meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
             and proof['map_sha256'] == hashfile(kernel.with_suffix('.map.json'))
@@ -878,8 +892,11 @@ def main():
                 and services['os_jobs_preserved'] is True, 'missing service checks')
         radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'verify-awdl-transport.py',
             '--board', BASE / 'board.toml', '--objects', a.tree / 'build/native-legacy-display/board',
-            '--kernel', a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped',
+            '--kernel', native_path,
             '--payload-report', a.report], text=True))
+    if a.query_trial:
+        require(hashfile(native_path) == trial['inputs']['native_sha256'] and hashfile(kernel) == proof['candidate_sha256'],
+                'trial input changed while checking')
     require(hashfile(a.image) == receipt['file_sha256'], 'image changed while checking')
     summary = dict(build='24A446', device='sheng', device_tested=False, release='host-candidate',
                    image=receipt, prelink=proof, storage=policy, board_comparison=comparison,

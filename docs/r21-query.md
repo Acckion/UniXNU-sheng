@@ -1,6 +1,6 @@
 # R21Q compositor capability experiment
 
-The installed test baseline is [R20](r20-performance.md) at `19b1eae`. R21Q is a separate host experiment. The regular kit build still emits the R20 driver.
+The test baseline is [R20](r20-performance.md) at `19b1eae`. R21Q ran once on a sheng tablet through the temporary boot menu. The regular kit build still emits the R20 driver.
 
 ## Observation
 
@@ -49,8 +49,24 @@ The fixture calls the actual user-client dispatcher over software peers. It chec
 
 The R20 trace source ID is `782da7f4ceb22747`. Trial ID is `8e994f4d1986c997`. The host link used an isolated copy of the completed archive, preserving the original bindings and late accelerator, with the 45 kit objects rebuilt. Replaying the original link matched the R20 native binary exactly. Recompiling the unmodified control in a new directory preserved every mapped section. Its link metadata varied with paths.
 
-The trial's two independent prelinks produced candidate SHA-256 `88db5a159d67782de40d097b16f5296c059379630177d8549cd4de5fd78aabc6`, 57 closure members, zero missing references and six carried stubs. The embedded user-client code calls the real DPU readiness hook, reads the board policy and sets the expected flag on the eligible path. The offline tool retains pending runtime qualification. There is no performance or boot result for R21Q.
+The trial's two independent prelinks produced candidate SHA-256 `88db5a159d67782de40d097b16f5296c059379630177d8549cd4de5fd78aabc6`, 57 closure members, zero missing references and six carried stubs. The embedded user-client code calls the real DPU readiness hook, reads the board policy and sets the expected flag on the eligible path. The offline tool retains pending runtime qualification.
 
-## Next device check
+## Device run on 29 December 2026
 
-Keep R20 as control. When the tablet returns for a separate test, first verify the trial trace ID, the DPUQ delta, positive slot hits, compressed flips and decoder errors. Check screenshots, rotation, wake, blanking and local flicker before comparing the same Home pages and Settings list. If DPUQ stays at zero, check producer eligibility, drawable reuse and the surface geometry before altering the rendering policy. If compression engages, compare paired runs with similar idle load, peak temperatures and throttle windows. Preserve both whole-run and steady-bracket tails.
+The tablet booted the experimental menu once via Fastboot. No boot partition was flashed. The menu kept Android and iPadOS entries and the dedicated darwin root policy. Booting can update the iPadOS runtime copy. The tablet reported 24A446, the 10 GiB memory window, about 10,072.5 MiB managed and a two-layer display. The operator confirmed normal touch, wallpaper, Home and Settings with no visible artifacts during the requested gestures.
+
+For this separate link, pass the original R20 tree plus `--query-trial PRELINKED NATIVE` to `scripts/verify-dual-candidate.py`. Keep the native binary, prelink map and receipt together. The verifier checks the R20 control digest, the trial input and output identities, and the common Adreno ABI. The native binary also feeds the transport cross-check. The first 320 bytes of the packed arm64e query matched the trial prelink and differed from the control. The recorded payload kernel digest was `22421736d0583c558611d46c131b5c7c922f3ef5c601c6432c33c57df38fe334`. The build retains the R20 boot argument profile. The USB capture did not independently expose the GPU trace ID.
+
+Across 285 contiguous samples in 573.37 s, the board reported 8,033 display latches, zero CPU copies and zero GPU hangs or faults. DPU mode 2 and decoder readiness were present in every sample. At logger second 42, before the first touch, the DPU surface lookup count increased by two. Neither lookup matched. No further lookup occurred, and no compressed flip or compressed pipe program was counted. This tests a capability advertisement. It provides no evidence of an active compressed display path. R20 remains the control.
+
+| Workload | R20 FPS | R21Q FPS | R21Q P95, ms | R21Q intervals over 50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Home | 58.95 | 55.82 | 25.50 | 10 of 1,221 |
+| Settings with about 78% efficiency CPU activity | 42.08 | 41.94 | 26.60 | 15 of 1,290 |
+| Settings, lower load, both trial runs pooled | 46.77 | 46.09 | 25.21 | 20 of 2,592 |
+
+The lower-load runs were 44.87 and 47.00 FPS. Divide their combined interval count by 56.243 seconds of active runs. The 258.318 ms tail is included. Gesture speeds and temperatures varied. The lower-load efficiency core averages differed between R20 and R21Q. No reliable performance gain follows from these samples.
+
+For all 45 intervals over 50 ms, the reconstructed delay from the previous latch to validation of the next frame accounted for at least 82% of the interval. That delay can include user pauses, application work, scheduling and composition. The maximum display-side GPU wait over the whole run was 1.375 ms. More evidence is needed to identify a single cause.
+
+Before considering a new policy, count producer eligibility and candidate rejection reasons ahead of DPU surface lookup. Keep the existing geometry, ownership and synchronization checks. Rotation, long sleep and screenshot capture need separate validation. This run cannot qualify compressed rendering.
