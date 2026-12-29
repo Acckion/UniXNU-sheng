@@ -255,7 +255,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r20", "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r22", "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

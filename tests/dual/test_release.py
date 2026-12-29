@@ -473,6 +473,31 @@ class ControlImage(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(old, new)
 
+    def test_r22_metal_only_contract(self):
+        api = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))
+        check, mod = api['compare_r22'], api['payload']
+        old = dict(kernel_args='epoch=7 build-tag=dual-r20 log=1',
+                   kernel_sha256='same', payload_kernel_sha256='equal', tablet_model='keep',
+                   firmware_files={p: 'old' for p in mod.FILES})
+        new = copy.deepcopy(old)
+        new['kernel_args'] = 'epoch=9 build-tag=dual-r22 log=1'
+        for key in (mod.CONFIG, mod.KERNEL + '.adt', mod.KERNEL + '.gpuaddon', mod.KERNEL + '.trustcache'):
+            new['firmware_files'][key] = 'updated'
+        check(old, new)
+        for key in mod.FILES:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][key] = ('old' if bad['firmware_files'][key] != 'old' else 'changed')
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check(old, bad)
+        for key in ('kernel_sha256', 'payload_kernel_sha256', 'tablet_model'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check(old, new | {key: 'wrong'})
+        for args in ('epoch=4 build-tag=dual-r20 log=1', 'epoch=9 build-tag=dual-r22 log=1 log=0',
+                     'epoch=x build-tag=dual-r22 log=1', 'epoch=9 build-tag=dual-r22 log=0',
+                     'epoch=9 build-tag=dual-r22 log=1 data-reset=1'):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                check(old, new | dict(kernel_args=args))
+
     def test_r20_encoder_reader_contract(self):
         check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['verify_perf_schema']
         source = (SCRIPTS.parent / 'package/ShengPerf.inc').read_text()

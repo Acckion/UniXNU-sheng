@@ -1,0 +1,142 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Base: https://github.com/UniXNU/NativeMetal/commit/19d7e705ad716b3659908a7bc2eb7536de0b65e0
+Apply after the sheng R20 retirement patch. License and disclaimer in LICENSE.
+Reuse slot storage for dirty regions. Preserve 64x32 alignment and the wide
+fallback, and log aggregate counts at the existing pass sample cadence.
+
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -154,6 +154,7 @@
+ #include <utility>
+ #include <vector>
+ #include "ShengRetireScratch.h"
++#include "ShengFetchRegions.h"
+ 
+ #define NM_V2_INLINE_FORMAT_HELPERS 1
+ #include "NativeMetalV2FFI.h"
+@@ -10535,6 +10536,15 @@
+     auto logPassEmitPeriodic = [self]() {
+         const uint32_t n = sPassEmitLogSubmits.fetch_add(1u, std::memory_order_relaxed) + 1u;
+         if (n == 16u || n == 64u || (n & 255u) == 0u) {
++            if (nm_v2_is_window_server_proc()) {
++                os_log(nm_v2_os_log(),
++                       "nmv2-sheng-region-v1 n=%{public}u ext=%{public}llu disjoint=%{public}llu later=%{public}llu full=%{public}llu",
++                       n,
++                       (unsigned long long)shengFetchStats.extended.load(std::memory_order_relaxed),
++                       (unsigned long long)shengFetchStats.disjoint.load(std::memory_order_relaxed),
++                       (unsigned long long)shengFetchStats.later.load(std::memory_order_relaxed),
++                       (unsigned long long)shengFetchStats.saturated.load(std::memory_order_relaxed));
++            }
+             NmPm4PassEmitStats ps{};
+             NmPm4FbGuardStats fb{};
+             nm_pm4_a740_get_pass_emit_stats(&ps);
+@@ -14285,6 +14295,7 @@
+     uint32_t useMemoEpoch;
+     NmV2DrawIndexedItem pendingIndexedDraws[64];
+     uint64_t pendingIndexedOffsets[64];
++    ShengFetchRegions fetchRegions;
+ 
+     void resetBindSlots() {
+         memset(viewports, 0, sizeof(viewports));
+@@ -14795,12 +14806,7 @@
+     BOOL _hasCustomPrimitiveRestartIndex;
+     uint32_t _primitiveRestartIndex;
+     BOOL _hasDrawnInPass;
+-    // Tile-aligned (64x32 px) dirty scissor tracker since the last FB-fetch barrier in this
+-    // render pass: allows eliding redundant intra-pass CCU_CLEAN_COLOR + WFI barriers when
+-    // consecutive WindowServer UI quads have strictly disjoint 64x32-aligned scissor rects.
+-    struct { uint32_t x0, y0, x1, y1; } _fbDirtyRects[16];
+-    uint32_t _fbDirtyRectCount;
+-    BOOL _fbDirtyFullRt;
++    // Dirty rectangles live in this encoder's exclusive render slots.
+     uint32_t _fbDirtyMask;
+     BOOL _ended;
+     // R14-2: Pending pure indexed draw metadata (storage lives on `_slots` for zero per-encoder bloat).
+@@ -34289,8 +34295,19 @@
+     enc->_hasCustomPrimitiveRestartIndex = NO;
+     enc->_primitiveRestartIndex = 0u;
+     enc->_hasDrawnInPass = NO;
+-    enc->_fbDirtyRectCount = 0u;
+-    enc->_fbDirtyFullRt = NO;
++    bool shengCompact = false;
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++    // Restrict the longer history to simple iOS A740 compositor passes.
++    if (rp.color_count == 1u && colorTextures[0] && !rp.has_depth_stencil &&
++        !depth0Tex && !stencil0Tex && !visBuf && !resolveMask && !ssResolveCount &&
++        renderArrayLen <= 1u && passApiSampleCount == 1u && rp.sample_count == 1u &&
++        derivedWidth && derivedHeight && derivedWidth <= 4096u && derivedHeight <= 4096u &&
++        !enc->_passOpenGLModeEnabled && nm_v2_is_window_server_proc()) {
++        const NMV2DeviceState *st = nm_v2_cb_device_state(self);
++        shengCompact = st && st->_devInfo.chip_id == NM_ADRENO740_CHIP_ID;
++    }
++#endif
++    enc->_slots->fetchRegions.begin(shengCompact);
+     enc->_fbDirtyMask = 0u;
+     enc->_ended = NO;
+     _diagLastRpW = rp.render_width;
+@@ -41882,23 +41899,11 @@
+             curDrawFullRt = NO;
+         }
+     }
+-    BOOL emittedFbBarrier = NO;
+-    if ((_pipeline->_fsFbFetchMask & _fbDirtyMask) != 0u && _hasDrawnInPass) {
+-        BOOL needFbBarrier = _fbDirtyFullRt || curDrawFullRt;
+-        if (!needFbBarrier) {
+-            for (uint32_t di = 0u; di < _fbDirtyRectCount; ++di) {
+-                const auto &dr = _fbDirtyRects[di];
+-                if (curAx0 < dr.x1 && dr.x0 < curAx1 && curAy0 < dr.y1 && dr.y0 < curAy1) {
+-                    needFbBarrier = YES;
+-                    break;
+-                }
+-            }
+-        }
+-        if (needFbBarrier) {
+-            bnd.flags |= NM_V2_DRAW_BUNDLE_FB_FETCH_BARRIER;
+-            emittedFbBarrier = YES;
+-        }
+-    }
++    auto &regions = _slots->fetchRegions;
++    const ShengFetchRegions::Rect rounded{curAx0, curAy0, curAx1, curAy1};
++    const bool readsDirty = (_pipeline->_fsFbFetchMask & _fbDirtyMask) != 0u && _hasDrawnInPass;
++    const bool emittedFbBarrier = readsDirty && regions.intersects(curDrawFullRt, rounded);
++    if (emittedFbBarrier) bnd.flags |= NM_V2_DRAW_BUNDLE_FB_FETCH_BARRIER;
+ 
+     if (drawTail && (drawTail->flags & (NM_V2_DRAW_BUNDLE_DRAW_DIRECT | NM_V2_DRAW_BUNDLE_DRAW_INDEXED))) {
+         bnd.flags |= (drawTail->flags & (NM_V2_DRAW_BUNDLE_DRAW_DIRECT | NM_V2_DRAW_BUNDLE_DRAW_INDEXED));
+@@ -41926,32 +41931,12 @@
+         }
+         _cmdBuf->_hasGpuCommands = YES;
+     }
+-    if (emittedFbBarrier) {
+-        _fbDirtyRectCount = 0u;
+-        _fbDirtyFullRt = NO;
+-        _fbDirtyMask = 0u;
+-    }
++    if (readsDirty) regions.fetched(emittedFbBarrier);
++    if (emittedFbBarrier) _fbDirtyMask = 0u;
+     const uint32_t curColorWriteMask = _pipeline->_fsColorWriteMask;
+     if (curColorWriteMask != 0u) {
+         _fbDirtyMask |= curColorWriteMask;
+-        if (curDrawFullRt) {
+-            _fbDirtyFullRt = YES;
+-            _fbDirtyRectCount = 0u;
+-        } else if (!_fbDirtyFullRt) {
+-            BOOL dup = (_fbDirtyRectCount > 0u &&
+-                        _fbDirtyRects[_fbDirtyRectCount - 1u].x0 == curAx0 &&
+-                        _fbDirtyRects[_fbDirtyRectCount - 1u].y0 == curAy0 &&
+-                        _fbDirtyRects[_fbDirtyRectCount - 1u].x1 == curAx1 &&
+-                        _fbDirtyRects[_fbDirtyRectCount - 1u].y1 == curAy1);
+-            if (!dup) {
+-                if (_fbDirtyRectCount < 16u) {
+-                    _fbDirtyRects[_fbDirtyRectCount++] = {curAx0, curAy0, curAx1, curAy1};
+-                } else {
+-                    _fbDirtyFullRt = YES;
+-                    _fbDirtyRectCount = 0u;
+-                }
+-            }
+-        }
++        regions.written(curDrawFullRt, rounded);
+     }
+     if (pipelineJustChanged) _pipelineStateDirty = NO;
+     if (_viewportScissorDirty) _viewportScissorDirty = NO;

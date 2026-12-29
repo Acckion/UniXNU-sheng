@@ -127,6 +127,22 @@ def metal_sources(tree, work):
             "9cadae2e53fa887fc9c467f6562dac84e0dc77a555210895e56d89a7b470cd28":
         raise ValueError("unexpected tablet planner result")
     patches.extend((first, folded))
+    # The compositor tracks the same aligned scissors in reusable storage.
+    # Check both the extra header and the post-retirement Objective-C++.
+    regions = HERE / "tablet-graphics/ShengFetchRegions.h"
+    coverage = HERE.parent / "patches/tablet-gpu/sheng-compositor-coverage.patch"
+    if (hashlib.sha256(regions.read_bytes()).hexdigest() !=
+            "8caf78cd5416eb248be197ffcf9082a5c2765a62d328be22e93b6eca275f2abe" or
+            hashlib.sha256(coverage.read_bytes()).hexdigest() !=
+            "01a3ab7882c7eeb08481a63d200c74fa385e2c683ee4931a7b76aca34699f13f"):
+        raise ValueError("unreviewed compositor region change")
+    apply_checked(coverage)
+    with (implementation.parent / regions.name).open("xb") as out:
+        out.write(regions.read_bytes())
+    if hashlib.sha256(implementation.read_bytes()).hexdigest() != \
+            "585ae32b093efdd69512629f0496cbdd312006a7ec5701d2e26fc543b83d1a11":
+        raise ValueError("unexpected compositor region implementation")
+    patches.extend((regions, coverage))
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

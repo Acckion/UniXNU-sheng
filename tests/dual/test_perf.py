@@ -542,6 +542,39 @@ class Recorder(unittest.TestCase):
             with self.assertRaises(ValueError):
                 perf.residual_rows(path, [perf.parse(line2(i)) for i in range(2,5)])
 
+    def test_r22_cannot_be_mistaken_for_r20(self):
+        buf = bytearray(perf.WINDOW)
+        extra = {k: [0]*n for k, n in perf.R20.items()}
+        def header(tag, n):
+            rlog["HEADER"].pack_into(buf, 0, b"SHLOG001", 5, 168, 200, 257737472,
+                                     8192, 1, 32, 30, 33, 16, 509, n, 2*n, n, 0, 0, 0, 2, tag)
+        header(b"dual-r22", 5)
+        usb = []
+        for n in range(5):
+            tag = "dual-r20" if n == 1 else "dual-r22"
+            data = line2(n, **(extra if n else {}))
+            if n >= 2:
+                usb.append(perf.parse(data))
+            at = (33 + n*16)*4096
+            body = f"#slot {n} t={2*n}s tag={tag}\n".encode() + data + b"\0"
+            buf[at:at+len(body)] = body
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"window.gz"
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            rows, info = perf.window_rows(path)
+            self.assertEqual(rows, usb)
+            self.assertEqual(info["unreadable"], 2)
+            header(b"dual-r20", 1)
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb)
+            rows, info = perf.residual_rows(path, usb, r22=True)
+            self.assertEqual(rows, usb)
+            self.assertEqual(info["source"], "R22 residual slots")
+            self.assertEqual(info["usb_verified"], 3)
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, [perf.parse(line2(i)) for i in range(2,5)], r22=True)
+
     def test_non_overwriting(self):
         import asyncio
         with tempfile.TemporaryDirectory() as d:

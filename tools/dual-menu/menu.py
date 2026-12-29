@@ -189,7 +189,7 @@ def inputs(tool, args, work):
     args_xnu = tomllib.loads(files[payload.CONFIG].decode())["entry"][0]["args"].split()
     tags = [v for v in args_xnu if v.startswith("build-tag=")]
     require(len(tags) == 1, "missing or conflicting release tag")
-    extended = tags[0] in ("build-tag=dual-r18", "build-tag=dual-r19", "build-tag=dual-r20")
+    extended = tags[0] in ("build-tag=dual-r18", "build-tag=dual-r19", "build-tag=dual-r20", "build-tag=dual-r22")
     require((sha(uefi) == UEFI_16G) == extended, "payload and RAM SKU differ")
     if extended:
         require([v for v in args_xnu if v.startswith("window-auto=")] == ["window-auto=0"],
