@@ -16,6 +16,8 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "size": ("nmv2-sheng-size-v1", "n sys small medium large over pixels one fb vp elide lost"),
+    "rt": ("nmv2-sheng-rt-v1", "n single clear load store tiled ubwc fp16 lost"),
     "region": ("nmv2-sheng-region-v1", "n ext disjoint later full"),
     "air": ("nmv2-sheng-air-v1", "q hit miss store evict purge entries bytes"),
     "passes": ("nmv2-pass-emit", "submits gmem sysmem a740_demote msaa_gmem fb_gmem fb_sysmem "
@@ -54,8 +56,18 @@ def decode(text):
             return None
         if group == "air" and (data["entries"] > 512 or data["bytes"] > 4194304):
             return None
+        if group in ("size", "rt") and not pass_counts_valid(group, data):
+            return None
         return group, data
     return None
+
+
+def pass_counts_valid(kind, d):
+    if kind == "size":
+        return (sum(d[k] for k in ("small", "medium", "large", "over")) == d["sys"] and
+                max(d["one"], d["fb"], d["vp"]) <= d["sys"] and d["elide"] <= d["vp"] and
+                d["pixels"] >= d["small"] + 65537*d["medium"] + 262145*d["large"] + 1048577*d["over"])
+    return max(d["tiled"] + d["ubwc"], d["clear"] + d["load"], d["store"], d["fp16"]) <= d["single"]
 
 
 def ratio(hit, miss):
@@ -78,6 +90,14 @@ def summarize(records):
         (t0, a), (t1, b) = rows[0], rows[-1]
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
+        if kind in ("size", "rt"):
+            if delta["lost"] or not pass_counts_valid(kind, delta):
+                out[kind] = dict(samples=len(rows), status="incomplete", dropped=delta["lost"])
+                continue
+            if kind == "size":
+                result.update(sysmem_per_submit=round(delta["sys"] / delta["n"], 3),
+                              viewport_bytes_avoided=delta["elide"] * 30 * 4,
+                              elided_pct=ratio(delta["elide"], delta["sys"] - delta["elide"]))
         if kind == "air":
             result.update(hit_pct=ratio(delta["hit"], delta["miss"]),
                           final_entries=b["entries"], final_bytes=b["bytes"],

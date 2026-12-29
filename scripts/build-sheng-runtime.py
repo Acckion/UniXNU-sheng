@@ -158,6 +158,30 @@ def metal_sources(tree, work):
             "17d405cdf3325f2f2c32a19a779742f2c175a035e358211ff201bdfd9405d2fc":
         raise ValueError("unexpected AIR cache implementation")
     patches.extend((air, lru))
+    # The compositor uses a private PM4 header and the existing C++ ABI.
+    stats = HERE / "tablet-graphics/ShengPassStats.h"
+    viewport = HERE.parent / "patches/tablet-gpu/sheng-viewport.patch"
+    if (hashlib.sha256(stats.read_bytes()).hexdigest() !=
+            "8f3647eedbe80191c80103762d7d51a5f7ad5e832681337c60523b90e2a745e1" or
+            hashlib.sha256(viewport.read_bytes()).hexdigest() !=
+            "b5505b21c46bbe74ea6f8d4ede39fdd724a50d47666ac2c999f9586a7f2539d0"):
+        raise ValueError("unreviewed compositor viewport change")
+    apply_checked(viewport)
+    with (source / "cpp/pm4-a740/include/pm4_a740" / stats.name).open("xb") as out:
+        out.write(stats.read_bytes())
+    for name, expected in (
+            ("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm",
+             "a7d49e7e6621f0626bfab15b55eb15e872628063ac4b3adcc07f4fbe3a371392"),
+            ("cpp/pm4-a740/include/pm4_a740/ib_writer.hpp",
+             "637e458d00639c4463230304753cf453beef04ae4f58961eafc3cb90e6cadefd"),
+            ("cpp/pm4-a740/src/sysmem_3d.cpp",
+             "55e92d127daa5624cdd87c6a4a761bdebdfa1ef87c2d1abcf65946e81da4ea6d"),
+            ("cpp/pm4-a740/src/emitter.cpp",
+             "c7eb8d3d2b63ee1abdf2787f440426d5bf2fbd1c44bf97ce2ee7be553e79ebd2"),
+    ):
+        if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("unexpected compositor source: " + name)
+    patches.extend((stats, viewport))
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

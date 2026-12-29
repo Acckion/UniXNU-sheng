@@ -24,6 +24,27 @@ def record(ms, text):
 
 
 class TestMetal(unittest.TestCase):
+    def test_compositor_counts(self):
+        size = ("nmv2-sheng-size-v1 n=16 sys=1 small=1 medium=0 large=0 over=0 "
+                "pixels=65000 one=0 fb=0 vp=0 elide=0 lost=0")
+        rt = "nmv2-sheng-rt-v1 n=16 single=1 clear=1 load=0 store=1 tiled=0 ubwc=0 fp16=1 lost=0"
+        size2 = ("nmv2-sheng-size-v1 n=64 sys=3 small=1 medium=1 large=1 over=0 "
+                 "pixels=500000 one=1 fb=0 vp=2 elide=1 lost=0")
+        rt2 = "nmv2-sheng-rt-v1 n=64 single=3 clear=2 load=1 store=3 tiled=0 ubwc=1 fp16=1 lost=0"
+        result = stats.summarize([record(0, size), record(0, rt), record(15, size2), record(15, rt2)])
+        self.assertEqual(result["size"]["elided_pct"], 50)
+        self.assertEqual(result["size"]["viewport_bytes_avoided"], 120)
+        self.assertEqual(result["rt"]["delta"]["load"], 1)
+        self.assertEqual(result["rt"]["delta"]["fp16"], 0)
+        for bad in (size.replace("sys=1", "sys=0"), size.replace("vp=0", "vp=2"),
+                    size2.replace("pixels=500000", "pixels=10000"), size2 + " name=X",
+                    rt2.replace("tiled=0", "tiled=3"), rt2.replace("clear=2", "clear=3")):
+            self.assertIsNone(stats.decode(bad))
+        for end in (size2.replace("lost=0", "lost=1"), size2.replace("pixels=500000", "pixels=340000")):
+            result = stats.summarize([record(0, size), record(2, end)])["size"]
+            self.assertEqual(result["status"], "incomplete")
+            self.assertNotIn("elided_pct", result)
+
     def test_strict_allowlist(self):
         for text in (AIR + " new=value", "other " + AIR, REGION.replace("16", "-2"),
                      PASSES.replace("/3", ""), AIR.replace("8192", "4194305"),

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Read sheng R18/R19/R20/R22/R22C counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
+"""Read sheng R18/R19/R20/R22/R22C/R23 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
 import argparse
 import asyncio
 import collections
@@ -234,7 +234,7 @@ def read_window(path):
 
 
 # Same counters, separate build identities. A displaced log has no header.
-PHASE_TAGS = (b"dual-r20", b"dual-r22", b"dual-c22")
+PHASE_TAGS = (b"dual-r20", b"dual-r22", b"dual-c22", b"dual-r23")
 
 
 def read_slot(data, index, tag):
@@ -261,7 +261,7 @@ def read_slot(data, index, tag):
 
 
 def window_rows(path):
-    """Trust committed slots of the newest R18/R19/R20/R22/R22C boot only, including after a wrap."""
+    """Trust committed slots of the newest R18/R19/R20/R22/R22C/R23 boot only, including after a wrap."""
     data, h = read_window(path)
     tag = h["tag"].rstrip(b"\0")
     require(tag in (b"dual-r18", b"dual-r19", *PHASE_TAGS), "wrong log layout or release")
@@ -297,17 +297,19 @@ def compare(local, usb, written=None):
     return result
 
 
-def residual_rows(path, usb, *, r22=False, r22c=False):
-    """Find a displaced R19, R20, R22 or R22C run, anchored by two consecutive matching numeric USB rows.
+def residual_rows(path, usb, *, r22=False, r22c=False, r23=False):
+    """Find a displaced R19, R20, R22, R22C or R23 run, anchored by two consecutive matching numeric USB rows.
 
     No previous header survives. These rows are evidence only and never counted
     as current or committed. A first-sample clock alone is not a boot identity.
     """
     require(usb and all("start_us" in r for r in usb), "recovery requires R19 or later USB data")
-    require(not (r22 and r22c), "choose a single residual release")
-    require(not (r22 or r22c) or "phases" in usb[0], "R22 and R22C require phase counters")
+    require(sum((r22, r22c, r23)) <= 1, "choose a single residual release")
+    require(not (r22 or r22c or r23) or "phases" in usb[0], "R22 and later require phase counters")
     expected = b"dual-r20" if "phases" in usb[0] else b"dual-r19"
-    if r22 or r22c:
+    if r23:
+        expected = b"dual-r23"
+    elif r22 or r22c:
         expected = b"dual-c22" if r22c else b"dual-r22"
     summarize(usb)
     data, h = read_window(path)
@@ -651,7 +653,7 @@ def touch_summary(rows):
 
 
 def summarize(rows):
-    require(rows, "no valid R18/R19/R20/R22/R22C samples")
+    require(rows, "no valid R18/R19/R20/R22/R22C/R23 samples")
     intervals = collections.defaultdict(list)
     prev = last = None
     skipped = missing = duplicates = segments = idle_gaps = 0
@@ -746,7 +748,7 @@ async def read_usb(phone):
         node = await service.ioregistry(name="chosen")
     require(isinstance(node, dict), "chosen unavailable")
     present = [key for key in ("ShengPerfV1", "ShengPerfV2") if node.get(key) is not None]
-    require(len(present) == 1, "missing or ambiguous R18/R19/R20/R22/R22C worker snapshot")
+    require(len(present) == 1, "missing or ambiguous R18/R19/R20/R22/R22C/R23 worker snapshot")
     data = node[present[0]]
     require(isinstance(data, bytes) and data.startswith(LINE2 if present[0].endswith("2") else LINE),
             "unexpected telemetry version")
@@ -777,7 +779,7 @@ async def capture(duration, path, waiting, stop_file=None):
                         phone = await asyncio.wait_for(connect(), 12)
                     row, handoff = await asyncio.wait_for(read_usb(phone), 7)
                     if not rows:
-                        print("R20/R22/R22C handoff" if "phases" in row else "R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
+                        print("R20/R22/R22C/R23 handoff" if "phases" in row else "R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
                         started = time.monotonic()
                     if rows and (handoff != original_handoff or
                                  (row["seq"] == rows[-1]["seq"] and row != rows[-1])):
@@ -817,7 +819,7 @@ async def capture(duration, path, waiting, stop_file=None):
                     if rows and time.monotonic() - last > 12:
                         break
                     if not rows and time.monotonic() >= limit:
-                        raise ValueError("no usable R18/R19/R20/R22/R22C USB sample before deadline (" + reason + ")") from None
+                        raise ValueError("no usable R18/R19/R20/R22/R22C/R23 USB sample before deadline (" + reason + ")") from None
                 await asyncio.sleep(.9 if rows else 1.5)
             else:
                 reason = "duration"
@@ -850,6 +852,8 @@ def main():
                            help="require R22 slot tags when checking displaced slots against USB")
     displaced.add_argument("--recover-r22c", action="store_true",
                            help="require R22C slot tags when checking displaced slots against USB")
+    displaced.add_argument("--recover-r23", action="store_true",
+                           help="require R23 slot tags when checking displaced slots against USB")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
@@ -861,15 +865,15 @@ def main():
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
         cmd.error("--compare-usb requires --window")
-    if (args.recover or args.recover_r22 or args.recover_r22c) and not (args.window and args.compare_usb):
+    if (args.recover or args.recover_r22 or args.recover_r22c or args.recover_r23) and not (args.window and args.compare_usb):
         cmd.error("--recover requires --window and --compare-usb")
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
         rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait, args.stop_file))
-    elif args.recover or args.recover_r22 or args.recover_r22c:
+    elif args.recover or args.recover_r22 or args.recover_r22c or args.recover_r23:
         rows, meta = residual_rows(args.window, load_rows(args.compare_usb), r22=args.recover_r22,
-                                   r22c=args.recover_r22c)
+                                   r22c=args.recover_r22c, r23=args.recover_r23)
     elif args.window:
         rows, meta = window_rows(args.window)
         if args.compare_usb:

@@ -490,6 +490,17 @@ class ControlImage(unittest.TestCase):
             if cache['firmware_files'][k] == 'updated':
                 cache['firmware_files'][k] = 'air'
         check(new, cache, cache=True)
+        viewport = copy.deepcopy(cache)
+        viewport['kernel_args'] = 'epoch=11 build-tag=dual-r23 log=1'
+        for k in viewport['firmware_files']:
+            if viewport['firmware_files'][k] == 'air':
+                viewport['firmware_files'][k] = 'r23'
+        check(cache, viewport, viewport=True)
+        for invalid in (old, new, viewport, cache | {'kernel_sha256': 'changed'}):
+            with self.assertRaises(ValueError):
+                check(invalid, viewport, viewport=True)
+        with self.assertRaises(ValueError):
+            check(cache, viewport, cache=True, viewport=True)
         with self.assertRaises(ValueError):
             check(old, cache, cache=True)
         with self.assertRaises(ValueError):

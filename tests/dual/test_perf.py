@@ -626,12 +626,22 @@ class Recorder(unittest.TestCase):
                 perf.residual_rows(path, usb, r22=True)
             with self.assertRaises(ValueError):
                 perf.residual_rows(path, usb, r22=True, r22c=True)
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb, r23=True)
             rows, info = perf.residual_rows(path, usb, r22c=True)
             self.assertEqual(rows, usb)
             self.assertEqual(info["source"], "R22C residual slots")
             self.assertEqual(info["usb_verified"], 3)
             with self.assertRaises(ValueError):
                 perf.residual_rows(path, [perf.parse(line2(i)) for i in range(2,5)], r22c=True)
+            buf = buf.replace(b"tag=dual-c22", b"tag=dual-r23")
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path, usb, r22c=True)
+            rows, info = perf.residual_rows(path, usb, r23=True)
+            self.assertEqual(rows, usb)
+            self.assertEqual(info["source"], "R23 residual slots")
+            self.assertEqual(info["usb_verified"], 3)
 
     def test_stop_marker_is_local_and_flushes_the_last_sample(self):
         import asyncio

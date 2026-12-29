@@ -151,7 +151,12 @@ def verify(directory, tree, ipsw, seed):
                      device / "scripts/tablet-graphics/ShengFetchRegions.h",
                      device / "patches/tablet-gpu/sheng-compositor-coverage.patch",
                      device / "scripts/tablet-graphics/ShengAirCache.h",
-                     device / "patches/tablet-gpu/fuxi-air-cache.patch"])
+                     device / "patches/tablet-gpu/fuxi-air-cache.patch",
+                     device / "scripts/tablet-graphics/ShengPassStats.h",
+                     device / "patches/tablet-gpu/sheng-viewport.patch"])
+    driver = entries[PLUGIN + "/NativeAdrenoMetal"][1]
+    for marker in (b"nmv2-sheng-size-v1 ", b"nmv2-sheng-rt-v1 ", b"NATIVE_METAL_DISABLE_SHENG_VP"):
+        check(marker in driver, "compositor statistics or viewport switch missing")
     check(report["graphics"] == {"original": info["driver_rev"],
                                  "patches": {p.name: digest(p) for p in expected}},
           "NativeMetal sources changed since packaging")
