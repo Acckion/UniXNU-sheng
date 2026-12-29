@@ -484,6 +484,18 @@ class ControlImage(unittest.TestCase):
         for key in (mod.CONFIG, mod.KERNEL + '.adt', mod.KERNEL + '.gpuaddon', mod.KERNEL + '.trustcache'):
             new['firmware_files'][key] = 'updated'
         check(old, new)
+        cache = copy.deepcopy(new)
+        cache['kernel_args'] = 'epoch=10 build-tag=dual-c22 log=1'
+        for k in cache['firmware_files']:
+            if cache['firmware_files'][k] == 'updated':
+                cache['firmware_files'][k] = 'air'
+        check(new, cache, cache=True)
+        with self.assertRaises(ValueError):
+            check(old, cache, cache=True)
+        with self.assertRaises(ValueError):
+            check(new, cache)
+        with self.assertRaises(ValueError):
+            check(new, cache | {'payload_kernel_sha256': 'different'}, cache=True)
         for key in mod.FILES:
             bad = copy.deepcopy(new)
             bad['firmware_files'][key] = ('old' if bad['firmware_files'][key] != 'old' else 'changed')

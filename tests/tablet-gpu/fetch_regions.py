@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 MM = "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
 BEFORE = "00124768fa6a3086fac09ce4b86813bd004cfb6afec4928c71695585c7726279"
 AFTER = "585ae32b093efdd69512629f0496cbdd312006a7ec5701d2e26fc543b83d1a11"
+CACHE = "17d405cdf3325f2f2c32a19a779742f2c175a035e358211ff201bdfd9405d2fc"
 SUITE = "ae4a38a88f73f632353c8dd3a7150d4d91b2ea49f5e60187db5ebf3d2b5c38ef"
 EMITTER = "7dc31dbe107203fa6282121966cd197b8b4d6840cbc8bb6ded5cee2cbfcc5e6a"
 
@@ -78,7 +79,10 @@ def main():
         raise ValueError("enable Python assertions")
     left, right = args.control.resolve(), args.candidate.resolve()
     old = checked(left / MM, BEFORE)
-    new = checked(right / MM, AFTER)
+    candidate = hashlib.sha256((right / MM).read_bytes()).hexdigest()
+    if candidate not in (AFTER, CACHE):
+        raise ValueError("expected a reviewed R22 or R22C tree")
+    new = checked(right / MM, candidate)
     cpp = right / "cpp/pm4-a740"
     test = cpp / "tests/pm4_a740_test.cpp"
     suite = checked(test, SUITE)
@@ -111,7 +115,7 @@ def main():
         records = [json.loads(line) for line in output if line.startswith("{")]
         assert records and records[-1]["done"]
         print(json.dumps(dict(kind="host simulation and PM4 packet counts, no device execution",
-                              control=BEFORE, candidate=AFTER, cases=records[:-1],
+                              control=BEFORE, candidate=candidate, cases=records[:-1],
                               totals=records[-1]), indent=2))
 
 

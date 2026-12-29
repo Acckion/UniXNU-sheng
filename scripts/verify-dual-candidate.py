@@ -367,8 +367,8 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20") else a.reference_uefi_fd
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20") else "android"
+    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22") else a.reference_uefi_fd
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -381,7 +381,7 @@ def verify_tablet(a, work, inputs, label):
     return previous, receipt, tree
 
 
-def compare_r22(before, after):
+def compare_r22(before, after, *, cache=False):
     """R22 is a Metal-only update of the production R20 kernel."""
     def unchanged_args(record, tag):
         tokens = record['kernel_args'].split()
@@ -390,7 +390,8 @@ def compare_r22(before, after):
                 any(x.startswith('epoch=') and x[6:].isdecimal() for x in tokens),
                 'wrong release tag, clock or duplicated argument')
         return [x for x in tokens if not x.startswith(('epoch=', 'build-tag='))]
-    require(unchanged_args(before, 'dual-r20') == unchanged_args(after, 'dual-r22'),
+    pair = ('dual-r22', 'dual-c22') if cache else ('dual-r20', 'dual-r22')
+    require(unchanged_args(before, pair[0]) == unchanged_args(after, pair[1]),
             'R22 kernel options changed')
     for key in ('kernel_sha256', 'payload_kernel_sha256', 'tablet_model'):
         require(before[key] == after[key], 'R22 baseline changed: ' + key)
@@ -399,6 +400,36 @@ def compare_r22(before, after):
     require({k for k in old if old[k] != new[k]} ==
             {payload.CONFIG, payload.KERNEL + '.adt', payload.KERNEL + '.gpuaddon',
              payload.KERNEL + '.trustcache'}, 'unexpected R22 EFI changes')
+
+
+def verify_r22(a, meta, work, new, actual):
+    image, source, report = a.reference_r22
+    previous, receipt, old = verify_tablet(a, work, (image, source), 'R22')
+    prior = json.loads(report.read_text())
+    require(prior['image']['file_sha256'] == receipt['file_sha256'] and
+            prior['image']['payload_sha256'] == receipt['payload_sha256'] and
+            prior['reference_r20']['image'] == hashfile(a.reference_r20[0]) and
+            receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'expected R22 on the same production R20 baseline')
+    compare_r22(previous, meta, cache=True)
+    require(pack['compare'](old, new, meta['tablet_model'])['changed_properties'] == ['random-seed'],
+            'unexpected R22C board property change')
+    addon = payload.KERNEL + '.gpuaddon'
+    raw = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + addon])
+    require(hashlib.sha256(raw).hexdigest() == previous['firmware_files'][addon], 'wrong R22 runtime')
+    before, after = read_addon(raw), read_addon(actual[addon])
+    changes = compare_metal(before, after)
+    path = 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal'
+    left, right = before[path][1], after[path][1]
+    marker, base = b'nmv2-sheng-air-v1 ', b'nmv2-sheng-region-v1 '
+    require(marker not in left and right.count(marker) == 1 and
+            left.count(base) == right.count(base) == 1 and
+            prior['reference_r20']['plugin_sha256'] == hashlib.sha256(left).hexdigest(),
+            'unexpected R22C cache or compositor control')
+    files = {payload.KERNEL: actual[payload.KERNEL], addon: raw}
+    return previous, old, files, dict(image=receipt['file_sha256'], **changes,
+        kernel_equal=True, seed_equal=True, boot_arguments=['epoch', 'build-tag'],
+        telemetry='nmv2-sheng-region-v1, nmv2-sheng-air-v1', performance='needs-device')
 
 
 def verify_r20(a, meta, work, new, actual):
@@ -655,7 +686,10 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
     p.add_argument('--reference-uefi-fd', type=Path, help='pre-R18 32 MiB loader if absent from donor')
-    p.add_argument('--reference-r20', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+    p.add_argument('--reference-r22', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   help='R22C requires the region-only R22 control')
+    p.add_argument('--reference-r20', nargs=3, required=True, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='R22 requires the qualified R20 image, FAT payload and host receipt')
     p.add_argument('--reference-r19', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
@@ -844,12 +878,12 @@ def main():
                      '_native_adreno_scanout_waits', '_native_adreno_fence_wake',
                      '_native_adreno_submit_us', '_sheng_cpu_idle_mach',
                      '_native_adreno_scanout_released'} <= names, 'missing R20 performance counters')
-        control20 = None
-        r20_meta, r20_tree, files20 = meta, new, actual
-        if a.reference_r20:
-            with tempfile.TemporaryDirectory(dir=w) as ref:
-                r20_meta, r20_tree, files20, control20 = verify_r20(
-                    a, meta, Path(ref) / 'control20', new, actual)
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r22_meta, r22_tree, files22, control22 = verify_r22(
+                a, meta, Path(ref) / 'control22', new, actual)
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r20_meta, r20_tree, files20, control20 = verify_r20(
+                a, r22_meta, Path(ref) / 'control20', r22_tree, files22)
         with tempfile.TemporaryDirectory(dir=w) as ref:
             r19_meta, r19_tree, files19, control19 = verify_r19(
                 a, r20_meta, Path(ref) / 'control19', r20_tree, files20)
@@ -973,8 +1007,8 @@ def main():
                                 runtime_activation='needs-device')
     summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
-    if control20 is not None:
-        summary['reference_r20'] = control20
+    summary['reference_r22'] = control22
+    summary['reference_r20'] = control20
     summary['reference_r19'] = control19
     summary['reference_r18a'] = control18
     summary['reference_r17'] = control17

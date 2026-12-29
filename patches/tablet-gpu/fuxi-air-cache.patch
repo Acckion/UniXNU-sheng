@@ -1,0 +1,105 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Adapted from https://github.com/Kerfand/NativeMetal/commit/e682eb81b780d8a8592c15d657942c3ba766baa1
+Apply after the sheng compositor patch. License and disclaimer in LICENSE.
+Use the existing NativeMetal key and deep clone contract on A740.
+Clear private process entries on pressure and allocation recovery.
+
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -780,6 +780,22 @@
+ }
+ 
+ #if NM_V2_HAS_AIR_CACHE
++#include "ShengAirCache.h"
++
++static ShengAirCache *shengAirCache(void) {
++    static ShengAirCache *const cache = []() -> ShengAirCache * {
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++        const char *name = getprogname();
++        if (nm_v2_is_compositor_name(name) || (name &&
++            (!strcmp(name, "SpringBoard") || !strcmp(name, "Preferences") ||
++             !strcmp(name, "com.apple.WebKit.GPU"))))
++            return new (std::nothrow) ShengAirCache();
++#endif
++        return nullptr;
++    }();
++    return cache;
++}
++
+ static const char *nm_v2_air_cache_dir_ex(BOOL *outMetalSandboxNaming) {
+     static char sCacheDir[1024] = {0};
+     static BOOL sCacheEnabled = NO;
+@@ -5344,6 +5360,9 @@
+             dispatch_source_set_event_handler(_ioSurfaceMemPressureSource, ^{
+                 NMV2DeviceState *strongSelf = weakSelf;
+                 if (strongSelf) {
++#if NM_V2_HAS_AIR_CACHE
++                    if (auto *air = shengAirCache()) air->purge();
++#endif
+                     const uint64_t nowNs = nm_v2_uptime_ns();
+                     (void)[strongSelf _purgeVolatileResourcesForce:YES atNs:nowNs];
+                     [strongSelf _purgeIdleIoSurfaceRootsForFault:NO bumpEpoch:NO preserveLivePublishers:YES];
+@@ -8155,6 +8174,9 @@
+ #endif
+ 
+ - (void)_reclaimGpuMemoryForAllocFailure {
++#if NM_V2_HAS_AIR_CACHE
++    if (auto *air = shengAirCache()) air->purge();
++#endif
+     (void)[self _purgeVolatileResourcesForce:YES atNs:nm_v2_uptime_ns()];
+     [self _reapPendingSmallBufSlices];
+     [self _reapPendingOwnedBos];
+@@ -22960,7 +22982,20 @@
+                 haveKey = true;
+             }
+         }
+-        if (haveKey && cacheDir) {
++        ShengAirCache *air = nullptr;
++        uint64_t airGeneration = 0;
++        if (haveKey && st->_devInfo.chip_id == NM_AIR_CHIP_ADRENO_740) {
++            const char *only = getenv("NATIVE_METAL_AIR_CACHE_ONLY");
++            const char *disabled = getenv("NATIVE_METAL_DISABLE_DISK_CACHE");
++            if (!(only && only[0] == '1') && !(disabled && disabled[0] == '1'))
++                air = shengAirCache();
++        }
++        const bool fromMemory = air && air->lookup(cacheKey, &compiled, airGeneration);
++        if (fromMemory) {
++            cacheHit = true;
++            ast = NM_AIR_OK;
++        }
++        if (!cacheHit && haveKey && cacheDir) {
+             if (nm_air_cache_load_ex(cacheDir, cacheChipId, &cacheKey,
+                                      cacheMetalNaming ? 1 : 0, &compiled) == NM_AIR_CACHE_HIT) {
+                 ast = NM_AIR_OK;
+@@ -23001,11 +23036,21 @@
+                 }
+             }
+         }
++        if (air && cacheHit && !fromMemory && ast == NM_AIR_OK)
++            air->store(cacheKey, compiled, airGeneration);
+         if (!cacheHit) {
+             sAirCacheColdMisses.fetch_add(1u, std::memory_order_relaxed);
+         }
+         {
+             const uint32_t q = sAirCacheTotalQueries.fetch_add(1u, std::memory_order_relaxed) + 1u;
++            if (air && (q == 1u || q == 16u || (q & 63u) == 0u)) {
++                const auto info = air->stats();
++                os_log(nm_v2_os_log(),
++                       "nmv2-sheng-air-v1 q=%u hit=%llu miss=%llu store=%llu evict=%llu purge=%llu entries=%u bytes=%u",
++                       q, (unsigned long long)info.hits, (unsigned long long)info.misses,
++                       (unsigned long long)info.stores, (unsigned long long)info.evicted,
++                       (unsigned long long)info.purges, (unsigned)info.entries, (unsigned)info.bytes);
++            }
+             if (q == 1u || (q & 31u) == 0u) {
+                 os_log(nm_v2_os_log(),
+                        "nmv2-air-cache q=%u writable=%u sys=%u pack=%u seed=%u cold=%u dir=%{public}s",
+@@ -23062,6 +23107,8 @@
+                     } else {
+                         ast = NM_AIR_ERR_BACKEND_UNAVAILABLE;
+                     }
++                    if (air && ast == NM_AIR_OK)
++                        air->store(cacheKey, compiled, airGeneration);
+                     if (ast == NM_AIR_OK && haveKey && cacheDir) {
+                         // Persist cold-compiled shaders into writable cacheDir using the exact
+                         // layout probed by nm_v2_pick_writable_cache_dir() (never touch read-only seedDir).

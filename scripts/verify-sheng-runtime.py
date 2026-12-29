@@ -149,7 +149,9 @@ def verify(directory, tree, ipsw, seed):
                      device / "patches/tablet-gpu/fuxi-first-slot.patch",
                      device / "patches/tablet-gpu/sheng-pass-index.patch",
                      device / "scripts/tablet-graphics/ShengFetchRegions.h",
-                     device / "patches/tablet-gpu/sheng-compositor-coverage.patch"])
+                     device / "patches/tablet-gpu/sheng-compositor-coverage.patch",
+                     device / "scripts/tablet-graphics/ShengAirCache.h",
+                     device / "patches/tablet-gpu/fuxi-air-cache.patch"])
     check(report["graphics"] == {"original": info["driver_rev"],
                                  "patches": {p.name: digest(p) for p in expected}},
           "NativeMetal sources changed since packaging")

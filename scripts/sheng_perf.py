@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Read sheng R18/R19/R20/R22 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
+"""Read sheng R18/R19/R20/R22/R22C counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
 import argparse
 import asyncio
 import collections
@@ -234,7 +234,7 @@ def read_window(path):
 
 
 # Same counters, separate build identities. A displaced log has no header.
-PHASE_TAGS = (b"dual-r20", b"dual-r22")
+PHASE_TAGS = (b"dual-r20", b"dual-r22", b"dual-c22")
 
 
 def read_slot(data, index, tag):
@@ -261,7 +261,7 @@ def read_slot(data, index, tag):
 
 
 def window_rows(path):
-    """Trust committed slots of the newest R18/R19/R20/R22 boot only, including after a wrap."""
+    """Trust committed slots of the newest R18/R19/R20/R22/R22C boot only, including after a wrap."""
     data, h = read_window(path)
     tag = h["tag"].rstrip(b"\0")
     require(tag in (b"dual-r18", b"dual-r19", *PHASE_TAGS), "wrong log layout or release")
@@ -297,17 +297,18 @@ def compare(local, usb, written=None):
     return result
 
 
-def residual_rows(path, usb, *, r22=False):
-    """Find a displaced R19, R20 or R22 run, anchored by two consecutive matching numeric USB rows.
+def residual_rows(path, usb, *, r22=False, r22c=False):
+    """Find a displaced R19, R20, R22 or R22C run, anchored by two consecutive matching numeric USB rows.
 
     No previous header survives. These rows are evidence only and never counted
     as current or committed. A first-sample clock alone is not a boot identity.
     """
     require(usb and all("start_us" in r for r in usb), "recovery requires R19 or later USB data")
-    require(not r22 or "phases" in usb[0], "R22 recovery requires the phase counters")
+    require(not (r22 and r22c), "choose a single residual release")
+    require(not (r22 or r22c) or "phases" in usb[0], "R22 and R22C require phase counters")
     expected = b"dual-r20" if "phases" in usb[0] else b"dual-r19"
-    if r22:
-        expected = b"dual-r22"
+    if r22 or r22c:
+        expected = b"dual-c22" if r22c else b"dual-r22"
     summarize(usb)
     data, h = read_window(path)
     count, written = h["slot_count"], h["slots_written"]
@@ -332,7 +333,9 @@ def residual_rows(path, usb, *, r22=False):
     # Adjacent anchors alone do not catch a clock reset in a gap between
     # fragments. Check chronology across both sources, but report only slots.
     summarize(sorted(rows + usb, key=lambda r: r["seq"]))
-    return rows, dict(source=expected.removeprefix(b"dual-").decode().upper() + " residual slots",
+    # The 1000-byte boot line has room for eight tag bytes.
+    label = "R22C" if expected == b"dual-c22" else expected.removeprefix(b"dual-").decode().upper()
+    return rows, dict(source=label + " residual slots",
                       previous_header_available=False,
                       current_slots_written=written, residual_samples=len(rows), **checked)
 
@@ -485,8 +488,52 @@ def duration_stats(values):
                 p99_us=ordered[math.ceil(.99*len(values))-1], max_us=ordered[-1])
 
 
+def stage_shares(points):
+    """Clip the current request to the interval since the previous latch.
+
+    Stage boundaries describe validation, flip and latch only. Before validation
+    may include CPU and GPU work or a deliberate pause. The recorded fence is
+    inside the queue span and cannot be localized within a clipped interval.
+    """
+    groups = {}
+    def charge(name, span, parts):
+        group = groups.setdefault(name, dict(intervals=0, duration_us=0, missing=0,
+            unknown_us=0, before_validation_us=0, queue_us=0, latch_us=0, overlaps=0))
+        group["intervals"] += 1
+        group["duration_us"] += span
+        if parts is None:
+            group["missing"] += 1
+            group["unknown_us"] += span
+        else:
+            q, _, latch = parts
+            visible = min(span, latch)
+            pending = min(span - visible, q)
+            group["before_validation_us"] += span - visible - pending
+            group["queue_us"] += pending
+            group["latch_us"] += visible
+            group["overlaps"] += int(q + latch > span)
+
+    prev = None
+    for t, (q, f, latch) in points:
+        if prev is not None:
+            span = t - prev
+            require(span > 0, "nonincreasing latch times")
+            parts = (q, f, latch)
+            if CLIPPED in parts or UNKNOWN in parts:
+                parts = None
+            else:
+                require(0 <= f <= q and 0 <= latch and q + latch <= t, "invalid request interval")
+            charge("all", span, parts)
+            charge("gt_33_3_ms" if span > 33300 else "le_33_3_ms", span, parts)
+            if span > 50000:
+                charge("gt_50_ms", span, parts)
+        prev = t
+    return groups
+
+
 def pipeline(points):
     """Per-request timings. Intervals can overlap. Do not charge fence time twice."""
+    points = list(points)
     queue, fence, latch, before = [], [], [], []
     validation_dt, submit_dt = [], []
     prev_v = prev_q = None
@@ -526,6 +573,7 @@ def pipeline(points):
                     before.append(gap)
         prev = stamp
     return dict(unknown=missing, saturated=clipped, overlapping=overlap,
+                stage_shares=stage_shares(points),
                 validation_interval=frame_stats(validation_dt), flip_interval=frame_stats(submit_dt),
                 nonincreasing_validations=reversed_v, nonincreasing_flips=reversed_q,
                 previous_latch_to_validation=duration_stats(before),
@@ -603,7 +651,7 @@ def touch_summary(rows):
 
 
 def summarize(rows):
-    require(rows, "no valid R18/R19/R20/R22 samples")
+    require(rows, "no valid R18/R19/R20/R22/R22C samples")
     intervals = collections.defaultdict(list)
     prev = last = None
     skipped = missing = duplicates = segments = idle_gaps = 0
@@ -698,7 +746,7 @@ async def read_usb(phone):
         node = await service.ioregistry(name="chosen")
     require(isinstance(node, dict), "chosen unavailable")
     present = [key for key in ("ShengPerfV1", "ShengPerfV2") if node.get(key) is not None]
-    require(len(present) == 1, "missing or ambiguous R18/R19/R20/R22 worker snapshot")
+    require(len(present) == 1, "missing or ambiguous R18/R19/R20/R22/R22C worker snapshot")
     data = node[present[0]]
     require(isinstance(data, bytes) and data.startswith(LINE2 if present[0].endswith("2") else LINE),
             "unexpected telemetry version")
@@ -721,7 +769,7 @@ async def capture(duration, path, waiting):
                         phone = await asyncio.wait_for(connect(), 12)
                     row, handoff = await asyncio.wait_for(read_usb(phone), 7)
                     if not rows:
-                        print("R20/R22 handoff" if "phases" in row else "R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
+                        print("R20/R22/R22C handoff" if "phases" in row else "R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
                         started = time.monotonic()
                     if rows and (handoff != original_handoff or
                                  (row["seq"] == rows[-1]["seq"] and row != rows[-1])):
@@ -761,7 +809,7 @@ async def capture(duration, path, waiting):
                     if rows and time.monotonic() - last > 12:
                         break
                     if not rows and time.monotonic() >= limit:
-                        raise ValueError("no usable R18/R19/R20/R22 USB sample before deadline (" + reason + ")") from None
+                        raise ValueError("no usable R18/R19/R20/R22/R22C USB sample before deadline (" + reason + ")") from None
                 await asyncio.sleep(.9 if rows else 1.5)
             else:
                 reason = "duration"
@@ -790,6 +838,8 @@ def main():
                            help="check displaced R19/R20 slots against a saved USB recording after a reboot")
     displaced.add_argument("--recover-r22", action="store_true",
                            help="require R22 slot tags when checking displaced slots against USB")
+    displaced.add_argument("--recover-r22c", action="store_true",
+                           help="require R22C slot tags when checking displaced slots against USB")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
@@ -797,14 +847,15 @@ def main():
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
         cmd.error("--compare-usb requires --window")
-    if (args.recover or args.recover_r22) and not (args.window and args.compare_usb):
+    if (args.recover or args.recover_r22 or args.recover_r22c) and not (args.window and args.compare_usb):
         cmd.error("--recover requires --window and --compare-usb")
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
         rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait))
-    elif args.recover or args.recover_r22:
-        rows, meta = residual_rows(args.window, load_rows(args.compare_usb), r22=args.recover_r22)
+    elif args.recover or args.recover_r22 or args.recover_r22c:
+        rows, meta = residual_rows(args.window, load_rows(args.compare_usb), r22=args.recover_r22,
+                                   r22c=args.recover_r22c)
     elif args.window:
         rows, meta = window_rows(args.window)
         if args.compare_usb:

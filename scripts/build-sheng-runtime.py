@@ -143,6 +143,21 @@ def metal_sources(tree, work):
             "585ae32b093efdd69512629f0496cbdd312006a7ec5701d2e26fc543b83d1a11":
         raise ValueError("unexpected compositor region implementation")
     patches.extend((regions, coverage))
+    # The optional AIR cache builds on the exact R22 compositor implementation.
+    air = HERE / "tablet-graphics/ShengAirCache.h"
+    lru = HERE.parent / "patches/tablet-gpu/fuxi-air-cache.patch"
+    if (hashlib.sha256(air.read_bytes()).hexdigest() !=
+            "23b66c77b0836108ce504827f8f94fe834cdf3c64c0e6196d70a0777d11a338e" or
+            hashlib.sha256(lru.read_bytes()).hexdigest() !=
+            "5c6c3906ec41d8948e43ce60b3f7b194102d9cf61647cafe5ba7c8452e4876af"):
+        raise ValueError("unreviewed AIR cache change")
+    apply_checked(lru)
+    with (implementation.parent / air.name).open("xb") as out:
+        out.write(air.read_bytes())
+    if hashlib.sha256(implementation.read_bytes()).hexdigest() != \
+            "17d405cdf3325f2f2c32a19a779742f2c175a035e358211ff201bdfd9405d2fc":
+        raise ValueError("unexpected AIR cache implementation")
+    patches.extend((air, lru))
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})
