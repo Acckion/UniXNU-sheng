@@ -374,8 +374,8 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C", "R23") else a.reference_uefi_fd
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C", "R23") else "android"
+    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C", "R23", "R23P") else a.reference_uefi_fd
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C", "R23", "R23P") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -388,7 +388,7 @@ def verify_tablet(a, work, inputs, label):
     return previous, receipt, tree
 
 
-def compare_r22(before, after, *, cache=False, viewport=False):
+def compare_r22(before, after, *, cache=False, viewport=False, state=False):
     """R22 is a Metal-only update of the production R20 kernel."""
     def unchanged_args(record, tag):
         tokens = record['kernel_args'].split()
@@ -397,8 +397,8 @@ def compare_r22(before, after, *, cache=False, viewport=False):
                 any(x.startswith('epoch=') and x[6:].isdecimal() for x in tokens),
                 'wrong release tag, clock or duplicated argument')
         return [x for x in tokens if not x.startswith(('epoch=', 'build-tag='))]
-    require(not (cache and viewport), 'choose a single graphics update')
-    pair = ('dual-c22', 'dual-r23') if viewport else (
+    require(sum((cache, viewport, state)) <= 1, 'choose a single graphics update')
+    pair = ('dual-p23', ui.STATE_TAG) if state else ('dual-c22', 'dual-r23') if viewport else (
         ('dual-r22', 'dual-c22') if cache else ('dual-r20', 'dual-r22'))
     require(unchanged_args(before, pair[0]) == unchanged_args(after, pair[1]),
             'R22 kernel options changed')
@@ -428,6 +428,44 @@ def compare_policy(before, after, target):
     require(set(old) == set(new) == set(payload.FILES) and {k for k in old if old[k] != new[k]} ==
             {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
              payload.KERNEL + '.crypto-hmac.json'}, 'unexpected policy EFI change')
+
+
+def verify_r23p(a, meta, work, new, actual):
+    """Compare the candidate to a separately unpacked R23P, then verify R23P against R23."""
+    image, source, report = a.reference_r23p
+    previous, receipt, old = verify_tablet(a, work, (image, source), 'R23P')
+    prior = json.loads(report.read_text())
+    require(prior['image']['file_sha256'] == receipt['file_sha256'] and
+            prior['image']['payload_sha256'] == receipt['payload_sha256'] and
+            prior['reference_r23']['image'] == hashfile(a.reference_r23[0]) and
+            prior['reference_r23']['profile'] == 'R23P' and
+            prior['prelink']['candidate_sha256'] == previous['kernel_sha256'] and
+            receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'unexpected R23P control')
+    compare_r22(previous, meta, state=True)
+    require(pack['compare'](old, new, meta['tablet_model'])['changed_properties'] == ['random-seed'],
+            'unexpected R24 board change')
+    addon = payload.KERNEL + '.gpuaddon'
+    files = {}
+    for key in (payload.KERNEL, addon):
+        raw = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + key])
+        require(hashlib.sha256(raw).hexdigest() == previous['firmware_files'][key], 'wrong R23P input')
+        files[key] = raw
+    require(files[payload.KERNEL] == actual[payload.KERNEL] and
+            ui.state_tag(files[payload.KERNEL]) == 'dual-r24', 'changed passive kernel')
+    before, after = read_addon(files[addon]), read_addon(actual[addon])
+    changes = compare_metal(before, after)
+    path = 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal'
+    left, right = before[path][1], after[path][1]
+    for marker in (b'nmv2-sheng-air-v1 ', b'nmv2-sheng-region-v1 ', b'nmv2-sheng-size-v1 ',
+                   b'nmv2-sheng-rt-v1 ', b'NATIVE_METAL_DISABLE_SHENG_VP'):
+        require(left.count(marker) == right.count(marker) == 1, 'missing R23P instrumentation')
+    for marker in (b'nmv2-sheng-state-v1 ', b'nmv2-sheng-encode-v1 ', b'NATIVE_METAL_DISABLE_SHENG_STATE'):
+        require(marker not in left and right.count(marker) == 1, 'wrong state reuse implementation')
+    require(b'nmv2-sheng-fp16-v1 ' not in right, 'unexpected R23F routing in R24')
+    return previous, old, files, dict(image=receipt['file_sha256'], **changes, kernel_equal=True,
+        tag='dual-r24', boot_arguments=['epoch', 'build-tag'], telemetry='nmv2-sheng-state-v1, nmv2-sheng-encode-v1',
+        performance='needs-device')
 
 
 def verify_r23(a, meta, work, new, actual):
@@ -827,6 +865,9 @@ def main():
     trials.add_argument('--policy-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
                         type=lambda v: Path(v).resolve(strict=True),
                         help='verify a separately relinked R23 input policy')
+    p.add_argument('--reference-r23p', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='verify the R24 graphics change against the measured R23P control')
     p.add_argument('--reference-r23', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='R23 policy profiles require the R23 Metal-only control')
@@ -848,6 +889,7 @@ def main():
     kernel = a.tree.parent / 'kernel/kernel.macho'
     native_path = a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
     require(bool(a.policy_trial) == bool(a.reference_r23), 'missing or extraneous R23 control')
+    require(bool(a.policy_trial) == bool(a.reference_r23p), 'missing or extraneous R23P control')
     if a.query_trial or a.policy_trial:
         control = hashfile(kernel)
         kernel, native_path = a.query_trial or a.policy_trial
@@ -981,8 +1023,11 @@ def main():
         if a.policy_trial:
             require({'_sheng_ui_policy_read', '_sheng_ui_policy_stamp'} <= names, 'missing policy symbols')
             with tempfile.TemporaryDirectory(dir=w) as ref:
+                p_meta, p_tree, p_files, control23p = verify_r23p(
+                    a, meta, Path(ref) / 'control23p', new, actual)
+            with tempfile.TemporaryDirectory(dir=w) as ref:
                 r23_meta, r23_tree, files23, control23 = verify_r23(
-                    a, meta, Path(ref) / 'control23', new, actual)
+                    a, p_meta, Path(ref) / 'control23', p_tree, p_files)
         with tempfile.TemporaryDirectory(dir=w) as ref:
             c22_meta, c22_tree, filesc22, controlc22 = verify_r22c(
                 a, r23_meta, Path(ref) / 'controlc22', r23_tree, files23)
@@ -1117,6 +1162,7 @@ def main():
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
     if a.policy_trial:
         summary['reference_r23'] = control23
+        summary['reference_r23p'] = control23p
     summary['reference_r22c'] = controlc22
     summary['reference_r22'] = control22
     summary['reference_r20'] = control20

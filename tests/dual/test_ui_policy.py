@@ -38,7 +38,11 @@ class Profiles(unittest.TestCase):
         mode = ui.profile()
         blob = ui.MARKER + str(mode).encode() + b"\0"
         self.assertEqual(ui.kernel_tag(blob), ui.PROFILES[mode][1])
-        self.assertEqual((ROOT/'board.toml').read_text().count("build-tag=" + ui.kernel_tag(blob)), 1)
+        self.assertEqual(ui.kernel_tag(blob), "dual-p23")
+        self.assertEqual(ui.state_tag(blob), "dual-r24")
+        self.assertEqual((ROOT/'board.toml').read_text().count("build-tag=" + ui.state_tag(blob)), 1)
+        self.assertEqual(ui.TAGS[ui.RELEASES["R24"]], ui.TAGS[ui.RELEASES["R23P"]])
+        self.assertNotEqual(ui.RELEASES["R24"], ui.RELEASES["R23P"])
         for bad in (blob+blob, b"", blob[:-1], ui.MARKER + str((mode+1)%3).encode() + b"\0"):
             with self.assertRaises(ValueError):
                 ui.kernel_tag(bad)
@@ -78,12 +82,40 @@ class Profiles(unittest.TestCase):
                 verify['compare_policy'](old,dict(new,kernel_args=new['kernel_args']+' '+arg),'dual-p23')
 
 
+    def test_state_graphics_only(self):
+        payload = verify['payload']
+        compare = verify['compare_r22']
+        old = dict(kernel_args='epoch=9 build-tag=dual-p23 log=1', kernel_sha256='p',
+                   payload_kernel_sha256='packed', firmware_files={k:'old' for k in payload.FILES},
+                   tablet_model='same')
+        new = copy.deepcopy(old)
+        new['kernel_args'] = 'epoch=10 build-tag=dual-r24 log=1'
+        changed = {payload.CONFIG, payload.KERNEL+'.adt', payload.KERNEL+'.gpuaddon', payload.KERNEL+'.trustcache'}
+        for k in changed:
+            new['firmware_files'][k] = 'new'
+        compare(old,new,state=True)
+        for k in payload.FILES:
+            bad = copy.deepcopy(new)
+            bad['firmware_files'][k] = 'old' if k in changed else 'bad'
+            with self.assertRaises(ValueError):
+                compare(old,bad,state=True)
+        for key in ('kernel_sha256','payload_kernel_sha256','tablet_model','kernel_args'):
+            with self.assertRaises(ValueError):
+                compare(old,dict(new, **{key:'other'}),state=True)
+        with self.assertRaises(ValueError):
+            compare(old,new,state=True,viewport=True)
+
+
 class Counters(unittest.TestCase):
     def test_roundtrip(self):
         for mode in range(3):
             rows = [sample(i,mode=mode) for i in range(2,6)]
             self.assertEqual(perf.validate(rows[0]), rows[0])
             report = perf.summarize(rows)['governor']
+            self.assertEqual(report['kernel_profile'], ui.PROFILES[mode][2])
+            self.assertEqual(report['release'], ui.PROFILES[mode][2] if mode else None)
+            if not mode:
+                self.assertEqual(report['compatible_releases'], ['R23P', 'R23F', 'R24'])
             self.assertEqual(report['slots'], [2,5])
             self.assertEqual(report['counts']['gold_raised'], 21 if mode == 1 else 0)
             self.assertEqual(report['counts']['memory_sent'], 3 if mode == 2 else 0)
@@ -144,6 +176,15 @@ class Counters(unittest.TestCase):
             path.write_bytes(gzip.compress(buf,compresslevel=1))
             rows, info = perf.residual_rows(path,rows[1:],release='R23P')
             self.assertEqual(info['usb_verified'],3)
-            for kw in ({},{'release':'R23S'},{'r23':True},{'release':'R23P','r22c':True}):
+            for kw in ({},{'release':'R23S'},{'release':'R24'},{'r23':True},{'release':'R23P','r22c':True}):
                 with self.assertRaises(ValueError):
                     perf.residual_rows(path,rows,**kw)
+            for n in range(5):
+                offset = (33+n*16)*4096
+                buf[offset:offset+64] = buf[offset:offset+64].replace(b'dual-p23',b'dual-r24')
+            path.write_bytes(gzip.compress(buf,compresslevel=1))
+            trial, meta = perf.residual_rows(path,rows,release='R24')
+            self.assertEqual(meta['usb_verified'],3)
+            self.assertEqual(trial,rows)
+            with self.assertRaises(ValueError):
+                perf.residual_rows(path,rows,release='R23P')

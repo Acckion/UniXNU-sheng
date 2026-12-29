@@ -870,7 +870,7 @@ def main():
     displaced.add_argument("--recover-r23", action="store_true",
                            help="require R23 slot tags when checking displaced slots against USB")
     displaced.add_argument("--recover-policy", choices=list(policy.RELEASES),
-                           help="require matching R23P, R23S or R23D tags and governor counters")
+                           help="require matching R23P, R23F, R24, R23S or R23D tags and governor counters")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()

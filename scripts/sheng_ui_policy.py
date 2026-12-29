@@ -8,6 +8,13 @@ PROFILES = (("Observe", "dual-p23", "R23P"),
             ("Memory", "dual-d23", "R23D"))
 TAGS = {tag.encode(): i for i, (_, tag, _) in enumerate(PROFILES)}
 RELEASES = {label: tag.encode() for _, tag, label in PROFILES}
+# The state reuse trial deliberately shares the R23P kernel. USB alone identifies
+# the governor profile. The package tag and Metal stream identify the plugin.
+STATE_TAG = "dual-r24"
+TAGS[b"dual-f23"] = 0
+RELEASES["R23F"] = b"dual-f23"
+TAGS[STATE_TAG.encode()] = 0
+RELEASES["R24"] = STATE_TAG.encode()
 NAMES = ("profile valid windows framing boosted headroom gold_possible gold_requested "
          "gold_raised contacts bcm_ready memory_possible memory_requested memory_sent "
          "tier1 tier2 limited failures gpu_busy").split()
@@ -37,6 +44,11 @@ def kernel_tag(blob, root=None):
     return PROFILES[i][1]
 
 
+def state_tag(blob):
+    require(kernel_tag(blob) == "dual-p23", "R24 requires the passive R23P kernel")
+    return STATE_TAG
+
+
 def check_vector(values):
     require(len(values) == len(NAMES) and all(type(v) is int and 0 <= v < (1 << 32) for v in values),
             "malformed governor vector")
@@ -63,7 +75,10 @@ def report(rows):
     p = mode(rows[0])
     require(p is not None and all(mode(r) == p and r.get("start_us") == rows[0].get("start_us")
                                   for r in rows), "mixed governor profiles or boots")
-    result = {"release": PROFILES[p][2], "profile": PROFILES[p][0],
+    versions = [name for name, tag in RELEASES.items() if TAGS[tag] == p]
+    result = {"release": versions[0] if len(versions) == 1 else None,
+              "kernel_profile": PROFILES[p][2], "profile": PROFILES[p][0],
+              "compatible_releases": versions,
               "missing_samples": 0, "counts": None}
     prev = first = None
     indices = []

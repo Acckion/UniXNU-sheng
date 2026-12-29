@@ -121,8 +121,10 @@ def main():
     if not __debug__:
         raise ValueError("enable host assertions")
     for tree, digest in [(args.r22c, "7dc31dbe107203fa6282121966cd197b8b4d6840cbc8bb6ded5cee2cbfcc5e6a"),
-                         (args.candidate, "c7eb8d3d2b63ee1abdf2787f440426d5bf2fbd1c44bf97ce2ee7be553e79ebd2")]:
-        if hashlib.sha256((tree / "cpp/pm4-a740/src/emitter.cpp").read_bytes()).hexdigest() != digest:
+                         (args.candidate, ("c7eb8d3d2b63ee1abdf2787f440426d5bf2fbd1c44bf97ce2ee7be553e79ebd2",
+                                           "9cb3658e3a37533386e222ea5439d4674037ca7d73b8049741d727c6a9077654"))]:
+        allowed = digest if isinstance(digest, tuple) else (digest,)
+        if hashlib.sha256((tree / "cpp/pm4-a740/src/emitter.cpp").read_bytes()).hexdigest() not in allowed:
             raise ValueError("unexpected PM4 implementation")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve()

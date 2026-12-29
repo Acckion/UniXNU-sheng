@@ -15,6 +15,7 @@ MM = "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
 BEFORE = "00124768fa6a3086fac09ce4b86813bd004cfb6afec4928c71695585c7726279"
 AFTER = "585ae32b093efdd69512629f0496cbdd312006a7ec5701d2e26fc543b83d1a11"
 CACHE = "17d405cdf3325f2f2c32a19a779742f2c175a035e358211ff201bdfd9405d2fc"
+STATE = "142bcaa6187c2a81343ea025be5c69826b259f94e3149573c291f76243e181ff"
 VIEWPORT = "a7d49e7e6621f0626bfab15b55eb15e872628063ac4b3adcc07f4fbe3a371392"
 SUITE = "ae4a38a88f73f632353c8dd3a7150d4d91b2ea49f5e60187db5ebf3d2b5c38ef"
 EMITTER = "7dc31dbe107203fa6282121966cd197b8b4d6840cbc8bb6ded5cee2cbfcc5e6a"
@@ -81,13 +82,14 @@ def main():
     left, right = args.control.resolve(), args.candidate.resolve()
     old = checked(left / MM, BEFORE)
     candidate = hashlib.sha256((right / MM).read_bytes()).hexdigest()
-    if candidate not in (AFTER, CACHE, VIEWPORT):
+    if candidate not in (AFTER, CACHE, VIEWPORT, STATE):
         raise ValueError("expected a reviewed tablet compositor tree")
     new = checked(right / MM, candidate)
     cpp = right / "cpp/pm4-a740"
     test = cpp / "tests/pm4_a740_test.cpp"
     suite = checked(test, SUITE)
     checked(cpp / "src/emitter.cpp",
+            "9cb3658e3a37533386e222ea5439d4674037ca7d73b8049741d727c6a9077654" if candidate == STATE else
             "c7eb8d3d2b63ee1abdf2787f440426d5bf2fbd1c44bf97ce2ee7be553e79ebd2"
             if candidate == VIEWPORT else EMITTER)
     header = "ShengFetchRegions.h"

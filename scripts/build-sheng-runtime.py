@@ -182,6 +182,26 @@ def metal_sources(tree, work):
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
             raise ValueError("unexpected compositor source: " + name)
     patches.extend((stats, viewport))
+    state = HERE.parent / "patches/tablet-gpu/sheng-state.patch"
+    if hashlib.sha256(state.read_bytes()).hexdigest() != \
+            "a876b120a6fc8f39fce334bd9a276a861f521dcfdeca07de9d6674ca4a5f86bd":
+        raise ValueError("unreviewed A740 default state replay")
+    apply_checked(state)
+    for name, expected in (
+            ("cpp/pm4-a740/include/pm4_a740/ib_writer.hpp",
+             "2545d0f9924e67efd35586160e66ff0aabc59d89a6fbeb603555d079eda37fb3"),
+            ("cpp/pm4-a740/src/sysmem_3d.cpp",
+             "7e726f47bb4a11c54701890a4e5cb9c9c61a594cc62f50b13e4c359927cd3c16"),
+            ("cpp/pm4-a740/include/pm4_a740/ShengPassStats.h",
+             "f8fc35a6be687c9b3f71604852957571a45e37357458791d15fa2ad477923e82"),
+            ("cpp/pm4-a740/src/emitter.cpp",
+             "9cb3658e3a37533386e222ea5439d4674037ca7d73b8049741d727c6a9077654"),
+            ("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm",
+             "142bcaa6187c2a81343ea025be5c69826b259f94e3149573c291f76243e181ff"),
+    ):
+        if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("unexpected state replay input " + name)
+    patches.append(state)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

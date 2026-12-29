@@ -67,7 +67,8 @@ def main():
     for path, digest in [(tree/p, h) for p, h in INPUTS.items()] + [(pack, PACK)]:
         observed = hashlib.sha256(path.read_bytes()).hexdigest()
         if (path == tree / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm" and
-                observed == "a7d49e7e6621f0626bfab15b55eb15e872628063ac4b3adcc07f4fbe3a371392"):
+                observed in ("a7d49e7e6621f0626bfab15b55eb15e872628063ac4b3adcc07f4fbe3a371392",
+                             "142bcaa6187c2a81343ea025be5c69826b259f94e3149573c291f76243e181ff")):
             continue
         if observed != digest:
             raise ValueError(f"Unexpected input {path.name}")

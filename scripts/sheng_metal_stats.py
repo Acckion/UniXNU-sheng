@@ -16,6 +16,9 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "fp16": ("nmv2-sheng-fp16-v1", "n clear small ubwc planned match tried kept pixels lost"),
+    "state": ("nmv2-sheng-state-v1", "n single hit direct big clear load ubwc fb one lost"),
+    "encode": ("nmv2-sheng-encode-v1", "n batches ns us250 ms1 ms3 lost"),
     "size": ("nmv2-sheng-size-v1", "n sys small medium large over pixels one fb vp elide lost"),
     "rt": ("nmv2-sheng-rt-v1", "n single clear load store tiled ubwc fp16 lost"),
     "region": ("nmv2-sheng-region-v1", "n ext disjoint later full"),
@@ -56,13 +59,26 @@ def decode(text):
             return None
         if group == "air" and (data["entries"] > 512 or data["bytes"] > 4194304):
             return None
-        if group in ("size", "rt") and not pass_counts_valid(group, data):
+        if group in ("size", "rt", "fp16", "state", "encode") and not pass_counts_valid(group, data):
             return None
         return group, data
     return None
 
 
 def pass_counts_valid(kind, d):
+    if kind == "state":
+        return (d["direct"] <= d["hit"] <= d["single"] and
+                max(d["clear"] + d["load"], d["ubwc"], d["fb"], d["one"]) <= d["big"] <= d["single"])
+    if kind == "encode":
+        a, b, c = d["us250"], d["ms1"], d["ms3"]
+        minimum = 250_000*(a-b) + 1_000_000*(b-c) + 3_000_000*c
+        ceiling = (d["batches"]-a)*249_999 + (a-b)*999_999 + (b-c)*2_999_999
+        return (d["batches"] >= a >= b >= c and minimum <= d["ns"] and
+                (c > 0 or d["ns"] <= ceiling))
+    if kind == "fp16":
+        return (d["clear"] >= d["small"] >= d["ubwc"] >= d["planned"] >=
+                d["match"] >= d["tried"] >= d["kept"] and
+                4096 * d["kept"] <= d["pixels"] <= 65536 * d["kept"])
     if kind == "size":
         return (sum(d[k] for k in ("small", "medium", "large", "over")) == d["sys"] and
                 max(d["one"], d["fb"], d["vp"]) <= d["sys"] and d["elide"] <= d["vp"] and
@@ -90,14 +106,23 @@ def summarize(records):
         (t0, a), (t1, b) = rows[0], rows[-1]
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
-        if kind in ("size", "rt"):
+        if kind in ("size", "rt", "fp16", "state", "encode"):
             if delta["lost"] or not pass_counts_valid(kind, delta):
                 out[kind] = dict(samples=len(rows), status="incomplete", dropped=delta["lost"])
                 continue
+            if kind == "fp16":
+                result.update(kept_per_submit=round(delta["kept"] / delta["n"], 3),
+                              fallback=delta["tried"] - delta["kept"])
             if kind == "size":
                 result.update(sysmem_per_submit=round(delta["sys"] / delta["n"], 3),
                               viewport_bytes_avoided=delta["elide"] * 30 * 4,
                               elided_pct=ratio(delta["elide"], delta["sys"] - delta["elide"]))
+            if kind == "state":
+                result.update(replay_pct=ratio(delta["hit"], delta["single"]-delta["hit"]),
+                              replayed_dwords=delta["hit"]*39)
+            if kind == "encode":
+                n = delta["batches"]
+                result["mean_encode_us"] = round(delta["ns"]/(1000*n), 3) if n else None
         if kind == "air":
             result.update(hit_pct=ratio(delta["hit"], delta["miss"]),
                           final_entries=b["entries"], final_bytes=b["bytes"],
