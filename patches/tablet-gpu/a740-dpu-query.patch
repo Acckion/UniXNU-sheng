@@ -1,0 +1,27 @@
+--- a/NativeAdrenoUserClient.cpp
++++ b/NativeAdrenoUserClient.cpp
+@@ -305,6 +305,10 @@
+     anchor.ubwc_comp_gen = 0;
+     return invalidated;
+ }
++/* sheng 24A446 trial. The DPU owns this live policy, including mode changes.
++ * Require its definition at link time. Do not infer the policy from GPU support. */
++extern "C" volatile int32_t native_dpu9_ubwc_mode;
++
+ IOReturn NativeAdrenoUserClient::query(NativeAdrenoAbiParams *params)
+ {
+     if(!params)return kIOReturnBadArgument;
+@@ -321,6 +325,13 @@
+         NativeAdrenoParamsImportUncachedProbe |
+         NativeAdrenoParamsScanoutCancelReturn |
+         (ubwcCompanionStateSupported()?NativeAdrenoParamsUbwcCompanionState:0u);
++    /* NativeMetal reserves bits 10..11. Only the display compositor can
++     * request this trial. The normal DPUQ, format and pairing checks still
++     * decide whether any individual surface can use a companion. */
++    if(render_server_ && (params->flags & NativeAdrenoParamsUbwcCompanionState) &&
++       native_adreno_dpu_ubwc_ready() &&
++       __atomic_load_n(&native_dpu9_ubwc_mode, __ATOMIC_ACQUIRE)==2)
++        params->flags |= 2u << 10;
+     params->max_bo_bytes=maxBoBytes();
+     return kIOReturnSuccess;
+ }

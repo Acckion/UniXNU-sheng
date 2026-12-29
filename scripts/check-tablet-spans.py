@@ -10,7 +10,7 @@ import tempfile
 import sheng_tablet_drivers as tablet
 
 
-def check(tree, out):
+def check(tree, out, extra_client_check=None):
     kit = tree / 'drivers/Adreno740'
     smmu = tree / 'kits/ArmSmmu4K'
     pm4 = tree / 'kits/AdrenoPM4'
@@ -57,6 +57,8 @@ def check(tree, out):
                   for name in ('Ring', 'Preempt', 'Submit', 'UserClient', 'Timer'))
     run('hybrid_16k_4k', client)
     run('userclient', client)
+    if extra_client_check is not None:
+        extra_client_check(kit, out, client, compile_one, run)
 
 
 if __name__ == '__main__':

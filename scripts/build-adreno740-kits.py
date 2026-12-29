@@ -6,8 +6,6 @@ from kernel_target import TRIPLE
 ROOT = Path(__file__).resolve().parents[1]
 c_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
 cxx_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
-out = ROOT / 'build/adreno740'
-out.mkdir(parents=True, exist_ok=True)
 sources = [ROOT / 'kits/Sm8550Platform' / name for name in ('ShengGmu.c', 'ShengGmuCommandDb.c')]
 sources += [ROOT / 'kits/sheng/ShengGmuVotes.c']
 sources += [ROOT / 'kits/AdrenoFirmware' / name for name in
@@ -19,11 +17,33 @@ objects = []
 # Use a private, digest-checked source and fingerprint the bytes that are
 # actually compiled. The shared component remains pristine for other targets.
 replaced = {}
-if (TRIPLE == "arm64e-apple-ios27.0" and os.getenv("UNIXNU_XNU_TARGET") != "macosx" and
-        (os.getenv("UNIXNU_IPSW_BUILD") or "24A446") == "24A446"):
+# This experiment uses a separate archive. A release build cannot select it
+# by inheriting a shell variable or by finding an old trial object.
+query_trial = sys.argv[1:] == ["--sheng-dpu-query-trial"]
+if "--sheng-dpu-query-trial" in sys.argv[1:] and not query_trial:
+    sys.exit("The sheng query trial takes no other options")
+tablet = (TRIPLE == "arm64e-apple-ios27.0" and os.getenv("UNIXNU_XNU_TARGET") != "macosx" and
+          (os.getenv("UNIXNU_IPSW_BUILD") or "24A446") == "24A446")
+out = ROOT / "build/adreno740"
+if query_trial:
+    if (not tablet or os.getenv("UNIXNU_IPSW_BUILD") != "24A446" or not os.getenv("UNIXNU_DEVICE")
+            or os.getenv("UNIXNU_XNU_TARGET") not in ("ios", "iphoneos")):
+        sys.exit("The sheng query trial requires arm64e iPadOS 27.0 (24A446)")
+    stamp = ROOT / "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/.page-size-mode"
+    if stamp.read_text().strip() != "1" or not (out / "NativeAdreno.o").is_file():
+        sys.exit("Use a completed 16 KiB sheng build for the query trial")
+    objects.append(out / "NativeAdreno.o")
+    out = ROOT / "build/adreno740-query-trial"
+    if out.is_symlink() or out.exists():
+        sys.exit("Use a fresh query trial output directory")
+out.mkdir(parents=True, exist_ok=not query_trial)
+if tablet:
     device = Path(os.environ.get("UNIXNU_DEVICE") or (ROOT / "kits/sheng").resolve().parent)
     adapter = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
-    for name in (adapter["MEMORY"], adapter["SUBMIT"]):
+    names = [adapter["MEMORY"], adapter["SUBMIT"]]
+    if query_trial:
+        names.append(adapter["USERCLIENT"])
+    for name in names:
         replaced[name] = adapter["stage"](ROOT / "drivers/Adreno740", name, out / "sheng")
 trace_hash = hashlib.sha256()
 if "NativeAdrenoSubmit.cpp" in replaced:
@@ -88,7 +108,7 @@ for label, key in embedded:
 subprocess.run(['xcrun', 'clang', '-target', TRIPLE, '-Wno-incompatible-sysroot', '-c', out / 'firmware.S',
                 '-o', out / 'firmware.o'], check=True)
 objects.append(out / 'firmware.o')
-archive = out / 'libAdreno740.a'
+archive = out / ('libAdreno740-query-trial.a' if query_trial else 'libAdreno740.a')
 subprocess.run(['xcrun', 'ar', 'rcs', archive, *objects], check=True)
 defined = subprocess.run(['xcrun', 'nm', '-g', archive], capture_output=True, text=True).stdout
 missing = [s for s in ('_ShengGmuColdStart', '_ShengGmuBuildStartup',
