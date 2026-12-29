@@ -2,6 +2,7 @@
 // Host ASan/UBSan test for package/ShengDpu9Backend.cpp against GopFramebuffer NativeDpuBackend.h
 // and UniXNU-sm8550-common Sm8550Dpu9*.h.
 #define SHENG_DPU9_HOST_TEST 1
+#define SHENG_DPU9_TABLET_R19 1
 #include "../ShengDpu9Backend.cpp"
 
 extern "C" bool sheng_dp_dpu_is_active(void) { return false; }
@@ -161,6 +162,31 @@ int main() {
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppFetchConfig] == 0x87u);
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrcYstride1] == 0u);
     assert((mock.mdp[v0 + sm8550_dpu9::kSsppSrcOpMode] & kMdpOpBwcEn) == 0u);
+
+    // Ownership still comes from the ABI. The query sees every published slot,
+    // including replacement, alias lifetime and the upper internal slot group.
+    assert(nativeDpuBackendSlotMask(ops, true) == 0x0f0fu);
+    assert(!native_adreno_is_dpu_scanout_surface(0u));
+    for (unsigned i = 8; i < 12; ++i) {
+        const uint64_t pa = 0x940000000ull + i * 0x4000u;
+        native_dpu_set_scanout_slot(i, pa);
+        assert(native_adreno_is_dpu_scanout_surface(pa));
+        native_dpu_set_scanout_slot(i, pa + 0x40000u);
+        assert(!native_adreno_is_dpu_scanout_surface(pa));
+        assert(native_adreno_is_dpu_scanout_surface(pa + 0x40000u));
+        native_dpu_set_scanout_slot(i, 0u);
+        assert(!native_adreno_is_dpu_scanout_surface(pa + 0x40000u));
+    }
+    assert(sheng_dpu_perf[0] == 8u && sheng_dpu_perf[1] == 16u);
+    assert(sheng_dpu_perf[2] == 8u && sheng_dpu_perf[3] == 8u);
+    native_dpu_set_scanout_slot(12u, 0x970000000ull);
+    assert(!native_adreno_is_dpu_scanout_surface(0x970000000ull));
+    native_dpu_set_scanout_slot(3u, 0x980000000ull);
+    native_dpu_set_scanout_slot(9u, 0x980000000ull);
+    native_dpu_set_scanout_slot(3u, 0u);
+    assert(native_adreno_is_dpu_scanout_surface(0x980000000ull));
+    native_dpu_set_scanout_slot(9u, 0u);
+    assert(!native_adreno_is_dpu_scanout_surface(0x980000000ull));
 
     // Registry + DPUQ slot hooks (internal slots 0..3 and external DP slots 4..6).
     native_dpu_set_scanout_slot(0u, 0x930000000ull);

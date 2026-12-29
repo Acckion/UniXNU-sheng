@@ -39,7 +39,20 @@ extern "C" bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
 #include <pexpert/pexpert.h>
 #endif
 
+// Relaxed statistics only. No physical addresses or surface keys leave the registry.
+// High publications, DPUQ queries, hits, high hits, plan hits, misses, bypasses,
+// multi-layer presents and full UBWC pipe programs, respectively.
+extern "C" { uint32_t sheng_dpu_perf[9]; }
+
 namespace {
+#if defined(SHENG_DPU9_TABLET_R19)
+constexpr bool kTabletOptimizations = true;
+#else
+constexpr bool kTabletOptimizations = false;
+#endif
+static inline void countDpu(unsigned index) {
+    if (kTabletOptimizations) __atomic_fetch_add(&sheng_dpu_perf[index], 1u, __ATOMIC_RELAXED);
+}
 
 constexpr uint32_t kShengPanelWidth  = 3048u;
 constexpr uint32_t kShengPanelHeight = 2032u;
@@ -807,7 +820,13 @@ const NativeDpuBackendOps gShengDpu9Ops = {
 // are unique and retained while registered).
 namespace {
 constexpr unsigned kUbwcMaxEntries = 64u;
-constexpr unsigned kScanoutMaxSlots = 8u;
+// v1 multi-layer uses 0..3 and 8..11. A descriptor in the upper four
+// slots used to be invisible to the producer's existing eligibility query.
+// The framebuffer still owns allocation, DP reservations and pin lifetimes.
+constexpr unsigned kScanoutMaxSlots = kTabletOptimizations ? native_dpu::kMaxDirectSlots : 8u;
+static_assert(native_dpu::kMaxDirectSlots == 12u, "recheck scanout ownership for a new backend ABI");
+static_assert((native_dpu::kDefaultSlotMaskMultiDpSafe >> native_dpu::kMaxDirectSlots) == 0,
+              "scanout slots missing from DPUQ");
 
 struct UbwcRegistryEntry {
     uint64_t physical = 0u;
@@ -996,13 +1015,20 @@ uint32_t native_dpu_ubwc_hbb(void) {
 }
 
 void native_dpu_set_scanout_slot(unsigned slot, uint64_t physical) {
-    if (slot < kScanoutMaxSlots) __atomic_store_n(&gScanoutSlotPa[slot], physical, __ATOMIC_RELEASE);
+    if (slot >= kScanoutMaxSlots) return;
+    __atomic_store_n(&gScanoutSlotPa[slot], physical, __ATOMIC_RELEASE);
+    if (slot >= 8 && physical) countDpu(0);
 }
 
 bool native_adreno_is_dpu_scanout_surface(uint64_t first_pa) {
     if (!first_pa) return false;
+    countDpu(1);
     for (unsigned i = 0; i < kScanoutMaxSlots; ++i) {
-        if (__atomic_load_n(&gScanoutSlotPa[i], __ATOMIC_ACQUIRE) == first_pa) return true;
+        if (__atomic_load_n(&gScanoutSlotPa[i], __ATOMIC_ACQUIRE) == first_pa) {
+            countDpu(2);
+            if (i >= 8) countDpu(3);
+            return true;
+        }
     }
     return false;
 }
