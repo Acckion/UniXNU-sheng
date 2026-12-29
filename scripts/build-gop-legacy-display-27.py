@@ -359,7 +359,8 @@ def compile_cpp_asm(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
-compile_cpp(source, OUT / 'LegacyDisplayProbe.o', () if MACOS else (
+ui_extra = ('-DSHENG_UI_POLICY=1',) if not MACOS and BUILD == '24A446' else ()
+compile_cpp(source, OUT / 'LegacyDisplayProbe.o', () if MACOS else (*ui_extra,
     '-DSHENG_SOFTWARE_AES_24A446=1', '-DSHENG_IPAD_PANEL_24A446=1'))
 support = OUT / 'LegacyDisplaySupport27.cpp'
 support.write_text('''// SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -698,7 +699,7 @@ audio_extra = ('-DSHENG_NATIVE_IOA2_AUDIO=1', '-I', str(IOA2 / 'include')) if US
 dpu9_extra = ('-I', str(ROOT / 'drivers/GopFramebuffer'), '-I', str(ROOT / 'kits/Sm8550Platform'))
 if not MACOS and BUILD == '24A446':
     dpu9_extra += ('-DSHENG_DPU9_TABLET_R19=1',)
-for stem, extra in [('CpuFreqProbe', ()), ('ThermalProbe', ()), ('BoardClock', ()), ('GpuMemoryPool', ()), ('WifiProbe', ('-I', str(WIFI / 'include'))),
+for stem, extra in [('CpuFreqProbe', ui_extra), ('ThermalProbe', ()), ('BoardClock', ()), ('GpuMemoryPool', ()), ('WifiProbe', ('-I', str(WIFI / 'include'))),
                     ('WifiAwdl', ('-I', str(WIFI / 'include'))),
                     ('BluetoothProbe', (*bt_extra, '-I', str(BLUETOOTH / 'include'), '-I', str(ROOT / 'kits/Sm8550Platform'))),
                     ('AdspProbe', ()), ('ShengFastRpc', ('-Oz',)), ('AudioProbe', audio_extra),
@@ -1245,7 +1246,7 @@ sources = tablet_sources + [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.c
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreIdentityFile.h',
            ROOT / f'scripts/hid-device-{BUILD}.json', hid_probe]
-sources += [KITS / name for name in ('CpuFreqProbe.cpp', 'CpuFreqSnapshot.h', 'ThermalPolicy.h', 'ThermalProbe.h', 'ThermalProbe.cpp', 'ThermalLevel.h', 'ThermalLevel.cpp', 'GpuPowerProbe.cpp', 'GpuDcvsPolicy.h', 'GpuIfpc.h', 'GpuLlcc.h')]
+sources += [KITS / name for name in ('CpuFreqProbe.cpp', 'ShengUiPolicy.h', 'CpuFreqSnapshot.h', 'ThermalPolicy.h', 'ThermalProbe.h', 'ThermalProbe.cpp', 'ThermalLevel.h', 'ThermalLevel.cpp', 'GpuPowerProbe.cpp', 'GpuDcvsPolicy.h', 'GpuIfpc.h', 'GpuLlcc.h')]
 sources += [KITS / name for name in ('BluetoothProbe.cpp', 'BluetoothFirmware.h', 'BluetoothHciTrace.h', 'WcnPower.h')]
 sources += [KITS / name for name in ('AudioProbe.cpp', 'ShengAudioReach.c', 'ShengAudioReach.h', 'ShengGpr.c', 'ShengGpr.h',
             'ShengAudioStream.h', 'ShengAudioOob.h', 'ShengCs35l43.c', 'ShengCs35l43.h', 'ShengStockFallbackEq.h',

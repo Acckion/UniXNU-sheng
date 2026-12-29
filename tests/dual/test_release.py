@@ -522,11 +522,19 @@ class ControlImage(unittest.TestCase):
                 check(old, new | dict(kernel_args=args))
 
     def test_r20_encoder_reader_contract(self):
+        import sheng_ui_policy as ui
         check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['verify_perf_schema']
         source = (SCRIPTS.parent / 'package/ShengPerf.inc').read_text()
         fmt = source.split('static const char fmt[]', 1)[1].split(';', 1)[0]
         prefix = ''.join(re.findall('"([^"]*)"', fmt)).encode()
-        kernel = prefix + b'\0 lost=%u,%u,%u\n\0'
+        suffix = b'\0 lost=%u,%u,%u\n\0'
+        marker = ui.MARKER + str(ui.profile()).encode() + b'\0'
+        self.assertEqual(check(prefix + suffix + marker, governor=True)['simulated_latches'], 360)
+        with self.assertRaises(ValueError):
+            check(prefix + suffix + marker)
+        kernel = re.sub(rb'governor=[^ ]+ ', b'', prefix) + suffix
+        with self.assertRaises(ValueError):
+            check(kernel + marker, governor=True)
         self.assertEqual(check(kernel)['simulated_latches'], 360)
         for bad in (kernel + kernel, kernel[:-2], kernel.replace(b'us=%llu', b'us=%u'),
                     kernel.replace(b'heat=%d', b'heat=%u'), kernel.replace(b'usb_link', b'wrong')):

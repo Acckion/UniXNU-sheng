@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 import sheng_data_volume
+import sheng_ui_policy as ui
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -262,7 +263,7 @@ def compare_metal(left, right):
                 plugin_sha256=hashlib.sha256(right[program][1]).hexdigest(), shader_pack_equal=True)
 
 
-def verify_perf_schema(kernel):
+def verify_perf_schema(kernel, *, governor=False):
     """Match the linked format string to the host parser and replay a full row."""
     import sheng_perf as perf
 
@@ -270,6 +271,10 @@ def verify_perf_schema(kernel):
             'gpu dpu start_us pressure usb_link planes work buffers').split()
     keys.extend(perf.R20)
     layout = perf.LAYOUT | perf.EXTENSION | perf.V2 | perf.R20
+    if governor:
+        ui.kernel_tag(kernel)
+        keys.extend(ui.LAYOUT)
+        layout |= ui.LAYOUT
     require(set(keys) | {'lost'} == set(layout) and layout['lost'] == 3, 'unexpected telemetry columns')
     fields = [k + '=' + ','.join(perf.number_format(k, i) for i in range(layout[k])) for k in keys]
     expected = perf.LINE2 + ' '.join(fields).encode() + b' frames='
@@ -279,6 +284,8 @@ def verify_perf_schema(kernel):
     require(len(widest.replace(b'%d', b'-2147483648')) < 2900, 'telemetry prefix may be cut off')
     # A synthetic probe, never presented as a captured frame count.
     values = {k: [0]*layout[k] for k in keys}
+    if governor:
+        values['governor'][0] = ui.profile()
     values.update(us=[9_000_000], start_us=[1], events=[0, 1800],
                   mem=[10 << 30, 10 << 30, 10 << 30, 644640]+[0]*9)
     prefix = expected.replace(b'%llu', b'%d') % tuple(x for k in keys for x in values[k])
@@ -367,8 +374,8 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C") else a.reference_uefi_fd
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C") else "android"
+    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C", "R23") else a.reference_uefi_fd
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C", "R23") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -402,6 +409,51 @@ def compare_r22(before, after, *, cache=False, viewport=False):
     require({k for k in old if old[k] != new[k]} ==
             {payload.CONFIG, payload.KERNEL + '.adt', payload.KERNEL + '.gpuaddon',
              payload.KERNEL + '.trustcache'}, 'unexpected R22 EFI changes')
+
+
+def compare_policy(before, after, target):
+    """Only the kernel, its integrity metadata, epoch, seed and build label may differ."""
+    def stable(record, tag):
+        tokens = record['kernel_args'].split()
+        require(len({x.partition('=')[0] for x in tokens}) == len(tokens)
+                and 'build-tag=' + tag in tokens and any(
+                    x.startswith('epoch=') and x[6:].isdecimal() for x in tokens),
+                'policy trial tag, epoch or duplicate option')
+        return [x for x in tokens if not x.startswith(('epoch=', 'build-tag='))]
+    require(stable(before, 'dual-r23') == stable(after, target) and
+            before['tablet_model'] == after['tablet_model'], 'unexpected policy board change')
+    require(all(before[k] != after[k] for k in ('kernel_sha256', 'payload_kernel_sha256')),
+            'expected a new kernel')
+    old, new = before['firmware_files'], after['firmware_files']
+    require(set(old) == set(new) == set(payload.FILES) and {k for k in old if old[k] != new[k]} ==
+            {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
+             payload.KERNEL + '.crypto-hmac.json'}, 'unexpected policy EFI change')
+
+
+def verify_r23(a, meta, work, new, actual):
+    image, source, report = a.reference_r23
+    previous, receipt, old = verify_tablet(a, work, (image, source), 'R23')
+    prior = json.loads(report.read_text())
+    require(prior['image']['file_sha256'] == receipt['file_sha256'] and
+            prior['image']['payload_sha256'] == receipt['payload_sha256'] and
+            prior['reference_r22c']['image'] == hashfile(a.reference_r22c[0]) and
+            previous['kernel_sha256'] == hashfile(a.tree.parent / 'kernel/kernel.macho') and
+            receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'unexpected R23 control')
+    tag = ui.kernel_tag(actual[payload.KERNEL])
+    compare_policy(previous, meta, tag)
+    require(pack['compare'](old, new, meta['tablet_model'])['changed_properties'] == ['random-seed'],
+            'unexpected policy device-tree change')
+    ctrl = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL])
+    require(hashlib.sha256(ctrl).hexdigest() == previous['firmware_files'][payload.KERNEL] and
+            ui.MARKER not in ctrl, 'unexpected R23 kernel')
+    verify_perf_schema(ctrl)
+    addon = payload.KERNEL + '.gpuaddon'
+    require(hashlib.sha256(actual[addon]).hexdigest() == previous['firmware_files'][addon],
+            'policy trial changed R23 runtime')
+    return previous, old, {payload.KERNEL: ctrl, addon: actual[addon]}, dict(
+        image=receipt['file_sha256'], profile=ui.PROFILES[ui.profile()][2], tag=tag,
+        addon_equal=True, boot_arguments=['epoch', 'build-tag'], performance='needs-device')
 
 
 def verify_r22c(a, meta, work, new, actual):
@@ -771,7 +823,14 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R7 against the installed two-layer R6')
     p.add_argument('--out', type=Path, required=True)
-    p.add_argument('--query-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
+    trials = p.add_mutually_exclusive_group()
+    trials.add_argument('--policy-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
+                        type=lambda v: Path(v).resolve(strict=True),
+                        help='verify a separately relinked R23 input policy')
+    p.add_argument('--reference-r23', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='R23 policy profiles require the R23 Metal-only control')
+    trials.add_argument('--query-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify a separate sheng query link against the original R20 runtime tree')
     a = p.parse_args()
@@ -788,16 +847,20 @@ def main():
             'different J820AP tree or speaker tuning')
     kernel = a.tree.parent / 'kernel/kernel.macho'
     native_path = a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
-    if a.query_trial:
+    require(bool(a.policy_trial) == bool(a.reference_r23), 'missing or extraneous R23 control')
+    if a.query_trial or a.policy_trial:
         control = hashfile(kernel)
-        kernel, native_path = a.query_trial
+        kernel, native_path = a.query_trial or a.policy_trial
         trial = json.loads(kernel.with_suffix('.json').read_text())
         require(control == 'a97dfa94e0658599ae512d6bce421b48e3d1572a32498803acc66a4563cd2024'
                 and trial['inputs']['native_sha256'] == hashfile(native_path)
                 and trial['candidate_sha256'] == proof['candidate_sha256']
                 and trial['adreno_abi_sha256'] == proof['adreno_abi_sha256']
                 == hashfile(a.tree / 'drivers/Adreno740/NativeAdrenoABI.h')
-                and proof['candidate_sha256'] != control, 'foreign query trial or runtime baseline')
+                and proof['candidate_sha256'] != control, 'foreign trial or runtime baseline')
+        if a.policy_trial:
+            require(ui.kernel_tag(native_path.read_bytes()) == ui.kernel_tag(kernel.read_bytes()),
+                    'policy mode changed in prelink')
     require(proof['independent_prelink'] is True and proof['candidate_sha256'] ==
             meta['kernel_sha256'] == hashfile(kernel) and proof['page_size'] == 16384
             and proof['map_sha256'] == hashfile(kernel.with_suffix('.map.json'))
@@ -914,9 +977,15 @@ def main():
                      '_native_adreno_scanout_waits', '_native_adreno_fence_wake',
                      '_native_adreno_submit_us', '_sheng_cpu_idle_mach',
                      '_native_adreno_scanout_released'} <= names, 'missing R20 performance counters')
+        r23_meta, r23_tree, files23 = meta, new, actual
+        if a.policy_trial:
+            require({'_sheng_ui_policy_read', '_sheng_ui_policy_stamp'} <= names, 'missing policy symbols')
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r23_meta, r23_tree, files23, control23 = verify_r23(
+                    a, meta, Path(ref) / 'control23', new, actual)
         with tempfile.TemporaryDirectory(dir=w) as ref:
             c22_meta, c22_tree, filesc22, controlc22 = verify_r22c(
-                a, meta, Path(ref) / 'controlc22', new, actual)
+                a, r23_meta, Path(ref) / 'controlc22', r23_tree, files23)
         with tempfile.TemporaryDirectory(dir=w) as ref:
             r22_meta, r22_tree, files22, control22 = verify_r22(
                 a, c22_meta, Path(ref) / 'control22', c22_tree, filesc22)
@@ -931,7 +1000,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=w) as ref:
             r17_meta, r17_tree, control17 = verify_usb_control(
                 a, r18_meta, Path(ref) / 'control17', r18_tree, addon, a.reference_r17, 'R17', compare_r17)
-            control19['schema'] = verify_perf_schema(actual[payload.KERNEL])
+            control19['schema'] = verify_perf_schema(actual[payload.KERNEL], governor=bool(a.policy_trial))
             prior17 = subprocess.check_output(['mtype', '-i', Path(ref) / 'control17/verify.fat', '::/' + payload.KERNEL])
             require(hashlib.sha256(prior17).hexdigest() == r17_meta['firmware_files'][payload.KERNEL],
                     'R17 control kernel mismatch')
@@ -1027,7 +1096,7 @@ def main():
             '--board', BASE / 'board.toml', '--objects', a.tree / 'build/native-legacy-display/board',
             '--kernel', native_path,
             '--payload-report', a.report], text=True))
-    if a.query_trial:
+    if a.query_trial or a.policy_trial:
         require(hashfile(native_path) == trial['inputs']['native_sha256'] and hashfile(kernel) == proof['candidate_sha256'],
                 'trial input changed while checking')
     require(hashfile(a.image) == receipt['file_sha256'], 'image changed while checking')
@@ -1046,6 +1115,8 @@ def main():
                                 runtime_activation='needs-device')
     summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
+    if a.policy_trial:
+        summary['reference_r23'] = control23
     summary['reference_r22c'] = controlc22
     summary['reference_r22'] = control22
     summary['reference_r20'] = control20

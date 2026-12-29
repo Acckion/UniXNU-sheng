@@ -64,6 +64,19 @@ extern "C" void sheng_gpu_touch_started(void) __attribute__((weak_import));
 #include "ShengPowerPolicy.h"
 #include "ThermalProbe.h"
 #include "ThermalPolicy.h"
+#if defined(SHENG_UI_POLICY)
+#if !SHENG_IPADOS27_TOUCH_WAKE
+#error UI policy trials require the iPadOS 27 input path
+#endif
+#include "ShengUiPolicy.h"
+// A link-time fingerprint for checking the actual kernel against the package tag.
+extern "C" __attribute__((used)) const char sheng_ui_policy_stamp[] = {
+    's','h','e','n','g','-','u','i','-','v','1',':',char('0' + sheng_ui::kMode),0};
+static sheng_ui::Publication uiPublication;
+extern "C" void sheng_ui_policy_read(sheng_ui::Counters *out) {
+    uiPublication.read(*out);
+}
+#endif
 
 extern "C" {
 char native_cpufreq_row[120];
@@ -930,7 +943,7 @@ bool touchWakeAllowed() {
            readPowerMode() != SHENG_PM_LOW_POWER && !readThermalLevel();
 }
 
-void waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigned sleepMs) {
+bool waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigned sleepMs) {
     if (!active && policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL && touchWakeAllowed() &&
         assert_wait_timeout((event_t)&gCpuTouchArmed, THREAD_UNINT, sleepMs, kMillisecondScale) == THREAD_WAITING) {
         __atomic_store_n(&gCpuTouchArmed, 1u, __ATOMIC_SEQ_CST);
@@ -943,7 +956,7 @@ void waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigne
         IOSleep(sleepMs);
     }
     // Consume before the ordinary hidActivity() sample. A later onset belongs to the next poll.
-    __atomic_exchange_n(&gCpuTouchPending, 0u, __ATOMIC_ACQ_REL);
+    return __atomic_exchange_n(&gCpuTouchPending, 0u, __ATOMIC_ACQ_REL) != 0u;
 }
 #endif
 
@@ -989,6 +1002,12 @@ void governorThread(void *, wait_result_t) {
     uint32_t full[3] = {}, late[3] = {};
     uint64_t fullVote[3] = {}, fullState[3] = {};   // sums of MHz over the windows counted in full
     bool active = false, wasSleeping = false;
+#if defined(SHENG_UI_POLICY)
+    sheng_ui::MemoryState uiMemory{};
+    sheng_ui::Counters ui{};
+    ui.v[sheng_ui::Profile] = sheng_ui::kMode;
+    ui.v[sheng_ui::Valid] = 1;
+#endif
     uint32_t memTier = 0;
     uint64_t memDownNs = 0;
     ShengThermalBoostSnapshot lastValidTsnap = {};
@@ -1022,6 +1041,10 @@ void governorThread(void *, wait_result_t) {
                 renderWorkloadSt = {};
                 gameKneeSt = {};
                 memBcmCapSt = {};
+#if defined(SHENG_UI_POLICY)
+                uiMemory.temporary = false;
+                uiMemory.cooldownNs = 0;
+#endif
                 wasSleeping = true;
             } else if (gMemBcm.ready && gMemBcm.inFlight) {
                 lockMemBcm();
@@ -1065,7 +1088,8 @@ void governorThread(void *, wait_result_t) {
         const uint16_t idleSleepMs = (!active && brightQuiet && prePolicy.poll_idle_ms < 32u)
             ? 32u : prePolicy.poll_idle_ms;
 #if SHENG_IPADOS27_TOUCH_WAKE
-        waitForTouchOrPoll(active, prePolicy, active ? prePolicy.poll_active_ms : idleSleepMs);
+        const bool contact = waitForTouchOrPoll(active, prePolicy, active ? prePolicy.poll_active_ms : idleSleepMs);
+        (void)contact;
 #else
         IOSleep(active ? prePolicy.poll_active_ms : idleSleepMs);
 #endif
@@ -1212,6 +1236,22 @@ void governorThread(void *, wait_result_t) {
             renderFraming ? 1 : 0, (uint32_t)busy[2],
             d2Clipped ? 1 : 0, d2Stage2Clip ? 1 : 0, d1HotCores,
             effPressure, ns, gpuBusyPm, d1SumBusy);
+#if defined(SHENG_UI_POLICY)
+        const sheng_ui::Conditions uiState{
+            powerMode == SHENG_PM_AUTO, !panelOff, tsnapFresh,
+            gThermalLegacy || pLmhActive || d2Clipped || gameKneeActive || antiLmhActive ||
+                gMemThermalActive || tsnap.over_any || tsnap.cpu_mc[1] <= 0 || tsnap.cpu_mc[2] <= 0 ||
+                tsnap.lmh_pending[1] || tsnap.lmh_pending[2] ||
+                (&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE)),
+            pHotMc, tsnap.mem_mc, effPressure, gpuBusyPm};
+        ++ui.v[sheng_ui::Windows];
+        ui.v[sheng_ui::Headroom] += sheng_ui::allowed(uiState);
+        ui.v[sheng_ui::Frames] += framing;
+        ui.v[sheng_ui::Boosted] += boost;
+        ui.v[sheng_ui::Contacts] += contact;
+        ui.v[sheng_ui::GpuBusy] += framing && gpuBusyPm >= 500u;
+        uiMemory.tick(ns);
+#endif
         const uint8_t effPolicyThermPct = gThermalLegacy ? policy.thermal_pct : 100u;
         const uint32_t brightSave = __atomic_load_n(&sheng_bright_save, __ATOMIC_ACQUIRE);
         brightQuiet = sheng_cpufreq_bright_quiet_step(
@@ -1290,6 +1330,17 @@ void governorThread(void *, wait_result_t) {
                     while (want < effMax && (uint64_t)l.khz[want] * 100ull < (uint64_t)l.khz[effMax] * 75ull) ++want;
                 }
             }
+#if defined(SHENG_UI_POLICY)
+            // Gold only. Never request turbo. Keep every downstream rail and heat cap.
+            const unsigned ordinaryWant = want;
+            const bool goldPossible = d == 1u && sheng_ui::gold(
+                uiState, framing && renderFraming, boost, busy[d], cur[d], want, effMax);
+            ui.v[sheng_ui::GoldPossible] += goldPossible;
+            if (goldPossible && sheng_ui::kMode == sheng_ui::Gold) {
+                want = effMax;
+                ++ui.v[sheng_ui::GoldRequested];
+            }
+#endif
             if (want > effMax) want = effMax;
             // On SM8550 VDD_APC1 is shared by d1 (4xGold) and d2 (1xX3): voting d2 3187.2 MHz turbo
             // while >= 2 Gold cores are active never delivers 3187 MHz, only lifts Gold voltage/clocks
@@ -1378,6 +1429,10 @@ void governorThread(void *, wait_result_t) {
                     if (want < prevWant || (want < cur[d] && curKHz > antiCap)) thermalUrgent = true;
                 }
             }
+#if defined(SHENG_UI_POLICY)
+            if (sheng_ui::kMode == sheng_ui::Gold && goldPossible &&
+                want > ordinaryWant && want > cur[d]) ++ui.v[sheng_ui::GoldRaised];
+#endif
             if (want > cur[d]) {
                 cur[d] = want; downNs[d] = 0; setLevel(d, want); ++changes[d];
             } else if (want < cur[d]) {
@@ -1512,6 +1567,22 @@ void governorThread(void *, wait_result_t) {
                 : sheng_game_knee_mem_bcm_max_tier(
                       (!gThermalLegacy && gGameKneeEnabled) ? 1 : 0, gameKneeActive ? 1 : 0,
                       policy.mem_bcm_max_tier);
+#if defined(SHENG_UI_POLICY)
+            ++ui.v[sheng_ui::BcmReady];
+            const bool memPossible = gMemBcm.sh0.found && gMemBcm.mc0.found &&
+                uiMemory.possible(uiState, contact, boost, framing, memTier,
+                                  wantTier, maxMemTier, gMemBcm.inFlight);
+            const bool firstVote = sheng_ui::kMode == sheng_ui::Memory && memPossible;
+            ui.v[sheng_ui::MemoryPossible] += memPossible;
+            if (sheng_ui::kMode == sheng_ui::Memory) {
+                memDownHoldNs = uiMemory.hold(memDownHoldNs, wantTier, memTier, uiState, gMemBcm.inFlight);
+                if (firstVote) {
+                    wantTier = 1u;
+                    ++ui.v[sheng_ui::MemoryRequested];
+                }
+            }
+            ui.v[sheng_ui::Limited] += wantTier > maxMemTier;
+#endif
             gMemBcm.wantTier = wantTier;
             gMemBcm.capTier = maxMemTier;
             if (wantTier > maxMemTier) {
@@ -1520,7 +1591,14 @@ void governorThread(void *, wait_result_t) {
             }
             if (wantTier > memTier) {
                 memDownNs = 0;
-                if (applyMemBcmTier(wantTier)) memTier = wantTier;
+                const bool sent = applyMemBcmTier(wantTier);
+                if (sent) memTier = wantTier;
+#if defined(SHENG_UI_POLICY)
+                if (firstVote) {
+                    uiMemory.requested(sent, gMemBcm.inFlight);
+                    ui.v[sheng_ui::MemorySent] += sent;
+                }
+#endif
             } else if (wantTier < memTier) {
                 memDownNs += ns;
                 if (memTier > maxMemTier || memDownNs >= memDownHoldNs) {
@@ -1530,8 +1608,16 @@ void governorThread(void *, wait_result_t) {
                 memDownNs = 0;
                 if (gMemBcm.inFlight) reclaimMemBcmInFlight();
             }
+#if defined(SHENG_UI_POLICY)
+            ui.v[sheng_ui::TierOne] += memTier == 1u;
+            ui.v[sheng_ui::TierTwo] += memTier == 2u;
+            ui.v[sheng_ui::Failures] = gMemBcm.fails;
+#endif
             unlockMemBcm();
         }
+#if defined(SHENG_UI_POLICY)
+        uiPublication.publish(ui);
+#endif
         if (native_cpufreq_rec *ring = native_cpufreq_ring) {
             const uint32_t n = __atomic_fetch_add(&native_cpufreq_count, 1u, __ATOMIC_RELAXED);
             ring[n & (kCpuFreqRing - 1)] = rec;

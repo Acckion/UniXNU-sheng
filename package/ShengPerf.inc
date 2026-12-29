@@ -2,6 +2,10 @@
 // 24A446, native 16 KiB pages. The existing log worker is the sole reader.
 // No new timers, hot-path allocations, VM walks or display register reads.
 #include "ShengPerf.h"
+#if defined(SHENG_UI_POLICY)
+#include "ShengUiPolicy.h"
+extern "C" void sheng_ui_policy_read(sheng_ui::Counters *out);
+#endif
 #include <mach/mach_time.h>
 #include <kern/clock.h>
 #include <sys/event_private.h>
@@ -95,7 +99,16 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         "fence_wake=%llu,%llu,%llu,%llu,%llu,%llu,%llu "
         "idle_us=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu "
         "route=%u,%u,%u,%u,%u,%u "
-        "speed=%u,%u,%u,%u,%u,%u,%u frames=";
+        "speed=%u,%u,%u,%u,%u,%u,%u "
+#if defined(SHENG_UI_POLICY)
+        "governor=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+#endif
+        "frames=";
+#if defined(SHENG_UI_POLICY)
+    sheng_ui::Counters counters{};
+    sheng_ui_policy_read(&counters);
+    const uint32_t *ui = counters.v;
+#endif
     constexpr int prefixCap = 2900, tailCap = 80;
     static_assert(prefixCap + sheng_perf::kFrames * sheng_perf::kFrameChars + tailCap <= sheng_perf::kCap, "bounded telemetry");
     int n = snprintf(out, prefixCap, fmt, slot, (unsigned long long)now, (unsigned long long)firstPanic,
@@ -138,7 +151,12 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         (uint32_t)native_dpu9_stats[2], (uint32_t)native_dpu9_stats[3], native_dpu9_ubwc_diag[0],
         (uint32_t)native_dpu9_ubwc_mode, native_dpu9_ubwc_diag[8], jobs[1],
         __atomic_load_n(&sheng_gpu_busy_pm, __ATOMIC_RELAXED), g[12], native_gpu_dcvs_extra[3],
-        native_gpu_dcvs_extra[4], native_cpufreq_ramp[2], native_cpufreq_ramp[5], native_cpufreq_ramp[8]);
+        native_gpu_dcvs_extra[4], native_cpufreq_ramp[2], native_cpufreq_ramp[5], native_cpufreq_ramp[8]
+#if defined(SHENG_UI_POLICY)
+        , ui[0], ui[1], ui[2], ui[3], ui[4], ui[5], ui[6], ui[7], ui[8], ui[9],
+        ui[10], ui[11], ui[12], ui[13], ui[14], ui[15], ui[16], ui[17], ui[18]
+#endif
+        );
     if (n <= 0 || n >= prefixCap) return 0;
     auto b = sheng_perf::encode(out + n, native_legacy_ring, native_legacy_ring_cap, cursor, end,
                                 now, sheng_contact_edges, edgeCount);

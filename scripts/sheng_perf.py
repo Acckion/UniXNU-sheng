@@ -14,6 +14,7 @@ import runpy
 import struct
 import sys
 import time
+import sheng_ui_policy as policy
 
 MIB = 1 << 20
 LAYOUT = {
@@ -82,6 +83,8 @@ def parse(raw):
         layout = LAYOUT | EXTENSION | V2
         if "phases" in fields:
             layout |= R20
+            if "governor" in fields:
+                layout |= policy.LAYOUT
     require(len(fields) == len(pairs) and set(fields) == set(layout) | {"frames"} and
             all(eq for _, eq, _ in pairs), "unexpected counter set")
     sample = {}
@@ -127,6 +130,8 @@ def parse(raw):
             0 < sample["mem"][3] * PAGE <= sample["mem"][0] and
             sample["mem"][5] <= sample["mem"][3], "unexpected 16 KiB VM accounting")
     require(sample["wdt"][6] <= 1 and sample["wdt"][7] <= 1, "invalid ping flags")
+    if "governor" in sample:
+        policy.check_vector(sample["governor"])
     sample["frames"] = points
     return sample
 
@@ -140,6 +145,8 @@ def validate(row):
         fields = LAYOUT | EXTENSION | V2
         if "phases" in row:
             fields |= R20
+            if "governor" in row:
+                fields |= policy.LAYOUT
     require(set(row) == set(fields) | ({"frames", "stages"} if v2 else {"frames"}), "incomplete sample")
     terms = []
     for key, size in fields.items():
@@ -234,7 +241,7 @@ def read_window(path):
 
 
 # Same counters, separate build identities. A displaced log has no header.
-PHASE_TAGS = (b"dual-r20", b"dual-r22", b"dual-c22", b"dual-r23")
+PHASE_TAGS = (b"dual-r20", b"dual-r22", b"dual-c22", b"dual-r23", *policy.TAGS)
 
 
 def read_slot(data, index, tag):
@@ -253,7 +260,7 @@ def read_slot(data, index, tag):
         row = parse(values[0])
     except ValueError:
         return None
-    if (tag in PHASE_TAGS) != ("phases" in row):
+    if (tag in PHASE_TAGS) != ("phases" in row) or policy.TAGS.get(tag) != policy.mode(row):
         return None
     if row["seq"] != int(head[1]) or row.get("logger_s", int(head[2])) != int(head[2]):
         return None
@@ -297,20 +304,24 @@ def compare(local, usb, written=None):
     return result
 
 
-def residual_rows(path, usb, *, r22=False, r22c=False, r23=False):
+def residual_rows(path, usb, *, r22=False, r22c=False, r23=False, release=None):
     """Find a displaced R19, R20, R22, R22C or R23 run, anchored by two consecutive matching numeric USB rows.
 
     No previous header survives. These rows are evidence only and never counted
     as current or committed. A first-sample clock alone is not a boot identity.
     """
     require(usb and all("start_us" in r for r in usb), "recovery requires R19 or later USB data")
-    require(sum((r22, r22c, r23)) <= 1, "choose a single residual release")
+    require(sum((r22, r22c, r23, release is not None)) <= 1, "choose a single residual release")
     require(not (r22 or r22c or r23) or "phases" in usb[0], "R22 and later require phase counters")
     expected = b"dual-r20" if "phases" in usb[0] else b"dual-r19"
-    if r23:
+    if release is not None:
+        require(release in policy.RELEASES, "unknown policy release")
+        expected = policy.RELEASES[release]
+    elif r23:
         expected = b"dual-r23"
     elif r22 or r22c:
         expected = b"dual-c22" if r22c else b"dual-r22"
+    require(policy.TAGS.get(expected) == policy.mode(usb[0]), "wrong governor record for requested release")
     summarize(usb)
     data, h = read_window(path)
     count, written = h["slot_count"], h["slots_written"]
@@ -337,7 +348,7 @@ def residual_rows(path, usb, *, r22=False, r22c=False, r23=False):
     summarize(sorted(rows + usb, key=lambda r: r["seq"]))
     # The 1000-byte boot line has room for eight tag bytes.
     label = "R22C" if expected == b"dual-c22" else expected.removeprefix(b"dual-").decode().upper()
-    return rows, dict(source=label + " residual slots",
+    return rows, dict(source=(release or label) + " residual slots",
                       previous_header_available=False,
                       current_slots_written=written, residual_samples=len(rows), **checked)
 
@@ -441,6 +452,8 @@ def hardware_summary(rows):
         result["start_us"] = end["start_us"]
         if "phases" in end:
             result["timing"] = timing_window(first, end)
+            if "governor" in end:
+                result["governor"] = policy.report(rows)
             result["r20_latest"] = {k: named(k, keys) for k, keys in R20_NAMES.items()}
         result["window_deltas"].update(
             {key: {name: delta(key, i) for i, name in enumerate(V2_NAMES[key].split())
@@ -670,6 +683,7 @@ def summarize(rows):
                 continue
             require(row["seq"] > prev["seq"] and row["us"] > prev["us"], "mixed boots or time reversal")
             require(("irq" in row, "phases" in row) == ("irq" in prev, "phases" in prev), "mixed counter versions")
+            require(policy.mode(row) == policy.mode(prev), "mixed governor profiles")
             require(row.get("start_us") == prev.get("start_us"), "mixed sessions or counter versions")
             require(not prev["panic_us"] or prev["panic_us"] == row["panic_us"], "changed panic marker")
             if "irq" in row:
@@ -789,6 +803,7 @@ async def capture(duration, path, waiting, stop_file=None):
                     if not rows or row["seq"] != rows[-1]["seq"]:
                         if rows and (row["us"] <= rows[-1]["us"] or row["seq"] < rows[-1]["seq"] or
                                      ("phases" in row) != ("phases" in rows[-1]) or
+                                     policy.mode(row) != policy.mode(rows[-1]) or
                                      row.get("start_us") != rows[-1].get("start_us")):
                             reason = "new boot"
                             break
@@ -854,6 +869,8 @@ def main():
                            help="require R22C slot tags when checking displaced slots against USB")
     displaced.add_argument("--recover-r23", action="store_true",
                            help="require R23 slot tags when checking displaced slots against USB")
+    displaced.add_argument("--recover-policy", choices=list(policy.RELEASES),
+                           help="require matching R23P, R23S or R23D tags and governor counters")
     cmd.add_argument("--from-slot", type=int, default=0)
     cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
     args = cmd.parse_args()
@@ -865,15 +882,16 @@ def main():
         cmd.error("invalid duration")
     if args.compare_usb and not args.window:
         cmd.error("--compare-usb requires --window")
-    if (args.recover or args.recover_r22 or args.recover_r22c or args.recover_r23) and not (args.window and args.compare_usb):
+    recover = args.recover or args.recover_r22 or args.recover_r22c or args.recover_r23 or args.recover_policy
+    if recover and not (args.window and args.compare_usb):
         cmd.error("--recover requires --window and --compare-usb")
     if not 0 <= args.from_slot <= args.to_slot < LIMIT:
         cmd.error("invalid slot range")
     if args.usb:
         rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait, args.stop_file))
-    elif args.recover or args.recover_r22 or args.recover_r22c or args.recover_r23:
+    elif recover:
         rows, meta = residual_rows(args.window, load_rows(args.compare_usb), r22=args.recover_r22,
-                                   r22c=args.recover_r22c, r23=args.recover_r23)
+                                   r22c=args.recover_r22c, r23=args.recover_r23, release=args.recover_policy)
     elif args.window:
         rows, meta = window_rows(args.window)
         if args.compare_usb:
