@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Read sheng R18 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
+"""Read sheng R18/R19 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
 import argparse
 import asyncio
 import collections
@@ -26,6 +26,18 @@ EXTENSION = {"logger_s": 1, "unsupported": 1, "idle": 8, "irq": 8}
 LIMIT = 1 << 32
 PHASE = ("no_recent_touch", "contact", "release_0_200ms", "release_200_1000ms")
 LINE = b"[perf1] "
+LINE2 = b"[perf2] "
+V2 = {"start_us": 1, "pressure": 6, "usb_link": 3, "planes": 11, "work": 11, "buffers": 10}
+V2_NAMES = {
+    "pressure": "available_pages level_pct vm_pressure free_waiters privileged_waiters cleaned_pages",
+    "usb_link": "vbus_override on off",
+    "planes": "high_published scanout_queries hits high_hits plan_hits misses bypasses multi_layer "
+              "ubwc_pipe_programs ubwc_flips ubwc_errors",
+    "work": "validated retired blanks vsync_sent vsync_late jobs over_8ms over_16ms over_33ms over_100ms longest_us",
+    "buffers": "system_created refused live_MiB peak_MiB imported_live imported_KiB imported_peak_KiB "
+               "shared_tables trimmed_tables avoided_bytes",
+}
+UNKNOWN, CLIPPED = 65535, 65534
 WINDOW = 32 * MIB
 PAGE = 16384
 
@@ -37,10 +49,14 @@ def require(condition, error):
 
 def parse(raw):
     """Reject untrusted/partial data. Only numeric fields can appear in the output file."""
-    require(isinstance(raw, bytes) and raw.startswith(LINE) and len(raw) <= 4096, "not a performance row")
+    require(isinstance(raw, bytes) and raw.startswith((LINE, LINE2)), "not a performance row")
+    v2 = raw.startswith(LINE2)
+    require(len(raw) <= (10240 if v2 else 4096), "oversized performance row")
     pairs = [item.partition(b"=") for item in raw[len(LINE):].strip().split(b" ")]
     fields = {k.decode("ascii"): v for k, _, v in pairs}
     layout = LAYOUT | EXTENSION if "logger_s" in fields else LAYOUT
+    if v2:
+        layout = LAYOUT | EXTENSION | V2
     require(len(fields) == len(pairs) and set(fields) == set(layout) | {"frames"} and
             all(eq for _, eq, _ in pairs), "unexpected counter set")
     sample = {}
@@ -53,20 +69,33 @@ def parse(raw):
             if name == "heat" or (name == "wdt" and i == 3):
                 require(-(1 << 31) <= value < (1 << 31), "signed counter out of range")
             else:
-                wide = name in ("us", "panic_us") or (name == "mem" and i < 3)
+                wide = (name in ("us", "panic_us", "start_us") or (name == "mem" and i < 3) or
+                        (name == "buffers" and i == 9))
                 require(0 <= value < 1 << (64 if wide else 32), "unsigned counter out of range")
         sample[name] = ints if size > 1 else ints[0]
     require(0 < sample["us"] and sample["panic_us"] <= sample["us"], "invalid clock")
     encoded = fields["frames"]
     if encoded == b"-":
         encoded = b""
-    require(re.fullmatch(rb"(?:[0-9a-f]{8}){0,360}", encoded) is not None, "invalid frame vector")
+    width = 20 if v2 else 8
+    require(len(encoded) <= width*360 and len(encoded) % width == 0 and
+            re.fullmatch(rb"[0-9a-f]*", encoded) is not None, "invalid frame vector")
     points = []
-    for i in range(0, len(encoded), 8):
+    if v2:
+        require(0 < sample["start_us"] <= sample["us"] and sample["usb_link"][0] in (0, 1),
+                "invalid session start or USB flag")
+        sample["stages"] = []
+    for i in range(0, len(encoded), width):
         value = int(encoded[i:i+8], 16)
         t = sample["us"] - (value & ((1 << 30) - 1))
         require(t > (points[-1][0] if points else 0), "invalid latch order")
         points.append([t, value >> 30])
+        if v2:
+            stage = [int(encoded[j:j+4], 16) for j in (i+8, i+12, i+16)]
+            queued, wait, latch = stage
+            require(stage == [UNKNOWN]*3 or (UNKNOWN not in stage and wait <= queued and
+                                             queued + latch <= t), "invalid timing tuple")
+            sample["stages"].append(stage)
     n = (sample["events"][1] - sample["events"][0]) & 0xffffffff
     require(n >= len(points) and n >= sample["lost"][0], "missing event count")
     require(sample["mem"][0] == 10 << 30 and
@@ -82,7 +111,10 @@ def validate(row):
     """Apply the same validation to numeric JSONL input as to on-device rows."""
     require(isinstance(row, dict), "invalid sample")
     fields = LAYOUT | EXTENSION if "logger_s" in row else LAYOUT
-    require(set(row) == set(fields) | {"frames"}, "incomplete sample")
+    v2 = "start_us" in row
+    if v2:
+        fields = LAYOUT | EXTENSION | V2
+    require(set(row) == set(fields) | ({"frames", "stages"} if v2 else {"frames"}), "incomplete sample")
     terms = []
     for key, size in fields.items():
         values = row[key] if size > 1 else [row[key]]
@@ -91,15 +123,23 @@ def validate(row):
         terms.append(key + "=" + ",".join(map(str, values)))
     require(type(row["frames"]) is list and len(row["frames"]) <= 360, "frame count")
     tokens = []
-    for point in row["frames"]:
+    if v2:
+        require(type(row["stages"]) is list and len(row["stages"]) == len(row["frames"]), "bad stage count")
+    for i, point in enumerate(row["frames"]):
         require(type(point) is list and len(point) == 2 and all(type(x) is int for x in point),
                 "bad frame data")
         stamp, phase = point
         age = row["us"] - stamp
         require(0 <= age < 1 << 30 and 0 <= phase < 4, "bad frame age or phase")
-        tokens.append(f"{(phase << 30) | age:08x}")
+        code = f"{(phase << 30) | age:08x}"
+        if v2:
+            stage = row["stages"][i]
+            require(type(stage) is list and len(stage) == 3 and
+                    all(type(x) is int and 0 <= x <= UNKNOWN for x in stage), "bad stage duration")
+            code += "".join(f"{x:04x}" for x in stage)
+        tokens.append(code)
     terms.append("frames=" + ("".join(tokens) or "-"))
-    return parse(LINE + " ".join(terms).encode("ascii"))
+    return parse((LINE2 if v2 else LINE) + " ".join(terms).encode("ascii"))
 
 
 def load_rows(path):
@@ -150,7 +190,7 @@ def memory_snapshot(node):
 
 
 def window_rows(path):
-    """Trust committed slots of the newest R18 boot only, including after a wrap."""
+    """Trust committed slots of the newest R18/R19 boot only, including after a wrap."""
     with path.open("rb") as source:
         zipped = source.read(2) == b"\x1f\x8b"
         source.seek(0)
@@ -162,18 +202,21 @@ def window_rows(path):
     require((h["header_bytes"], h["msg_first"], h["msg_blocks"]) == (168, 1, 32),
             "unexpected v5 header")
     require((h["magic"], h["version"], h["first_lba"], h["window_blocks"], h["slot_first"],
-             h["slot_blocks"], h["slot_count"], h["tag"].rstrip(b"\0")) ==
-            (b"SHLOG001", 5, 257737472, 8192, 33, 16, 509, b"dual-r18"), "wrong log layout or release")
+             h["slot_blocks"], h["slot_count"]) ==
+            (b"SHLOG001", 5, 257737472, 8192, 33, 16, 509), "wrong log layout or release")
+    tag = h["tag"].rstrip(b"\0")
+    require(tag in (b"dual-r18", b"dual-r19"), "wrong log layout or release")
+    expected = LINE2 if tag == b"dual-r19" else LINE
     count, written = h["slot_count"], h["slots_written"]
     stats = {k: h[k] for k in ("slots_written", "rounds", "state", "write_errors", "uptime_s")}
     out = []
     for i in range(max(0, written - count), written):
         at = (33 + (i % count) * 16) * 4096
         lines = data[at:at+65536].split(b"\0", 1)[0].splitlines()
-        if not lines or not re.fullmatch(rb"#slot %d t=[0-9]+s tag=dual-r18" % i, lines[0]):
+        if not lines or not re.fullmatch(rb"#slot %d t=[0-9]+s tag=%s" % (i, tag), lines[0]):
             continue
-        values = [x for x in lines if x.startswith(LINE)]
-        if len(values) != 1:
+        values = [x for x in lines if x.startswith((LINE, LINE2))]
+        if len(values) != 1 or not values[0].startswith(expected):
             continue
         try:
             row = parse(values[0])
@@ -270,6 +313,17 @@ def hardware_summary(rows):
                       max_irq_and_idle_quiet_s=[round(n / 1e6, 2) for n in silence],
                       irq_delta=[delta("irq", i) for i in range(8)],
                       idle_entries_delta=[delta("idle", i) for i in range(8)])
+    if "stages" in end:
+        result.update({key: named(key, names) for key, names in V2_NAMES.items()})
+        result["start_us"] = end["start_us"]
+        result["window_deltas"].update(
+            {key: {name: delta(key, i) for i, name in enumerate(V2_NAMES[key].split())
+                   if name not in ("longest_us", "vbus_override")} for key in ("planes", "work", "usb_link")})
+        result["window_deltas"]["table_bytes_avoided"] = (
+            end["buffers"][9] - first["buffers"][9]) % (1 << 64)
+        result["pressure_peak"] = max(row["pressure"][2] for row in rows)
+        result["samples_waiting_for_free_pages"] = sum(
+            any(r["pressure"][3:5]) for r in rows)
     return result
 
 
@@ -301,10 +355,71 @@ def touch_runs(rows):
         yield run
 
 
+def duration_stats(values):
+    if not values:
+        return {"n": 0}
+    ordered = sorted(values)
+    return dict(n=len(values), mean_us=round(sum(values) / len(values), 2),
+                p95_us=ordered[math.ceil(.95*len(values))-1],
+                p99_us=ordered[math.ceil(.99*len(values))-1], max_us=ordered[-1])
+
+
+def pipeline(points):
+    """Per-request timings. Intervals can overlap. Do not charge fence time twice."""
+    queue, fence, latch, before = [], [], [], []
+    clipped = missing = overlap = 0
+    prev = None
+    for stamp, stages in points:
+        if UNKNOWN in stages:
+            missing += 1
+        elif CLIPPED in stages:
+            clipped += 1
+        else:
+            q, f, l = stages
+            queue.append(q)
+            fence.append(f)
+            latch.append(l)
+            if prev is not None:
+                gap = stamp - prev - q - l
+                if gap < 0:
+                    overlap += 1
+                else:
+                    before.append(gap)
+        prev = stamp
+    return dict(unknown=missing, saturated=clipped, overlapping=overlap,
+                previous_latch_to_validation=duration_stats(before),
+                validation_to_flip=duration_stats(queue), fence_inside_validation_to_flip=duration_stats(fence),
+                flip_to_latch=duration_stats(latch))
+
+
+def interruptions(rows):
+    """Flag an input/no-latch coincidence for review, never declare a freeze."""
+    samples = []
+    for left, right in zip(rows, rows[1:]):
+        if (right["seq"] != left["seq"] + 1 or right["events"][0] != left["events"][1]
+                or any(left["lost"]) or any(right["lost"]) or right["frames"]
+                or left["dpu"][1] != right["dpu"][1] or left["touch"][1] == right["touch"][1]):
+            continue
+        flag = dict(slot=right["seq"], interval_us=right["us"]-left["us"],
+                    reports=(right["touch"][1]-left["touch"][1]) % LIMIT,
+                    free_MiB=mem_stats(right)["free_MiB"], irq_progress=None)
+        if "irq" in right:
+            flag["irq_progress"] = sum(i != j for i, j in zip(right["irq"], left["irq"]))
+        if "stages" in right:
+            flag.update(validations=(right["work"][0]-left["work"][0]) % LIMIT,
+                        gpu_jobs=(right["work"][5]-left["work"][5]) % LIMIT,
+                        pressure=right["pressure"][2], free_waiters=right["pressure"][3:5],
+                        usb_changed=left["usb_link"] != right["usb_link"])
+        samples.append(flag)
+    return dict(count=len(samples), last=samples[-8:])
+
+
 def touch_summary(rows):
     # Hardware deltas come from whole samples. An edge sample can cover
     # more than one run. Never attribute them to an individual frame.
     by_seq = {row["seq"]: row for row in rows}
+    timings = {stamp: stage for row in rows if not any(row["lost"])
+               for (stamp, _), stage in zip(row["frames"], row.get("stages", []))}
     runs = []
     for run in touch_runs(rows):
         contacts = [i for i, (_, phase, _) in enumerate(run) if phase == 1]
@@ -327,11 +442,13 @@ def touch_summary(rows):
         runs.append(dict(slot_range=[start, end], contact_latches=len(contacts),
                          recent=frame_stats(dt), contact_bounded=frame_stats(bounded),
                          whole_slot_counters=counters))
+        if timings:
+            runs[-1]["pipeline"] = pipeline((stamp, timings[stamp]) for stamp, _, _ in run)
     return runs
 
 
 def summarize(rows):
-    require(rows, "no valid R18 samples")
+    require(rows, "no valid R18/R19 samples")
     intervals = collections.defaultdict(list)
     prev = last = None
     skipped = missing = duplicates = segments = idle_gaps = 0
@@ -348,6 +465,7 @@ def summarize(rows):
                 continue
             require(row["seq"] > prev["seq"] and row["us"] > prev["us"], "mixed boots or time reversal")
             require(("irq" in row) == ("irq" in prev), "mixed counter versions")
+            require(row.get("start_us") == prev.get("start_us"), "mixed sessions or counter versions")
             require(not prev["panic_us"] or prev["panic_us"] == row["panic_us"], "changed panic marker")
             if "irq" in row:
                 require(row["logger_s"] >= prev["logger_s"] and
@@ -398,7 +516,7 @@ def summarize(rows):
                 min_free_MiB=round(min(row["mem"][5] for row in rows)*PAGE/MIB, 3),
                 samples_below_free_min=sum(r["mem"][5] < r["mem"][6] for r in unique),
                 **hardware_summary(unique),
-                touch_runs=touch_summary(unique),
+                touch_runs=touch_summary(unique), input_without_latch=interruptions(unique),
                 pacing={k: frame_stats(intervals[k]) for k in ("interactive", *PHASE[1:])})
 
 
@@ -424,8 +542,11 @@ async def read_usb(phone):
     async with DiagnosticsService(phone) as service:
         node = await service.ioregistry(name="chosen")
     require(isinstance(node, dict), "chosen unavailable")
-    data = node.get("ShengPerfV1")
-    require(data is not None, "no R18 worker snapshot")
+    present = [key for key in ("ShengPerfV1", "ShengPerfV2") if node.get(key) is not None]
+    require(len(present) == 1, "missing or ambiguous R18/R19 worker snapshot")
+    data = node[present[0]]
+    require(isinstance(data, bytes) and data.startswith(LINE2 if present[0].endswith("2") else LINE),
+            "unexpected telemetry version")
     return parse(data), memory_snapshot(node)
 
 
@@ -453,7 +574,8 @@ async def capture(duration, path, waiting):
                         break
                     original_handoff = handoff
                     if not rows or row["seq"] != rows[-1]["seq"]:
-                        if rows and (row["us"] <= rows[-1]["us"] or row["seq"] < rows[-1]["seq"]):
+                        if rows and (row["us"] <= rows[-1]["us"] or row["seq"] < rows[-1]["seq"] or
+                                     row.get("start_us") != rows[-1].get("start_us")):
                             reason = "new boot"
                             break
                         rows.append(row)

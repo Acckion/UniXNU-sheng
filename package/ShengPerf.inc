@@ -4,6 +4,7 @@
 #include "ShengPerf.h"
 #include <mach/mach_time.h>
 #include <kern/clock.h>
+#include <sys/event_private.h>
 extern "C" {
 extern volatile uint64_t (*native_legacy_ring)[2];
 extern volatile uint32_t native_legacy_ring_count, native_legacy_ring_cap;
@@ -20,19 +21,28 @@ extern uint32_t vm_page_speculative_count, c_segment_pages_compressed;
 void sheng_watchdog_sample(uint32_t *v);
 extern volatile uint32_t sheng_idle_enter[8];
 extern uint32_t sheng_platform_unsupported;
+extern uint32_t sheng_dpu_perf[9], sheng_bo_spans[2];
+extern uint64_t sheng_bo_saved_bytes;
+extern volatile uint32_t native_dpu9_ubwc_diag[10];
+extern volatile uint32_t native_adreno_job_time[8], native_adreno_bo_memory[8], native_adreno_import_memory[4];
+extern volatile uint32_t native_usb_stats[54];
+extern uint32_t vm_page_free_wanted, vm_page_free_wanted_privileged, vm_page_cleaned_count;
+extern uint32_t memorystatus_available_pages, memorystatus_level;
+extern vm_pressure_level_t memorystatus_vm_pressure_level;
 void sheng_sample_interrupts(uint32_t *out);
 unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, unsigned loggerS, unsigned panicSeen);
 }
 
 extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, unsigned loggerS, unsigned panicSeen) {
-    if (cap < 4096) return 0;
+    if (cap < sheng_perf::kCap) return 0;
     static uint32_t cursor, publishFailures;
-    static uint64_t firstPanic;
+    static uint64_t firstPanic, firstSample;
     const uint32_t end = __atomic_load_n(&native_legacy_ring_count, __ATOMIC_ACQUIRE);
     const uint32_t edgeCount = __atomic_load_n(&sheng_contact_count, __ATOMIC_ACQUIRE);
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     uint64_t now = ns / 1000u;
+    if (!firstSample) firstSample = now;
     if (panicSeen && !firstPanic) firstPanic = now;
     uint32_t w[8] = {};
     sheng_watchdog_sample(w);
@@ -42,18 +52,26 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
     const volatile uint32_t *d = native_legacy_direct, *c = native_cpufreq_gov;
     const volatile uint32_t *th = native_cpufreq_throttle, *g = native_gpu_dcvs;
     const volatile int32_t *t = native_thermal_now;
+    const volatile uint32_t *s = native_legacy_swapstat, *bo = native_adreno_bo_memory;
+    const volatile uint32_t *jobs = native_adreno_job_time;
+    uint32_t stats[9];
+    for (unsigned i = 0; i < 9; ++i) stats[i] = __atomic_load_n(&sheng_dpu_perf[i], __ATOMIC_RELAXED);
     // Each field is independently sampled. The USB reader deduplicates by
     // (slot, clock) and separately checks scanout-counter continuity.
     static const char fmt[] __attribute__((section("__DATA_CONST,__const"))) =
-        "[perf1] seq=%u us=%llu panic_us=%llu usb_fail=%u events=%u,%u touch=%u,%u "
+        "[perf2] seq=%u us=%llu panic_us=%llu usb_fail=%u events=%u,%u touch=%u,%u "
         "wdt=%u,%u,%u,%d,%u,%u,%u,%u "
         "mem=%llu,%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
         "logger_s=%u unsupported=%u idle=%u,%u,%u,%u,%u,%u,%u,%u irq=%u,%u,%u,%u,%u,%u,%u,%u "
         "cpu=%u,%u,%u,%u,%u,%u,%u,%u,%u heat=%d,%d,%d,%d "
         "gpu=%u,%u,%u,%u,%u,%u "
-        "dpu=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u frames=";
-    constexpr int prefixCap = 1120, tailCap = 80;
-    static_assert(prefixCap + sheng_perf::kFrames * sheng_perf::kFrameChars + tailCap <= 4096, "bounded telemetry");
+        "dpu=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+        "start_us=%llu pressure=%u,%u,%u,%u,%u,%u usb_link=%u,%u,%u "
+        "planes=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+        "work=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+        "buffers=%u,%u,%u,%u,%u,%u,%u,%u,%u,%llu frames=";
+    constexpr int prefixCap = 2380, tailCap = 80;
+    static_assert(prefixCap + sheng_perf::kFrames * sheng_perf::kFrameChars + tailCap <= sheng_perf::kCap, "bounded telemetry");
     int n = snprintf(out, prefixCap, fmt, slot, (unsigned long long)now, (unsigned long long)firstPanic,
         publishFailures, cursor, end, edgeCount, native_touch_hid_reports,
         w[0], w[1], w[2], (int32_t)w[3], w[4], w[5], w[6], w[7],
@@ -66,7 +84,19 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         irq[0], irq[1], irq[2], irq[3], irq[4], irq[5], irq[6], irq[7],
         c[1], c[2], th[1], c[4], c[5], th[4], c[7], c[8], th[7], t[0], t[1], t[2], t[4],
         g[1], g[4], g[3], native_adreno_recovery[0], native_adreno_recovery_fault[0], g[13],
-        d[0], native_legacy_swapstat[10], d[7], d[2], d[3], d[4], d[5], d[9], d[10], d[11], d[12], d[13]);
+        d[0], native_legacy_swapstat[10], d[7], d[2], d[3], d[4], d[5], d[9], d[10], d[11], d[12], d[13], (unsigned long long)firstSample,
+        __atomic_load_n(&memorystatus_available_pages, __ATOMIC_RELAXED), memorystatus_level,
+        (uint32_t)memorystatus_vm_pressure_level, vm_page_free_wanted, vm_page_free_wanted_privileged,
+        vm_page_cleaned_count, (native_usb_stats[10] & 0x10100000u) == 0x10100000u, native_usb_stats[12], native_usb_stats[13],
+        stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
+        native_dpu9_ubwc_diag[5], native_dpu9_ubwc_diag[6],
+        s[0], s[11], s[8], (uint32_t)vsyncEvents[1], (uint32_t)vsyncEvents[3],
+        jobs[0], jobs[2], jobs[3], jobs[4], jobs[5], jobs[6],
+        bo[0], bo[2], bo[4], bo[5], native_adreno_import_memory[0],
+        native_adreno_import_memory[1], native_adreno_import_memory[2],
+        __atomic_load_n(&sheng_bo_spans[0], __ATOMIC_RELAXED),
+        __atomic_load_n(&sheng_bo_spans[1], __ATOMIC_RELAXED),
+        (unsigned long long)__atomic_load_n(&sheng_bo_saved_bytes, __ATOMIC_RELAXED));
     if (n <= 0 || n >= prefixCap) return 0;
     auto b = sheng_perf::encode(out + n, native_legacy_ring, native_legacy_ring_cap, cursor, end,
                                 now, sheng_contact_edges, edgeCount);
@@ -84,7 +114,7 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
     const unsigned bytes = (unsigned)(n + tail);
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     OSData *snapshot = chosen ? OSData::withBytes(out, bytes) : nullptr;
-    if (!snapshot || !chosen->setProperty("ShengPerfV1", snapshot)) ++publishFailures;
+    if (!snapshot || !chosen->setProperty("ShengPerfV2", snapshot)) ++publishFailures;
     OSSafeReleaseNULL(snapshot);
     OSSafeReleaseNULL(chosen);
     return bytes;

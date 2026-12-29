@@ -91,6 +91,80 @@ class Memory(unittest.TestCase):
                 perf.memory_snapshot({k: v for k, v in node.items() if k != key})
 
 
+def line2(n, *points, **change):
+    props = dict(start_us=11_500_000, pressure=[512, 18, 1, 1, 2, 88], usb_link=[1, 1, 0],
+                 planes=[n]*11, work=[n]*11, buffers=[n]*9 + [2**35 + n])
+    props.update(change)
+    encoded = "".join(f"{(phase<<30)|age:08x}{q:04x}{f:04x}{l:04x}" for age, phase, q, f, l in points)
+    return line(n, frames=encoded or "-", **props).replace(perf.LINE, perf.LINE2, 1)
+
+
+class Perf2(unittest.TestCase):
+    def test_phase_costs(self):
+        trace = line2(1, (53000, 1, 3100, 2500, 1000), (41000, 1, 10, 0, 2000),
+                      (35000, 1, 7000, 2000, 3000), (389, 2, 65535, 65535, 65535))
+        decoded = perf.parse(trace)
+        self.assertEqual(perf.validate(decoded), decoded)
+        out = perf.summarize([decoded])
+        self.assertEqual(out["planes"]["high_hits"], 1)
+        self.assertEqual(out["buffers"]["avoided_bytes"], 2**35 + 1)
+        stages = out['touch_runs'][0]['pipeline']
+        self.assertEqual(stages['validation_to_flip']['mean_us'], 3370)
+        self.assertEqual(stages['fence_inside_validation_to_flip']['mean_us'], 1500)
+        self.assertEqual(stages['previous_latch_to_validation']['mean_us'], 9990)
+        self.assertEqual(stages['overlapping'], 1)
+        self.assertEqual(stages['unknown'], 1)
+        self.assertEqual(out['samples_waiting_for_free_pages'], 1)
+
+    def test_saturation_and_invalid_inputs(self):
+        raw = line2(1, (100000, 1, 65534, 100, 21), (1000, 2, 100, 80, 52))
+        s = perf.parse(raw)
+        self.assertEqual(perf.summarize([s])["touch_runs"][0]["pipeline"]["saturated"], 1)
+        for data in [raw.replace(b"[perf2]", b"[perf1]"), raw + b"x"*12000,
+                     raw.replace(b"usb_link=1,", b"usb_link=2,"), raw.replace(b"fffe0064", b"ffff0064"),
+                     line2(1, (500, 1, 100, 101, 0)), line2(1, start_us=0),
+                     line2(1, buffers=[0]*9 + [2**64])]:
+            with self.assertRaises(ValueError):
+                perf.parse(data)
+        for data in [dict(s, stages=[]), dict(s, stages=[[0,0,False]]*2),
+                     dict(s, stages=[[1, 0, -1]]*2), dict(s, stages=[[1, 0, 65536]]*2)]:
+            with self.assertRaises(ValueError):
+                perf.validate(data)
+        for later in (perf.parse(line2(2, start_us=11_500_001)), sample(2)):
+            with self.assertRaises(ValueError):
+                perf.summarize([s, later])
+
+    def test_activity_without_submission(self):
+        left = perf.parse(line2(4, (321, 1, 71, 10, 48)))
+        right = perf.parse(line2(5, touch=[2,60], dpu=left["dpu"], work=[4]*5 + [78]*6,
+                                 usb_link=[0, 1, 1]))
+        out = perf.summarize([left, right])
+        self.assertEqual(out["input_without_latch"]["last"][0],
+                         dict(slot=5, interval_us=2000000, reports=50, free_MiB=625,
+                              irq_progress=7, validations=0, gpu_jobs=74, pressure=1,
+                              free_waiters=[1, 2], usb_changed=True))
+        for bad in [dict(right, lost=[1, 0, 0]), dict(right, seq=7), dict(right, events=[24, 28])]:
+            self.assertEqual(perf.interruptions([left, bad])["count"], 0)
+
+    def test_max_and_v5(self):
+        raw = line2(1, *((i, 1, 50, 30, 30) for i in range(360, 0, -1)), events=[1, 1801])
+        self.assertLessEqual(len(raw), 10240)
+        self.assertEqual(len(perf.parse(raw)["stages"]), 360)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "private.gz"
+            buf = bytearray(perf.WINDOW)
+            rlog["HEADER"].pack_into(buf, 0, b"SHLOG001", 5, 168, 200, 257737472,
+                                     8192, 1, 32, 30, 33, 16, 509, 3, 4, 3, 0, 0, 0, 2, b"dual-r19")
+            for n, record in enumerate((line(0), raw, line2(2)+line(2))):
+                at = (33 + n*16)*4096
+                data = f"#slot {n} t={2*n}s tag=dual-r19\n".encode() + record + b"[private] skip\n"
+                buf[at:at+len(data)] = data
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            rows, stats = perf.window_rows(path)
+            self.assertEqual(rows, [perf.parse(raw)])
+            self.assertEqual(stats["unreadable"], 2)
+
+
 class Frames(unittest.TestCase):
     def test_encoder(self):
         with tempfile.TemporaryDirectory() as d:

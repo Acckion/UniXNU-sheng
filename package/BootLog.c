@@ -886,7 +886,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   if (log_diag_on && n > 0 && (size_t)n < sizeof head) snprintf(head + n, sizeof head - (size_t)n, " diag=1 export-at=%us", log_diag_export_at);
   at = put(out, at, cap, head, sizeof head);
   // Regular worker only. Panic flush never allocates a property or waits for IORegistry.
-  if (log_display_on && !boot_log_panicked && &sheng_perf_sample && cap - at >= 4096) {
+  if (log_display_on && !boot_log_panicked && &sheng_perf_sample && cap - at >= 10240) {
     LOG_AT("perf");
     unsigned used = sheng_perf_sample(out + at, (unsigned)(cap - at), slot, now,
                                       &boot_progress_panic_text && boot_progress_panic_text[0]);

@@ -16,6 +16,7 @@
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 #include "LidClamshell.h"
+static volatile uint64_t vsyncEvents[6];
 #if defined(SHENG_IPAD_PANEL_24A446)
 #include "ShengPerf.inc"
 #endif
@@ -258,7 +259,6 @@ extern "C" unsigned native_legacy_swap_timeline(char *out,unsigned cap) {
 }
 // The display refresh tick (NativeLegacyDisplay, vsync): vsync messages sent, arms, idle stops, late ticks, starts, refresh
 // properties reported at that rate, and the rate.
-static volatile uint64_t vsyncEvents[6];
 static volatile unsigned vsyncHz;
 // Each tick event while the diagnostic export holds a ring (BootDiagExport.c kernel.vsync.bin): (mach time << 3) | event, events as above
 // (0 armed, 1 sent, 2 idle stop, 3 late, 4 started, 5 refresh reported). native_legacy_vsync_count counts every one.
