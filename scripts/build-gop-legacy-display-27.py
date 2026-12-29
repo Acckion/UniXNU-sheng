@@ -711,7 +711,8 @@ for stem, extra in [('CpuFreqProbe', ()), ('ThermalProbe', ()), ('BoardClock', (
                     # (on iPadOS 27 the cover still locks after 7 requests), with its three C layers below.
                     *([('ShengDevauthProbe', ())] if (MACOS and not USE_UPSTREAM_QCOM_DEVAUTH) else []),
                     # GPU power, GMU and the Metal accelerator publication (gpu-power, gpu-metal), as on iPadOS 17.
-                    ('GpuPowerProbe', tuple(x for d in ('drivers/Adreno740', 'kits/ArmSmmu4K', 'kits/AdrenoFirmware', 'kits/AdrenoPM4',
+                    ('GpuPowerProbe', (('-DSHENG_TABLET_GPU_STAMPS=1',) if not MACOS and BUILD == '24A446' else ()) +
+                     tuple(x for d in ('drivers/Adreno740', 'kits/ArmSmmu4K', 'kits/AdrenoFirmware', 'kits/AdrenoPM4',
                                                         'kits/Sm8550Platform') for x in ('-I', str(ROOT / d))))]:
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
     board_objects.append(board_dir / (stem + '.o'))
@@ -1274,7 +1275,7 @@ for directory in ('include', 'kernel', 'src', 'shim'):
     sources += sorted((IRIS / directory).rglob('*.h')) + sorted((IRIS / directory).glob('*.cpp'))
 sources += [KITS / name for name in ('ShengKeyPath.h', 'ShengTabletAudio.h', 'ShengUsbRetry.h', 'SmmuBypass.h', 'AppsSmmuLock.h', 'UsbProbe.cpp', 'AppleARMBacklight.cpp',
             'ShengDisplayStandby.cpp', 'ShengDisplayStandby.h', 'ShengPanelPower.cpp', 'ShengPanelPower.h',
-            'ShengPerf.h', 'ShengPerf.inc', 'ShengDscPps.h', 'ShengDpu9Backend.cpp', 'ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h',
+            'ShengPerf.h', 'ShengPerf.inc', 'ShengGpuTiming.h', 'ShengDscPps.h', 'ShengDpu9Backend.cpp', 'ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h',
             'ShengBattery.cpp', 'ShengBattmgr.c', 'ShengBattmgr.h', 'ShengAdc5Gen3.h', 'ShengChargeThermal.h',
             'QcomQrtr.h', 'QcomQrtr.c', 'ShengQrtr.c', 'QcomQshPb.h', 'QcomQshAls.h', 'ShengAls.c',
             'QcomTftpQrtr.h', 'ShengTftp.c', 'QcomFastrpcProto.h', 'QcomFastrpcListener.h',

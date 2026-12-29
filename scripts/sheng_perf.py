@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Read sheng R18/R19 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
+"""Read sheng R18/R19/R20 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
 import argparse
 import asyncio
 import collections
@@ -37,6 +37,20 @@ V2_NAMES = {
     "buffers": "system_created refused live_MiB peak_MiB imported_live imported_KiB imported_peak_KiB "
                "shared_tables trimmed_tables avoided_bytes",
 }
+# R20 extends perf2 without changing frame encoding. Never fill missing
+# channels with zeros when reading a legacy recording.
+R20_NAMES = {
+    "phases": "timed sw_gt8 sw_gt16 sw_gt33 cp cp_gt8 cp_gt16 cp_gt33 total_gt16 total_gt33 replays unstamped ws_submits ws_queued queued low_role top_opp ws_intervals ws_gap_gt16 ws_gap_gt33 ws_timed ws_cp",
+    "phase_us": "sw cp total ws_gap ws_total ws_cp",
+    "issue_us": "calls validate audit cache log publish total",
+    "scan_wait": "waits completions deadlines max_us current changed rechecked",
+    "fence_wake": "interrupts cp_interrupts passes woken slept deadlines periodic",
+    "idle_us": "c0 c1 c2 c3 c4 c5 c6 c7",
+    "route": "fast full ready mode registry stamped",
+    "speed": "busy_pm top_pct warm_caps cooling_samples e_ratio g_ratio prime_ratio"
+}
+R20 = {k: len(names.split()) for k, names in R20_NAMES.items()}
+WIDE = {"phase_us", "issue_us", "fence_wake", "idle_us"}
 UNKNOWN, CLIPPED = 65535, 65534
 WINDOW = 32 * MIB
 PAGE = 16384
@@ -50,7 +64,7 @@ def require(condition, error):
 def number_format(name, index):
     if name == "heat" or (name == "wdt" and index == 3):
         return "%d"
-    if (name in ("us", "panic_us", "start_us") or (name == "mem" and index < 3) or
+    if (name in WIDE or name in ("us", "panic_us", "start_us") or (name == "mem" and index < 3) or
             (name == "buffers" and index == 9)):
         return "%llu"
     return "%u"
@@ -66,6 +80,8 @@ def parse(raw):
     layout = LAYOUT | EXTENSION if "logger_s" in fields else LAYOUT
     if v2:
         layout = LAYOUT | EXTENSION | V2
+        if "phases" in fields:
+            layout |= R20
     require(len(fields) == len(pairs) and set(fields) == set(layout) | {"frames"} and
             all(eq for _, eq, _ in pairs), "unexpected counter set")
     sample = {}
@@ -122,6 +138,8 @@ def validate(row):
     v2 = "start_us" in row
     if v2:
         fields = LAYOUT | EXTENSION | V2
+        if "phases" in row:
+            fields |= R20
     require(set(row) == set(fields) | ({"frames", "stages"} if v2 else {"frames"}), "incomplete sample")
     terms = []
     for key, size in fields.items():
@@ -225,11 +243,13 @@ def read_slot(data, index, tag):
     if not head or int(head[1]) % 509 != index:
         return None
     values = [x for x in lines if x.startswith((LINE, LINE2))]
-    if len(values) != 1 or not values[0].startswith(LINE2 if tag == b"dual-r19" else LINE):
+    if len(values) != 1 or not values[0].startswith(LINE2 if tag in (b"dual-r19", b"dual-r20") else LINE):
         return None
     try:
         row = parse(values[0])
     except ValueError:
+        return None
+    if (tag == b"dual-r20") != ("phases" in row):
         return None
     if row["seq"] != int(head[1]) or row.get("logger_s", int(head[2])) != int(head[2]):
         return None
@@ -237,10 +257,10 @@ def read_slot(data, index, tag):
 
 
 def window_rows(path):
-    """Trust committed slots of the newest R18/R19 boot only, including after a wrap."""
+    """Trust committed slots of the newest R18/R19/R20 boot only, including after a wrap."""
     data, h = read_window(path)
     tag = h["tag"].rstrip(b"\0")
-    require(tag in (b"dual-r18", b"dual-r19"), "wrong log layout or release")
+    require(tag in (b"dual-r18", b"dual-r19", b"dual-r20"), "wrong log layout or release")
     count, written = h["slot_count"], h["slots_written"]
     stats = {k: h[k] for k in ("slots_written", "rounds", "state", "write_errors", "uptime_s")}
     out = []
@@ -274,26 +294,27 @@ def compare(local, usb, written=None):
 
 
 def residual_rows(path, usb):
-    """Find a displaced R19 run, anchored by two consecutive matching numeric USB rows.
+    """Find a displaced R19 or R20 run, anchored by two consecutive matching numeric USB rows.
 
     No previous header survives. These rows are evidence only and never counted
     as current or committed. A first-sample clock alone is not a boot identity.
     """
-    require(usb and all("start_us" in r for r in usb), "recovery requires R19 USB data")
+    require(usb and all("start_us" in r for r in usb), "recovery requires R19 or R20 USB data")
+    expected = b"dual-r20" if "phases" in usb[0] else b"dual-r19"
     summarize(usb)
     data, h = read_window(path)
     count, written = h["slot_count"], h["slots_written"]
     current = h["tag"].rstrip(b"\0")
-    require(current in (b"dual-r17", b"dual-r18", b"dual-r19") and 0 < written < count,
+    require(current in (b"dual-r17", b"dual-r18", b"dual-r19", b"dual-r20") and 0 < written < count,
             "no qualified residual range")
     clock = usb[0]["start_us"]
-    if current == b"dual-r19":
+    if current == expected:
         latest = [read_slot(data, i, current) for i in range(written)]
         require(all(r and r["seq"] == i and r["start_us"] != clock for i, r in enumerate(latest)),
-                "current R19 session is ambiguous or matches the recording")
+                "current session is ambiguous or matches the recording")
     rows = []
     for i in range(written, count):
-        row = read_slot(data, i, b"dual-r19")
+        row = read_slot(data, i, expected)
         if row and row["start_us"] == clock:
             rows.append(row)
     rows.sort(key=lambda r: r["seq"])
@@ -327,6 +348,37 @@ def mem_stats(row):
                 **{key + "_MiB": round(n * PAGE / MIB, 3) for key, n in zip(
                     ("managed", "excluded_pages", "free", "free_min", "free_target", "wired",
                      "active", "inactive", "speculative", "compressor_logical"), m[3:])})
+
+
+def timing_window(first, end):
+    """Counter intervals cover whole samples. They are not per-frame timestamps."""
+    require("phases" in first and "phases" in end and first["start_us"] == end["start_us"] and
+            end["us"] >= first["us"], "inconsistent R20 window")
+    def diff(k):
+        mod = 1 << (64 if k in WIDE else 32)
+        return {name: (b-a) % mod for name, a, b in
+                zip(R20_NAMES[k].split(), first[k], end[k], strict=True)}
+
+    def ratio(n, d, scale=1):
+        return round(n * scale / d, 3) if d else None
+
+    phase, sums, issue = map(diff, ("phases", "phase_us", "issue_us"))
+    sw, route, speed = map(diff, ("scan_wait", "route", "speed"))
+    elapsed = end["us"] - first["us"]
+    idle = diff("idle_us")
+    # A suspended interval can cross a reset in the platform idle clock.
+    # Keep unavailable readings null rather than reporting an idle core at 100%.
+    busy = [ratio(max(0, elapsed-v), elapsed, 100) if v <= elapsed + 250 else None for v in idle.values()]
+    return dict(sample_seconds=elapsed / 1e6, cpu_busy_pct=busy,
+                cp_coverage_pct=ratio(phase["cp"], phase["timed"], 100), counts=phase,
+                mean_us={name: ratio(sums[name], phase[count]) for name, count in (
+                    ("sw", "timed"), ("cp", "cp"), ("total", "timed"),
+                    ("ws_total", "ws_timed"), ("ws_cp", "ws_cp"), ("ws_gap", "ws_intervals"))},
+                submit_calls=issue["calls"],
+                submit_mean_us={k: ratio(v, issue["calls"]) for k, v in issue.items() if k != "calls"},
+                waits={k: sw[k] for k in ("waits", "completions", "deadlines", "changed", "rechecked")},
+                fence=diff("fence_wake"), warm_caps=speed["warm_caps"], cooling=speed["cooling_samples"],
+                path={k: route[k] for k in ("fast", "full", "stamped")})
 
 
 def hardware_summary(rows):
@@ -374,6 +426,9 @@ def hardware_summary(rows):
     if "stages" in end:
         result.update({key: named(key, names) for key, names in V2_NAMES.items()})
         result["start_us"] = end["start_us"]
+        if "phases" in end:
+            result["timing"] = timing_window(first, end)
+            result["r20_latest"] = {k: named(k, keys) for k, keys in R20_NAMES.items()}
         result["window_deltas"].update(
             {key: {name: delta(key, i) for i, name in enumerate(V2_NAMES[key].split())
                    if name not in ("longest_us", "vbus_override")} for key in ("planes", "work", "usb_link")})
@@ -506,7 +561,7 @@ def touch_summary(rows):
 
 
 def summarize(rows):
-    require(rows, "no valid R18/R19 samples")
+    require(rows, "no valid R18/R19/R20 samples")
     intervals = collections.defaultdict(list)
     prev = last = None
     skipped = missing = duplicates = segments = idle_gaps = 0
@@ -522,7 +577,7 @@ def summarize(rows):
                 duplicates += 1
                 continue
             require(row["seq"] > prev["seq"] and row["us"] > prev["us"], "mixed boots or time reversal")
-            require(("irq" in row) == ("irq" in prev), "mixed counter versions")
+            require(("irq" in row, "phases" in row) == ("irq" in prev, "phases" in prev), "mixed counter versions")
             require(row.get("start_us") == prev.get("start_us"), "mixed sessions or counter versions")
             require(not prev["panic_us"] or prev["panic_us"] == row["panic_us"], "changed panic marker")
             if "irq" in row:
@@ -601,7 +656,7 @@ async def read_usb(phone):
         node = await service.ioregistry(name="chosen")
     require(isinstance(node, dict), "chosen unavailable")
     present = [key for key in ("ShengPerfV1", "ShengPerfV2") if node.get(key) is not None]
-    require(len(present) == 1, "missing or ambiguous R18/R19 worker snapshot")
+    require(len(present) == 1, "missing or ambiguous R18/R19/R20 worker snapshot")
     data = node[present[0]]
     require(isinstance(data, bytes) and data.startswith(LINE2 if present[0].endswith("2") else LINE),
             "unexpected telemetry version")
@@ -624,7 +679,7 @@ async def capture(duration, path, waiting):
                         phone = await asyncio.wait_for(connect(), 12)
                     row, handoff = await asyncio.wait_for(read_usb(phone), 7)
                     if not rows:
-                        print("R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
+                        print("R20 handoff" if "phases" in row else "R19 handoff" if "start_us" in row else "R18 handoff", json.dumps(handoff), flush=True)
                         started = time.monotonic()
                     if rows and (handoff != original_handoff or
                                  (row["seq"] == rows[-1]["seq"] and row != rows[-1])):
@@ -633,6 +688,7 @@ async def capture(duration, path, waiting):
                     original_handoff = handoff
                     if not rows or row["seq"] != rows[-1]["seq"]:
                         if rows and (row["us"] <= rows[-1]["us"] or row["seq"] < rows[-1]["seq"] or
+                                     ("phases" in row) != ("phases" in rows[-1]) or
                                      row.get("start_us") != rows[-1].get("start_us")):
                             reason = "new boot"
                             break
@@ -663,7 +719,7 @@ async def capture(duration, path, waiting):
                     if rows and time.monotonic() - last > 12:
                         break
                     if not rows and time.monotonic() >= limit:
-                        raise ValueError("no usable R18/R19 USB sample before deadline (" + reason + ")") from None
+                        raise ValueError("no usable R18/R19/R20 USB sample before deadline (" + reason + ")") from None
                 await asyncio.sleep(.9 if rows else 1.5)
             else:
                 reason = "duration"

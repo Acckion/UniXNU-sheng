@@ -24,6 +24,13 @@ extern uint32_t sheng_platform_unsupported;
 extern uint32_t sheng_dpu_perf[9], sheng_bo_spans[2];
 extern uint64_t sheng_bo_saved_bytes;
 extern volatile uint32_t native_dpu9_ubwc_diag[10];
+extern volatile int32_t native_dpu9_stats[8], native_dpu9_ubwc_mode;
+extern uint32_t sheng_gpu_stage[22];
+extern uint64_t sheng_gpu_stage_us[6];
+extern volatile uint32_t native_adreno_scanout_waits[7], native_gpu_dcvs_extra[5], native_cpufreq_ramp[9];
+extern volatile uint64_t native_adreno_submit_us[8], native_adreno_fence_wake[8];
+extern volatile uint32_t sheng_gpu_busy_pm;
+uint64_t sheng_cpu_idle_mach(int cpu);
 extern volatile uint32_t native_adreno_job_time[8], native_adreno_bo_memory[8], native_adreno_import_memory[4];
 extern volatile uint32_t native_usb_stats[54];
 extern uint32_t vm_page_free_wanted, vm_page_free_wanted_privileged, vm_page_cleaned_count;
@@ -54,6 +61,17 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
     const volatile int32_t *t = native_thermal_now;
     const volatile uint32_t *s = native_legacy_swapstat, *bo = native_adreno_bo_memory;
     const volatile uint32_t *jobs = native_adreno_job_time;
+    const volatile uint32_t *sw = native_adreno_scanout_waits;
+    const volatile uint64_t *sub = native_adreno_submit_us, *fw = native_adreno_fence_wake;
+    uint32_t count[22];
+    uint64_t stageUs[6], idleUs[8];
+    for (unsigned i = 0; i < 22; ++i) count[i] = __atomic_load_n(&sheng_gpu_stage[i], __ATOMIC_RELAXED);
+    for (unsigned i = 0; i < 6; ++i) stageUs[i] = __atomic_load_n(&sheng_gpu_stage_us[i], __ATOMIC_RELAXED);
+    for (unsigned i = 0; i < 8; ++i) {
+        uint64_t duration = 0;
+        absolutetime_to_nanoseconds(sheng_cpu_idle_mach((int)i), &duration);
+        idleUs[i] = duration / 1000u;
+    }
     uint32_t stats[9];
     for (unsigned i = 0; i < 9; ++i) stats[i] = __atomic_load_n(&sheng_dpu_perf[i], __ATOMIC_RELAXED);
     // Each field is independently sampled. The USB reader deduplicates by
@@ -69,8 +87,16 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         "start_us=%llu pressure=%u,%u,%u,%u,%u,%u usb_link=%u,%u,%u "
         "planes=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
         "work=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
-        "buffers=%u,%u,%u,%u,%u,%u,%u,%u,%u,%llu frames=";
-    constexpr int prefixCap = 2380, tailCap = 80;
+        "buffers=%u,%u,%u,%u,%u,%u,%u,%u,%u,%llu "
+        "phases=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+        "phase_us=%llu,%llu,%llu,%llu,%llu,%llu "
+        "issue_us=%llu,%llu,%llu,%llu,%llu,%llu,%llu "
+        "scan_wait=%u,%u,%u,%u,%u,%u,%u "
+        "fence_wake=%llu,%llu,%llu,%llu,%llu,%llu,%llu "
+        "idle_us=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu "
+        "route=%u,%u,%u,%u,%u,%u "
+        "speed=%u,%u,%u,%u,%u,%u,%u frames=";
+    constexpr int prefixCap = 2900, tailCap = 80;
     static_assert(prefixCap + sheng_perf::kFrames * sheng_perf::kFrameChars + tailCap <= sheng_perf::kCap, "bounded telemetry");
     int n = snprintf(out, prefixCap, fmt, slot, (unsigned long long)now, (unsigned long long)firstPanic,
         publishFailures, cursor, end, edgeCount, native_touch_hid_reports,
@@ -96,7 +122,23 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         native_adreno_import_memory[1], native_adreno_import_memory[2],
         __atomic_load_n(&sheng_bo_spans[0], __ATOMIC_RELAXED),
         __atomic_load_n(&sheng_bo_spans[1], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&sheng_bo_saved_bytes, __ATOMIC_RELAXED));
+        (unsigned long long)__atomic_load_n(&sheng_bo_saved_bytes, __ATOMIC_RELAXED),
+        count[0], count[1], count[2], count[3], count[4], count[5], count[6], count[7], count[8], count[9],
+        count[10], count[11], count[12], count[13], count[14], count[15], count[16], count[17], count[18],
+        count[19], count[20], count[21], (unsigned long long)stageUs[0], (unsigned long long)stageUs[1],
+        (unsigned long long)stageUs[2], (unsigned long long)stageUs[3], (unsigned long long)stageUs[4],
+        (unsigned long long)stageUs[5], (unsigned long long)sub[0], (unsigned long long)sub[1],
+        (unsigned long long)sub[2], (unsigned long long)sub[3], (unsigned long long)sub[4],
+        (unsigned long long)sub[5], (unsigned long long)sub[6], sw[0], sw[1], sw[2], sw[3], sw[4], sw[5], sw[6],
+        (unsigned long long)fw[0], (unsigned long long)fw[1], (unsigned long long)fw[2],
+        (unsigned long long)fw[3], (unsigned long long)fw[4], (unsigned long long)fw[5],
+        (unsigned long long)fw[6], (unsigned long long)idleUs[0], (unsigned long long)idleUs[1],
+        (unsigned long long)idleUs[2], (unsigned long long)idleUs[3], (unsigned long long)idleUs[4],
+        (unsigned long long)idleUs[5], (unsigned long long)idleUs[6], (unsigned long long)idleUs[7],
+        (uint32_t)native_dpu9_stats[2], (uint32_t)native_dpu9_stats[3], native_dpu9_ubwc_diag[0],
+        (uint32_t)native_dpu9_ubwc_mode, native_dpu9_ubwc_diag[8], jobs[1],
+        __atomic_load_n(&sheng_gpu_busy_pm, __ATOMIC_RELAXED), g[12], native_gpu_dcvs_extra[3],
+        native_gpu_dcvs_extra[4], native_cpufreq_ramp[2], native_cpufreq_ramp[5], native_cpufreq_ramp[8]);
     if (n <= 0 || n >= prefixCap) return 0;
     auto b = sheng_perf::encode(out + n, native_legacy_ring, native_legacy_ring_cap, cursor, end,
                                 now, sheng_contact_edges, edgeCount);

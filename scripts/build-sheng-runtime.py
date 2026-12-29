@@ -104,6 +104,21 @@ def metal_sources(tree, work):
             "00124768fa6a3086fac09ce4b86813bd004cfb6afec4928c71695585c7726279":
         raise ValueError("unexpected retirement implementation")
     patches.extend((scratch, retire))
+    # Kerfand/NativeMetal e682eb81, fuxi/perf-ultimate. Retain the exact
+    # collision path. This changes the planner only, not synchronization
+    # policy, AIR compatibility, memory ownership or compiler flags.
+    first = HERE.parent / "patches/tablet-gpu/fuxi-first-slot.patch"
+    batch = source / "rust/metal-plan/src/batch_builder.rs"
+    if (hashlib.sha256(first.read_bytes()).hexdigest() !=
+            "7d30523b8004622577bcb562d04d514d9fccaeb4adcec7f20c7a5ddc3161f72d" or
+            hashlib.sha256(batch.read_bytes()).hexdigest() !=
+            "d6501a7f62f137eb8a97304e0f62c7c739d2a962c5c651a6d4336f505cdc4176"):
+        raise ValueError("unreviewed pass planner input")
+    apply_checked(first)
+    if hashlib.sha256(batch.read_bytes()).hexdigest() != \
+            "819cdebbe45caa658a4f8584e5d855cfabd831a81cf5a41332d5881eb6480f6c":
+        raise ValueError("unexpected pass planner result")
+    patches.append(first)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

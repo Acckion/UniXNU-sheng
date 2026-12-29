@@ -26,6 +26,7 @@
 #include "dpu/Sm8550Dpu9Sync.h"
 
 extern "C" bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
+extern "C" void native_adreno_scanout_released(void) __attribute__((weak_import));
 
 #ifndef SHENG_DPU9_HOST_TEST
 #include <IOKit/IOLib.h>
@@ -378,14 +379,19 @@ static bool validateAndPlan(const Dpu9State &st, const native_dpu::LayerDesc *la
 static bool planInputs(Dpu9State &st, const native_dpu::LayerDesc *layers, uint32_t count,
                        PlanScope &scope, bool &eligible) {
     if (!layers || !count || count > native_dpu::kMaxLayers) return false;
-    eligible = kTabletOptimizations && count <= 2u;
+    // NativeLegacyDisplay supplies a fixed-width table, including unused slots.
+    // Keep the original indices in FetchLayout and PlanScope for sparse masks.
+    eligible = kTabletOptimizations;
+    uint32_t active = 0;
     uint32_t mr = 0;
     for (uint32_t i = 0; i < count; ++i) {
         if (!layers[i].active) continue;
         if (!layers[i].iova) return false;
+        ++active;
         if (layers[i].video.enabled()) eligible = false;
         if (layers[i].mrEligible) mr |= 1u << i;
     }
+    eligible = eligible && active >= 1u && active <= 2u;
     scope = {st.topo.width, st.topo.height, st.topo.mixers, st.defaultBgraFmt, st.defaultBgraPat,
              count, mr, __atomic_load_n(&st.memo.epoch, __ATOMIC_RELAXED),
              !(&sheng_dp_dpu_is_active && sheng_dp_dpu_is_active())};
@@ -810,7 +816,9 @@ static bool dpu9PollLatched(void *ctx, uint64_t *outConfirmAbs) {
     ++st->latches;
     if (outConfirmAbs && st->io.nowAbs) *outConfirmAbs = st->io.nowAbs(st->io.cookie);
     syncUbwcDiag();
-    if (st->waitCoord.scanoutReleased()) {
+    // On the tablet NativeLegacyDisplay checks the frame counter too. Its
+    // release callback below runs after confirmation, even on a late poll.
+    if (!kTabletOptimizations && st->waitCoord.scanoutReleased()) {
 #ifndef SHENG_DPU9_HOST_TEST
         if (&native_dpu_scanout_released) native_dpu_scanout_released();
 #endif
@@ -825,7 +833,13 @@ static bool dpu9ScanoutBusy(void *ctx, uint64_t surfaceKey) {
 
 static void dpu9ScanoutReleased(void *ctx) {
     auto *st = static_cast<Dpu9State *>(ctx);
-    if (st) (void)st->waitCoord.scanoutReleased();
+    if (!st) return;
+    (void)st->waitCoord.scanoutReleased();
+    // Adreno keeps its own waiter count and rechecks scanoutBusy on wake.
+    // The generic native_dpu_scanout_released bridge calls this callback.
+    // Call the producer directly here to avoid recursing through that bridge.
+    if (kTabletOptimizations && &native_adreno_scanout_released)
+        native_adreno_scanout_released();
 }
 
 static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys, uint32_t maxKeys) {

@@ -6,6 +6,8 @@
 #include "../ShengDpu9Backend.cpp"
 
 static bool externalActive;
+static unsigned producerReleases;
+extern "C" void native_adreno_scanout_released(void) { ++producerReleases; }
 extern "C" bool sheng_dp_dpu_is_active(void) { return externalActive; }
 
 #include <cassert>
@@ -91,6 +93,11 @@ int main() {
     mock.mdp[sm8550_dpu9::ctlBase(0u) + sm8550_dpu9::kCtlFlush] = 0u;
     assert(ops->pollLatched(ops->context, &confirm));
     assert(confirm > hint && gDpu9.latches == 1u);
+    // A CTL poll alone cannot release a producer. The adapter may still
+    // be waiting on the frame counter. Adreno's own queue is independent.
+    assert(producerReleases == 0 && !gDpu9.waitCoord.waiters);
+    ops->scanoutReleased(ops->context);
+    assert(producerReleases == 1 && ops->scanoutBusy(ops->context, layers[0].surface.first));
     native_dpu::SurfaceKey live[4]{};
     assert(ops->activeScanoutKeys(ops->context, live, 4u) == 2u);
 
@@ -222,6 +229,45 @@ int main() {
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppFetchConfig] == 0x87u);
     assert(mock.mdp[v0 + sm8550_dpu9::kSsppSrcYstride1] == 0u);
     assert((mock.mdp[v0 + sm8550_dpu9::kSsppSrcOpMode] & kMdpOpBwcEn) == 0u);
+
+    // NativeLegacyDisplay validates and presents kMaxLayers entries, including
+    // inactive holes. Do not compact surfaces when changing the hit policy.
+    constexpr unsigned slots = native_dpu::kMaxLayers;
+    static_assert(slots == 4u);
+    for (unsigned mask : {1u, 3u, 4u, 9u}) {
+        native_dpu::LayerDesc table[slots]{};
+        const unsigned first = __builtin_ctz(mask);
+        unsigned active = 0;
+        for (unsigned i = 0; i < slots; ++i)
+            if (mask & (1u << i)) table[i] = layers[active++];
+        const auto h0 = sheng_dpu_perf[4], m0 = sheng_dpu_perf[5], b0 = sheng_dpu_perf[6];
+        for (unsigned i = 0; i < 32; ++i) {
+            table[first].iova = (i & 1u) ? 0x14000000u : 0x10000000u;
+            assert(ops->canScanout(ops->context, table, slots));
+            assert(ops->present(ops->context, table, slots, false, &hint));
+            mock.mdp[sm8550_dpu9::ctlBase(0u) + sm8550_dpu9::kCtlFlush] = 0u;
+            assert(ops->pollLatched(ops->context, &confirm));
+            assert(confirm > hint && gDpu9.liveKeyCount == active);
+            for (unsigned j = 0; j < gDpu9.lastPlan.count; ++j) {
+                const auto &a = gDpu9.lastPlan.items[j];
+                assert(a.layer < slots && (mask & (1u << a.layer)));
+                const uint32_t reg = a.rect ? sm8550_dpu9::kSsppSrc1Addr : sm8550_dpu9::kSsppSrc0Addr;
+                assert(mock.mdp.at(sm8550_dpu9::ssppBase(a.pipe) + reg) == table[a.layer].iova);
+            }
+        }
+        assert(sheng_dpu_perf[4] - h0 == 63 && sheng_dpu_perf[5] - m0 == 1);
+        assert(sheng_dpu_perf[6] == b0);
+        table[first].iova = 0;
+        assert(!ops->canScanout(ops->context, table, slots));
+        assert(!ops->present(ops->context, table, slots, true, &hint));
+    }
+    native_dpu::LayerDesc sparse[slots]{};
+    PlanScope scope{};
+    bool eligible = true;
+    assert(planInputs(gDpu9, sparse, slots, scope, eligible) && !eligible);
+    sparse[0] = layers[0];
+    sparse[1] = sparse[3] = layers[1];
+    assert(planInputs(gDpu9, sparse, slots, scope, eligible) && !eligible);
 
     // Ownership still comes from the ABI. The query sees every published slot,
     // including replacement, alias lifetime and the upper internal slot group.

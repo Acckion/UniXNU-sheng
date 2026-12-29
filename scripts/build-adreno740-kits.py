@@ -23,9 +23,11 @@ if (TRIPLE == "arm64e-apple-ios27.0" and os.getenv("UNIXNU_XNU_TARGET") != "maco
         (os.getenv("UNIXNU_IPSW_BUILD") or "24A446") == "24A446"):
     device = Path(os.environ.get("UNIXNU_DEVICE") or (ROOT / "kits/sheng").resolve().parent)
     adapter = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
-    name = adapter["MEMORY"]
-    replaced[name] = adapter["stage"](ROOT / "drivers/Adreno740", name, out / "sheng")
+    for name in (adapter["MEMORY"], adapter["SUBMIT"]):
+        replaced[name] = adapter["stage"](ROOT / "drivers/Adreno740", name, out / "sheng")
 trace_hash = hashlib.sha256()
+if "NativeAdrenoSubmit.cpp" in replaced:
+    trace_hash.update((ROOT / "kits/sheng/ShengGpuTiming.h").read_bytes())
 for path in sorted((ROOT / "drivers/Adreno740").glob("Native*")):
     if path.is_file():
         trace_hash.update(path.name.encode()); trace_hash.update(replaced.get(path.name, path).read_bytes())

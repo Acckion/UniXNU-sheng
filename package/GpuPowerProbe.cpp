@@ -2636,7 +2636,15 @@ void gpuStart() {
     // The CP counter stamps around each job's buffers and the jobs' timeline are diagnostics (diag=1; the board's ring is this one,
     // not the service's); gpu-timeline=0 or 1 overrides the stamps.
     {unsigned timeline = 0, diag = 0; PE_parse_boot_argn("diag", &diag, sizeof diag); native_adreno_diag = diag == 1;
-     if (!PE_parse_boot_argn("gpu-timeline", &timeline, sizeof timeline)) timeline = diag == 1;
+     // R20 samples aggregate CP spans, without the per-client trace or IB
+     // logging. Keep the 1016-byte recovery command line and an opt-out.
+     if (!PE_parse_boot_argn("gpu-timeline", &timeline, sizeof timeline)) {
+#if defined(SHENG_TABLET_GPU_STAMPS) && SHENG_TABLET_GPU_STAMPS
+         timeline = 1;
+#else
+         timeline = diag == 1;
+#endif
+     }
      gRing.setTimeline(timeline != 0); gTimelineWanted = timeline != 0;}
     gpuWr64(A740_CP_BV_RB_RPTR_ADDR, gGpuBuffers[2].iova + 8);   // rbmemptr(bv_rptr)
     // Mode 1 (default, cf. SM8550/A740 xigua 0304bbc0): foreground interactive apps share Ring 0

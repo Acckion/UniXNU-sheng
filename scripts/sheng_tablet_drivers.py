@@ -11,7 +11,10 @@ DISPLAY = "NativeLegacyDisplay.cpp"
 AUDIO = "src/NativeIOA2Audio.cpp"
 AWDL = "src/nw_awdl_proto.c"
 MEMORY = "NativeAdrenoMemory.cpp"
+SUBMIT = "NativeAdrenoSubmit.cpp"
 PROFILES = {
+    SUBMIT: ("42778c8bd47f5b51a8a8a9642a0d9b642babfb1aa10aae01244ff71fc40ba2ec",
+             "tablet-gpu/a740-phase-timing.patch"),
     MEMORY: ("12faa5a22331f716fa7a3a045c1fc604dfb64fd90e0ce8f72b1b504266c30d35",
              "tablet-gpu/a740-owned-spans.patch"),
     AWDL: ("094bd6cccfee915d433c26cf99c5cbd5d43b3c13f4e25835e2ab3a4462c20631",

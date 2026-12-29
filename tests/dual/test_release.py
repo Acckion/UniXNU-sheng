@@ -473,7 +473,7 @@ class ControlImage(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(old, new)
 
-    def test_r19_encoder_reader_contract(self):
+    def test_r20_encoder_reader_contract(self):
         check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['verify_perf_schema']
         source = (SCRIPTS.parent / 'package/ShengPerf.inc').read_text()
         fmt = source.split('static const char fmt[]', 1)[1].split(';', 1)[0]

@@ -1,0 +1,32 @@
+--- a/NativeAdrenoSubmit.cpp
++++ b/NativeAdrenoSubmit.cpp
+@@ -238,4 +238,10 @@
+  * switch, the ring and the job record, [6] all of it. A wait_fence before the submission is not in it. */
+ extern "C" {volatile uint64_t native_adreno_submit_us[8];}
++#include "ShengGpuTiming.h"
++extern "C" {
++uint32_t sheng_gpu_stage[sheng_time::NCounts];
++uint64_t sheng_gpu_stage_us[sheng_time::NSums];
++}
++static uint64_t shengLastWsUs;
+ extern "C" volatile uint32_t native_adreno_table_switches[8];
+ /* Where the last recover() stopped: [0] the step (1 fence read, 2 restart hook, 3 table write, 4 nop encode, 5 replay vm, 6 replay submit), [1] the IOReturn or value there, [2] fence, [3] last submitted. */
+@@ -265,4 +271,8 @@
+     const unsigned r=job.ring<2?job.ring:0;
+     const bool newest=!ring_retired_fence_[r] || (int32_t)(job.fence-ring_retired_fence_[r])>0;
++    const NativeAdrenoRing *timedRing=ringOfFence(job.fence);
++    sheng_time::complete(sheng_gpu_stage,sheng_gpu_stage_us,job.is_ws,job.replays,job.submit_us,now,
++                         newest?ring_retired_us_[r]:0,stamped,start,end,job.fence,
++                         timedRing?timedRing->lastSubmitted():0u);
+     uint64_t us=0;unsigned source=0;
+     /* status 31: attached, stamps on, page big enough, acquired, slot read; the stamps count 19.2 MHz ticks. A slot whose end is not
+@@ -1305,5 +1315,8 @@
+     for(size_t i=0;i<word_count;++i)job->words[i]=words[i];
+     ++stats_.submissions;
+-    if(outstanding()>stats_.peak_jobs)stats_.peak_jobs=outstanding();
++    const auto depth=outstanding();
++    sheng_time::issue(sheng_gpu_stage,sheng_gpu_stage_us,shengLastWsUs,is_ws,
++                      job->submit_us,job->role,job->level,static_cast<unsigned>(depth));
++    if(depth>stats_.peak_jobs)stats_.peak_jobs=depth;
+     *fence=value;
+     driveSwitch(clock);

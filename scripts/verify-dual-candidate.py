@@ -107,9 +107,10 @@ def compare_tablet(before, after, old, new, options):
     for field in ('kernel_sha256', 'payload_kernel_sha256'):
         require(before[field] != after[field], 'stale kernel from ' + old)
     for name in [payload.SEED] + [payload.KERNEL + suffix for suffix in ('.gpuaddon', '.trustcache', '.vroot')]:
-        # R10 changed self-check. R19 changes only the Metal executable.
+        # R10 changed self-check. R19/R20 change the Metal executable.
         # Each also updates its corresponding signed module.
-        updated = (old, new) in (('dual-r9', 'dual-r10'), ('dual-r18', 'dual-r19')) and name in (
+        updated = (old, new) in (('dual-r9', 'dual-r10'), ('dual-r18', 'dual-r19'),
+                                ('dual-r19', 'dual-r20')) and name in (
             payload.KERNEL + '.gpuaddon', payload.KERNEL + '.trustcache')
         require((before['firmware_files'][name] != after['firmware_files'][name]) == updated,
                 'invalid runtime delta versus ' + old + ' ' + name)
@@ -222,18 +223,22 @@ def compare_r17(before, after):
 
 def compare_r18a(before, after):
     """Keep the R18A boot policy and 10 GiB handoff while replacing graphics and instrumentation."""
-    compare_tablet(before, after, 'dual-r18', 'dual-r19', (
+    compare_graphics(before, after, 'dual-r18', 'dual-r19')
+
+
+def compare_graphics(before, after, previous, target):
+    compare_tablet(before, after, previous, target, (
         'gpu-dcvs=1', 'gpu-dcvs-active-min=5', 'gpu-metal=1', 'vsync=120', 'cpufreq=4',
         'offline-legacy-unit-scale=2', 'dpu-ubwc=2', 'usb=1', 'backlight=1', 'touch=4',
         'log=1', 'log-display=1', 'log-power=1', 'log-sys=1', 'diag=0', 'window-auto=0'))
     require(before.get('tablet_model') == after.get('tablet_model') == pack['TABLET_MODEL'],
-            'R18A tablet class changed')
+            'control tablet class changed')
     require(set(before['firmware_files']) == set(after['firmware_files']) == set(payload.FILES),
-            'unexpected R19 firmware inventory')
+            'unexpected graphics firmware inventory')
     delta = {key for key in payload.FILES if before['firmware_files'][key] != after['firmware_files'][key]}
     require(delta == {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
                       payload.KERNEL + '.crypto-hmac.json', payload.KERNEL + '.gpuaddon',
-                      payload.KERNEL + '.trustcache'}, 'unexpected R19 file changes')
+                      payload.KERNEL + '.trustcache'}, 'unexpected graphics file changes')
 
 
 def compare_metal(left, right):
@@ -242,9 +247,9 @@ def compare_metal(left, right):
     manifest = base + 'gpu-build.json'
     program = base + 'NativeAdrenoMetal'
     changed = {program, manifest, base + '_CodeSignature/CodeResources'}
-    require(len(left) == 68 and left.keys() == right.keys(), 'R19 runtime inventory')
-    require(all(left[k][0] == right[k][0] for k in left), 'R19 file modes')
-    require({k for k in left if left[k] != right[k]} == changed, 'unexpected R19 runtime change')
+    require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
+    require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
+    require({k for k in left if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
     before, after = (json.loads(entries[manifest][1]) for entries in (left, right))
     key = 'unsigned_executable_sha256'
     require(before.keys() == after.keys() and {k for k in before if before[k] != after[k]} == {key},
@@ -263,14 +268,15 @@ def verify_perf_schema(kernel):
 
     keys = ('seq us panic_us usb_fail events touch wdt mem logger_s unsupported idle irq cpu heat '
             'gpu dpu start_us pressure usb_link planes work buffers').split()
-    layout = perf.LAYOUT | perf.EXTENSION | perf.V2
+    keys.extend(perf.R20)
+    layout = perf.LAYOUT | perf.EXTENSION | perf.V2 | perf.R20
     require(set(keys) | {'lost'} == set(layout) and layout['lost'] == 3, 'unexpected telemetry columns')
     fields = [k + '=' + ','.join(perf.number_format(k, i) for i in range(layout[k])) for k in keys]
     expected = perf.LINE2 + ' '.join(fields).encode() + b' frames='
     require(kernel.count(perf.LINE2 + b'seq=') == 1 and expected + b'\0' in kernel
             and b' lost=%u,%u,%u\n\0' in kernel, 'linked telemetry format mismatch')
     widest = expected.replace(b'%llu', b'18446744073709551615').replace(b'%u', b'4294967295')
-    require(len(widest.replace(b'%d', b'-2147483648')) < 2380, 'telemetry prefix may be cut off')
+    require(len(widest.replace(b'%d', b'-2147483648')) < 2900, 'telemetry prefix may be cut off')
     # A synthetic probe, never presented as a captured frame count.
     values = {k: [0]*layout[k] for k in keys}
     values.update(us=[9_000_000], start_us=[1], events=[0, 1800],
@@ -333,8 +339,8 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.uefi_fd = a.uefi_fd if label == "R18A" else a.reference_uefi_fd
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A") else "android"
+    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19") else a.reference_uefi_fd
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -345,6 +351,35 @@ def verify_tablet(a, work, inputs, label):
     tree = pack['read_adt'](subprocess.check_output(
         ['mtype', '-i', work / 'verify.fat', '::/' + payload.KERNEL + '.adt']))
     return previous, receipt, tree
+
+
+def verify_r19(a, meta, work, new, actual):
+    image, source, receipt_path = a.reference_r19
+    prior = json.loads(receipt_path.read_text())
+    previous, receipt, old = verify_tablet(a, work, (image, source), 'R19')
+    require(prior['image']['file_sha256'] == receipt['file_sha256'] and
+            prior['image']['payload_sha256'] == receipt['payload_sha256'] and
+            prior['reference_r18a']['telemetry'] == 'ShengPerfV2' and
+            prior['reference_r18a']['unsupported_proposal'] == 'ENOTSUP' and
+            receipt['default'] == 'iPadOS 27' and receipt['timeout_ms'] == 5000,
+            'expected the qualified R19 control')
+    compare_graphics(previous, meta, 'dual-r19', 'dual-r20')
+    for tree in (old, new):
+        pack['check_memory'](tree)
+        pack['features'].verify(tree, 16)
+    require(pack['compare'](old, new, meta['tablet_model'])['changed_properties'] == ['random-seed'],
+            'unexpected R19 board property change')
+    files = {}
+    for name in (payload.KERNEL, payload.KERNEL + '.gpuaddon'):
+        data = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
+        require(hashlib.sha256(data).hexdigest() == previous['firmware_files'][name], 'wrong R19 ' + name)
+        files[name] = data
+    check_gpu_tail(files[payload.KERNEL], actual[payload.KERNEL], 200)
+    addon = payload.KERNEL + '.gpuaddon'
+    diff = compare_metal(read_addon(files[addon]), read_addon(actual[addon]))
+    return previous, old, files, dict(image=receipt['file_sha256'], **diff, telemetry='ShengPerfV2+phases',
+        guest_window_bytes=10 << 30, seed_equal=True, stock_menu_preserved=True, gpu_input_ms=200,
+        firmware_gib=16, performance='needs-device', boot_arguments=['epoch', 'build-tag'])
 
 
 def verify_r18a(a, meta, work, new, actual):
@@ -541,6 +576,9 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
     p.add_argument('--reference-uefi-fd', type=Path, help='pre-R18 32 MiB loader if absent from donor')
+    p.add_argument('--reference-r19', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   help='verified 16 GiB R19 image, FAT payload and host receipt')
     p.add_argument('--reference-r18a', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
                    type=lambda v: Path(v).resolve(strict=True), required=True,
                    help='verified 16 GiB R18A image, FAT payload and host receipt')
@@ -623,6 +661,9 @@ def main():
         unpacked.mkdir()
         subprocess.run(['mcopy', '-i', w / 'verify.fat', '-s', '::/EFI', str(unpacked) + '/'], check=True)
         actual = {str(f.relative_to(unpacked)): f.read_bytes() for f in unpacked.rglob('*') if f.is_file()}
+        # Keep the current unpacked files for the service checks. The compact
+        # FAT and the archived controls only need space during their own check.
+        (w / 'verify.fat').unlink()
         manifest = payload.validate_files(actual, meta)
         require(manifest == meta['firmware_files'], 'compact EFI inventory differs')
         sys.path[:0] = [str(a.tree / 'kits/XnuPrelink'), str(HERE / 'sheng-prelink')]
@@ -703,31 +744,40 @@ def main():
                      '_vm_page_free_wanted', '_vm_page_free_wanted_privileged'} <= names
                 and {'_sheng_perf_sample', '_sheng_watchdog_sample', '_sheng_contact_edges',
                      '_vm_page_pages', '_vm_page_excluded_pages', '_sheng_platform_unsupported',
-                     '_sheng_sample_interrupts'} <= names, 'missing R19 performance counters')
-        r18_meta, r18_tree, prior18, addon, control18 = verify_r18a(a, meta, w / 'control18', new, actual)
-        r17_meta, r17_tree, control17 = verify_usb_control(
-            a, r18_meta, w / 'control17', r18_tree, addon, a.reference_r17, 'R17', compare_r17)
-        control18['schema'] = verify_perf_schema(actual[payload.KERNEL])
-        prior17 = subprocess.check_output(['mtype', '-i', w / 'control17/verify.fat', '::/' + payload.KERNEL])
-        require(hashlib.sha256(prior17).hexdigest() == r17_meta['firmware_files'][payload.KERNEL],
-                'R17 control kernel mismatch')
-        check_gpu_tail(prior17, prior18, 200)
-        del prior18
-        control17.update(guest_window_bytes=10 << 30, firmware_gib=16, excluded_slots=64, outside_slots=64,
-                         outside_use='handoff-only', telemetry='ShengPerfV1', cpu_interrupts=True, unsupported_proposal='ENOTSUP', gpu_input_ms=200,
-                         metadata=['epoch', 'build-tag', 'window-auto'], performance='needs-device')
-        r16_meta, r16_tree, control16 = verify_usb_control(
-            a, r17_meta, w / 'control16', r17_tree, addon, a.reference_r16, 'R16', compare_r16)
-        prior = subprocess.check_output(['mtype', '-i', w / 'control16/verify.fat', '::/' + payload.KERNEL])
-        require(hashlib.sha256(prior).hexdigest() == r16_meta['firmware_files'][payload.KERNEL],
-                'R16 control kernel mismatch')
-        check_gpu_tail(prior, prior17)
-        control16.update(gpu_input_ms=[100, 200], other_builtin_args_equal=True,
-                         panel_unchanged=True, service_overrides=[], performance='needs-device')
-        r15_meta, r15_tree, control15 = verify_usb_control(
-            a, r16_meta, w / 'control15', r16_tree, addon, a.reference_r15, 'R15', compare_r15)
-        control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
-                         service_overrides=[], activation='needs-device')
+                     '_sheng_sample_interrupts', '_sheng_gpu_stage', '_sheng_gpu_stage_us',
+                     '_native_adreno_scanout_waits', '_native_adreno_fence_wake',
+                     '_native_adreno_submit_us', '_sheng_cpu_idle_mach',
+                     '_native_adreno_scanout_released'} <= names, 'missing R20 performance counters')
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r19_meta, r19_tree, files19, control19 = verify_r19(a, meta, Path(ref) / 'control19', new, actual)
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r18_meta, r18_tree, prior18, addon, control18 = verify_r18a(a, r19_meta, Path(ref) / 'control18', r19_tree, files19)
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r17_meta, r17_tree, control17 = verify_usb_control(
+                a, r18_meta, Path(ref) / 'control17', r18_tree, addon, a.reference_r17, 'R17', compare_r17)
+            control19['schema'] = verify_perf_schema(actual[payload.KERNEL])
+            prior17 = subprocess.check_output(['mtype', '-i', Path(ref) / 'control17/verify.fat', '::/' + payload.KERNEL])
+            require(hashlib.sha256(prior17).hexdigest() == r17_meta['firmware_files'][payload.KERNEL],
+                    'R17 control kernel mismatch')
+            check_gpu_tail(prior17, prior18, 200)
+            del prior18
+            control17.update(guest_window_bytes=10 << 30, firmware_gib=16, excluded_slots=64, outside_slots=64,
+                             outside_use='handoff-only', telemetry='ShengPerfV1', cpu_interrupts=True, unsupported_proposal='ENOTSUP', gpu_input_ms=200,
+                             metadata=['epoch', 'build-tag', 'window-auto'], performance='needs-device')
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r16_meta, r16_tree, control16 = verify_usb_control(
+                a, r17_meta, Path(ref) / 'control16', r17_tree, addon, a.reference_r16, 'R16', compare_r16)
+            prior = subprocess.check_output(['mtype', '-i', Path(ref) / 'control16/verify.fat', '::/' + payload.KERNEL])
+            require(hashlib.sha256(prior).hexdigest() == r16_meta['firmware_files'][payload.KERNEL],
+                    'R16 control kernel mismatch')
+            check_gpu_tail(prior, prior17)
+            control16.update(gpu_input_ms=[100, 200], other_builtin_args_equal=True,
+                             panel_unchanged=True, service_overrides=[], performance='needs-device')
+        with tempfile.TemporaryDirectory(dir=w) as ref:
+            r15_meta, r15_tree, control15 = verify_usb_control(
+                a, r16_meta, Path(ref) / 'control15', r16_tree, addon, a.reference_r15, 'R15', compare_r15)
+            control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
+                             service_overrides=[], activation='needs-device')
         control = control14 = None
         if a.reference_r14:
             r14_meta, r14_tree, control14 = verify_usb_control(
@@ -817,6 +867,7 @@ def main():
                                 runtime_activation='needs-device')
     summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
+    summary['reference_r19'] = control19
     summary['reference_r18a'] = control18
     summary['reference_r17'] = control17
     summary['reference_r16'] = control16

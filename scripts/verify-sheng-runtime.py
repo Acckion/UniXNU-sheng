@@ -145,7 +145,8 @@ def verify(directory, tree, ipsw, seed):
     expected.extend(device / "patches/tablet-gpu" / name for name in
                     ("optional-a740-single-tile.patch", "a740-private-sampling.patch"))
     expected.extend([device / "scripts/tablet-graphics/ShengRetireScratch.h",
-                     device / "patches/tablet-gpu/a740-retire-scratch.patch"])
+                     device / "patches/tablet-gpu/a740-retire-scratch.patch",
+                     device / "patches/tablet-gpu/fuxi-first-slot.patch"])
     check(report["graphics"] == {"original": info["driver_rev"],
                                  "patches": {p.name: digest(p) for p in expected}},
           "NativeMetal sources changed since packaging")

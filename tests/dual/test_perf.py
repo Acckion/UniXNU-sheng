@@ -100,6 +100,44 @@ def line2(n, *points, **change):
 
 
 class Perf2(unittest.TestCase):
+    def test_r20_timing(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/"gpu-timing"
+            subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", ROOT/"package", Path(__file__).with_name("gpu_timing.cpp"),
+                            "-o", exe], check=True)
+            subprocess.run([exe], check=True)
+
+    def test_r20_phases_and_mixed_rows(self):
+        extra = {k: [0]*n for k, n in perf.R20.items()}
+        a = perf.parse(line2(2, **extra))
+        extra["phases"][0] = 10
+        extra["phases"][4] = 9
+        extra["phase_us"][0:3] = [230000, 108000, 250000]
+        extra["issue_us"][0] = 10
+        extra["issue_us"][6] = 1250
+        extra["route"][0] = 11
+        extra["speed"][0] = 821
+        extra["idle_us"][0] = 1_000_000
+        extra["idle_us"][1] = 4_000_000
+        b = perf.parse(line2(3, **extra))
+        a["route"][0] = 2**32 - 1
+        m = perf.summarize([a, b])["timing"]
+        self.assertEqual(m["cp_coverage_pct"], 90)
+        self.assertEqual(m["mean_us"]["sw"], 23000)
+        self.assertEqual(m["mean_us"]["cp"], 12000)
+        self.assertEqual(m["mean_us"]["total"], 25000)
+        self.assertEqual(m["submit_mean_us"]["total"], 125)
+        self.assertEqual(m["path"]["fast"], 12)
+        self.assertEqual(m["cpu_busy_pct"][0], 50)
+        self.assertIsNone(m["cpu_busy_pct"][1])
+        with self.assertRaises(ValueError):
+            perf.summarize([perf.parse(line2(2)), b])
+        for name in perf.R20:
+            with self.subTest(field=name), self.assertRaises(ValueError):
+                perf.parse(line2(2, **{k: v for k, v in extra.items() if k != name}))
+
+
     def test_phase_costs(self):
         trace = line2(1, (53000, 1, 3100, 2500, 1000), (41000, 1, 10, 0, 2000),
                       (35000, 1, 7000, 2000, 3000), (389, 2, 65535, 65535, 65535))
@@ -191,6 +229,13 @@ class Frames(unittest.TestCase):
             self.assertEqual(b["irq"], list(range(20, 28)))
             self.assertEqual(b["planes"], list(range(5, 14))+[19, 20])
             self.assertEqual(b["buffers"][9], (1 << 37)+7)
+            self.assertEqual(b["phases"], list(range(30, 52)))
+            self.assertEqual(b["phase_us"], [(1 << 36)+i for i in range(6)])
+            self.assertEqual(b["fence_wake"][4], (1 << 34)+2)
+            self.assertEqual(b["issue_us"][6], (1 << 33)+3)
+            self.assertEqual(b["idle_us"], list(range(12345, 12353)))
+            self.assertEqual(b["route"][5], 101)
+            self.assertIsNone(perf.summarize(rows)["timing"]["cp_coverage_pct"])
             self.assertEqual(b["pressure"][4], 3)
             self.assertEqual(b["heat"][1], -(1 << 31))
             self.assertEqual(b["usb_link"][0], 1)

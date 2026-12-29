@@ -11,6 +11,7 @@ static uint64_t max_mem = 10ull << 30, max_mem_actual = max_mem, sane_size = max
 static volatile uint64_t vsyncEvents[6];
 static constexpr unsigned gIODTPlane = 0;
 using vm_pressure_level_t = unsigned;
+extern "C" uint64_t sheng_cpu_idle_mach(int c) { return uint64_t(c) + 12345u; }
 static uint64_t mach_absolute_time() { return now; }
 static void absolutetime_to_nanoseconds(uint64_t us, uint64_t *ns) { *ns = us * 1000; }
 static char published[sheng_perf::kCap];
@@ -52,6 +53,11 @@ int main() {
     native_usb_stats[10] = 0x10100000;
     native_thermal_now[1] = INT32_MIN;
     for (unsigned i = 0; i < 9; ++i) sheng_dpu_perf[i] = i+5;
+    for (unsigned i = 0; i < 22; ++i) sheng_gpu_stage[i] = 30+i;
+    for (unsigned i = 0; i < 6; ++i) sheng_gpu_stage_us[i] = (1ull << 36)+i;
+    native_adreno_fence_wake[4] = (1ull << 34)+2u;
+    native_adreno_submit_us[6] = (1ull << 33)+3u;
+    native_adreno_job_time[1] = 101;
     native_dpu9_ubwc_diag[5] = 19;
     native_dpu9_ubwc_diag[6] = 20;
     char out[sheng_perf::kCap + 1] = {};
