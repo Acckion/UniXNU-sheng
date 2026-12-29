@@ -16,6 +16,9 @@
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 #include "LidClamshell.h"
+#if defined(SHENG_IPAD_PANEL_24A446)
+#include "ShengPerf.inc"
+#endif
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -738,7 +741,11 @@ void native_legacy_display_late_probe(void) {
     if (sheng_thermal_probe) sheng_thermal_probe();
     if (sheng_thermal_level_probe) sheng_thermal_level_probe();
     if (sheng_board_clock_probe) sheng_board_clock_probe();
+    // Keep the iPadOS handoff table diagnostic only. Adreno must not scrub
+    // outside runs before their ownership is validated on this board.
+#if !defined(SHENG_IPAD_PANEL_24A446)
     if (sheng_gpu_pool_probe) sheng_gpu_pool_probe();
+#endif
     sheng_gpu_power_probe();
     if (sheng_video_probe) sheng_video_probe();
     if (sheng_camera_probe) sheng_camera_probe();

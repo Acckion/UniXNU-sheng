@@ -1,0 +1,31 @@
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -106,6 +106,9 @@
+ static LCK_GRP_DECLARE(sysctl_lock_group, "sysctl");
+ static LCK_RW_DECLARE(sysctl_geometry_lock, &sysctl_lock_group);
+ static LCK_MTX_DECLARE(sysctl_unlocked_node_lock, &sysctl_lock_group);
++
++/* sheng 24A446. Monotonic count, with no process or request data. */
++uint32_t sheng_platform_unsupported;
+ 
+ /*
+  * Conditionally allow dtrace to see these functions for debugging purposes.
+@@ -1938,6 +1941,18 @@
+ 		if (error) {
+ 			goto dropref;
+ 		}
++		/*
++		 * This tablet has no hardware provider for Image4 nonce proposals.
++		 * 24A446 panics on the provider's kIOReturnUnsupported. Refuse this
++		 * user request after access checks, before taking the legacy lock.
++		 * No output, substitute proposal, or change to image verification.
++		 */
++		if (oid->oid_name != NULL && strcmp(oid->oid_name, "generate_proposal") == 0 &&
++		    strcmp(namestring, "security.mac.image4.nonce.generate_proposal") == 0) {
++			__atomic_fetch_add(&sheng_platform_unsupported, 1u, __ATOMIC_RELAXED);
++			error = ENOTSUP;
++			goto dropref;
++		}
+ 	}
+ #endif
+ 

@@ -157,6 +157,44 @@ static uint64_t watchdog_ticks(void) {
   __asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(value));
   return value;
 }
+// Preserve both sides of each existing SMC. Do not add a ping or extend the
+// deadline. Even if a call never returns the logger can see its start.
+static uint64_t wdt_attempt_tick, wdt_success_tick;
+static uint32_t wdt_attempts, wdt_successes, wdt_failures;
+static int32_t wdt_last_rc;
+static int32_t observed_ping(void) {
+  __atomic_store_n(&wdt_attempt_tick, watchdog_ticks(), __ATOMIC_RELEASE);
+  __atomic_fetch_add(&wdt_attempts, 1u, __ATOMIC_RELAXED);
+  const int32_t rc = (int32_t)smc2(BR_WDT_PING, 0, 0, NULL);
+  __atomic_store_n(&wdt_last_rc, rc, __ATOMIC_RELAXED);
+  if (rc) {
+    __atomic_fetch_add(&wdt_failures, 1u, __ATOMIC_RELAXED);
+  } else {
+    __atomic_store_n(&wdt_success_tick, watchdog_ticks(), __ATOMIC_RELEASE);
+    __atomic_fetch_add(&wdt_successes, 1u, __ATOMIC_RELAXED);
+  }
+  return rc;
+}
+static uint32_t ping_age(uint64_t now, uint64_t tick, uint64_t freq) {
+  if (!tick || !freq) return 0xffffffffu;
+  if (tick >= now) return 0;
+  uint64_t ms = (now - tick) * 1000 / freq;
+  return ms < 0xffffffffu ? (uint32_t)ms : 0xfffffffeu;
+}
+void sheng_watchdog_sample(uint32_t *v);
+void sheng_watchdog_sample(uint32_t *v) {
+  uint64_t freq;
+  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+  const uint64_t now = watchdog_ticks();
+  v[0] = __atomic_load_n(&wdt_attempts, __ATOMIC_RELAXED);
+  v[1] = __atomic_load_n(&wdt_successes, __ATOMIC_RELAXED);
+  v[2] = __atomic_load_n(&wdt_failures, __ATOMIC_RELAXED);
+  v[3] = (uint32_t)__atomic_load_n(&wdt_last_rc, __ATOMIC_RELAXED);
+  v[4] = ping_age(now, __atomic_load_n(&wdt_attempt_tick, __ATOMIC_ACQUIRE), freq);
+  v[5] = ping_age(now, __atomic_load_n(&wdt_success_tick, __ATOMIC_ACQUIRE), freq);
+  v[6] = __atomic_load_n(&wdt_pinging, __ATOMIC_ACQUIRE);
+  v[7] = __atomic_load_n(&wdt_stopped, __ATOMIC_ACQUIRE);
+}
 static void wdt_thread(void *arg, wait_result_t wr) {
   (void)arg; (void)wr;
   thread_set_thread_name(current_thread(), "boot_watchdog");
@@ -165,7 +203,7 @@ static void wdt_thread(void *arg, wait_result_t wr) {
   __atomic_store_n(&wdt_pinging, 1, __ATOMIC_RELEASE);
   while (!__atomic_load_n(&wdt_stopped, __ATOMIC_ACQUIRE) &&
          (!wdt_deadline || (watchdog_ticks() - start) / f < wdt_deadline)) {
-    smc2(BR_WDT_PING, 0, 0, NULL);
+    observed_ping();
     boot_reset_wdt_stats[3] = boot_reset_wdt_stats[3] + 1;
     IOSleep(10000);
   }
@@ -176,7 +214,7 @@ static void wdt_thread(void *arg, wait_result_t wr) {
 // not passed).
 void boot_reset_watchdog_ping(void) {
   if (!__atomic_load_n(&wdt_pinging, __ATOMIC_ACQUIRE) || __atomic_load_n(&wdt_stopped, __ATOMIC_ACQUIRE)) return;
-  smc2(BR_WDT_PING, 0, 0, NULL);
+  observed_ping();
   boot_reset_wdt_stats[3] = boot_reset_wdt_stats[3] + 1;
 }
 // Platform sleep's deep wait (ArmCpu platform-sleep-psci): the boot core may lose power, and after a power-down every timer wake is a full
@@ -197,7 +235,7 @@ void boot_reset_watchdog_sleep_resume(void) {
   if (!wdt_sleep_off) return;
   wdt_sleep_off = 0;
   boot_reset_wdt_sleep[2] = (int32_t)smc2(BR_WDT_CONTROL, BR_WDT_ENABLE, 0, NULL);
-  smc2(BR_WDT_PING, 0, 0, NULL);
+  observed_ping();
   boot_reset_wdt_sleep[1] = boot_reset_wdt_sleep[1] + 1;
 }
 int boot_reset_watchdog(uint32_t deadline, char *text, unsigned cap) {
@@ -208,7 +246,7 @@ int boot_reset_watchdog(uint32_t deadline, char *text, unsigned cap) {
   uint32_t inherited = 0;
   PE_parse_boot_argn("uefi-watchdog", &inherited, sizeof inherited);
   if (inherited) {
-    boot_reset_wdt_stats[1] = (int32_t)smc2(BR_WDT_PING, 0, 0, NULL);
+    boot_reset_wdt_stats[1] = observed_ping();
   } else {
     smc2(BR_WDT_CONTROL, BR_WDT_DISABLE, 0, NULL);
     boot_reset_wdt_stats[1] = (int32_t)smc2(BR_WDT_SET_TIME, BR_WDT_TIMEOUT_MS, BR_WDT_TIMEOUT_MS, NULL);

@@ -41,7 +41,7 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 
 The [ordered series](../patches/ipados27-dual/series) contains identical AMP, Edge matrix, CCIDX, Prime, overhead removal and memory exclusion changes. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
 
-On this 16 GiB SKU the existing AS1 loader assigns a **4.75 GiB** XNU window. The Xiaomi 13 requests 8 GiB and adopts additional memory. The current sheng firmware and kernel do not implement the complete outside reservation contract. An unchecked extension can expose the fixed audio, display and FastRPC area to another allocator. The release keeps the known window and does not publish outside ranges. A replay of the older firmware's 77 static entries found only about 6,067 MiB in the two high RAM regions. Collect the final EFI map before a separate memory experiment. The firmware tables alone cannot measure available RAM on a live tablet.
+AS1 through R17 used a 4.75 GiB window. [R18A](r18-monitoring.md) adopts the [fuxi handoff fields](https://github.com/Kerfand/UniXNU-fuxi/blob/911327155c262359f58d28c087629714cbea505e/board.toml#L272-L279) with the sheng 16 GiB firmware map and a fixed 10 GiB XNU window. Both tables hold 64 entries. XNU can exclude holes. Neither XNU nor the GPU probe claims the outside entries on this build. Keep the audio, display and FastRPC DMA owners intact.
 
 The board retains the charger hardware, thermal and voltage limits. The notification filter skips small repetitive adapter-voltage changes. A 30-sample replay retained 30 status refreshes and reduced notifications to two. Real charge current and temperature still require measurement. The phone's 67 W adapter class and role requests are not tablet charging settings.
 
@@ -55,6 +55,7 @@ The device uses the J820AP method table and the existing system implementation f
 No phone class addresses, hardware selectors or credentials are provided.
 Registration cleared a busy registry service in the R7 sample. USB and audio still require separate checks.
 See [R7 observations](r1-build.md#r7-platform-service).
+R18A reports an unsupported Image4 proposal as an error after the permission check. It retains the J820AP software-only implementation. The service cannot issue hardware-backed material on this tablet.
 
 R8 adopts the [fuxi audio profile selection](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0d/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml#L74-L79).
 The phone selects 8023. The matching 24A446 J820AP device tree selects

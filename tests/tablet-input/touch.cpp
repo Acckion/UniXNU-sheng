@@ -8,6 +8,11 @@
 #include "NvtTouchCore.h"
 #include "TouchLid.h"
 
+static uint32_t sheng_contact_count;
+static uint64_t sheng_contact_edges[128];
+static uint64_t edgeTime;
+static uint64_t mach_absolute_time() { return ++edgeTime * 1000u; }
+static void absolutetime_to_nanoseconds(uint64_t ticks, uint64_t *ns) { *ns = ticks; }
 static bool resting;
 static bool touchResting() {return resting;}
 static void (*gTouchSink)(void *);
@@ -92,6 +97,10 @@ int main() {
         assert(r.back() == 1 && !hid.hasActiveSlots);
         checkFinger(0, tip, 2);
     }
+    // Motion within a stroke must not consume edge entries or sample the clock.
+    assert(sheng_contact_count == 8 && edgeTime == 8);
+    for (uint32_t i = 0; i < 8; ++i)
+        assert(sheng_contact_edges[i] == ((i + 1u) * 2u + (1u - i % 2u)));
     // Four and five fingers slide together in each direction, then lift.
     for (unsigned count : {4u, 5u}) {
         for (int direction : {-1, 1}) {
@@ -123,6 +132,7 @@ int main() {
     const auto afterLift = native_touch_seq;
     publish(4, c + 1);
     assert(native_touch_seq == afterLift);
+    assert(sheng_contact_count == 18 && !(sheng_contact_edges[17] & 1u));
     resting = false;
     publish(NVT_SLOTS + 50, c);
     assert(native_touch_count == NVT_SLOTS && r.back() == TOUCH_FINGERS);

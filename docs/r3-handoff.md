@@ -23,6 +23,8 @@ Times include USB re-enumeration. The long return matches the original timeout p
 
 ## Firmware inputs and checks
 
+The first bullet below describes R3 through R17. For R18A use the [16 GiB sheng firmware](https://github.com/UniXNU/uefi-sheng/tree/f8cd5789f33614fabee0901fbb512b050efbaa58), the same Basecore and 32 MiB DarwinBoot placement, and the checked R18A board overrides. Export SHENG_RAM_GB=16 before configuration. [R18A qualification](r18-monitoring.md) lists the exact build and test boundary.
+
 * [uefi-sheng b303410](https://github.com/UniXNU/uefi-sheng/tree/b303410c8e401fc9419ae65a024356ed09a438ef) at FD base `0xa7100000`, 3 MiB, plus the pinned [Mu Basecore](https://github.com/microsoft/mu_basecore/tree/cfb93724a06ff86ff5ba971413368a7809ee42a5).
 * [DarwinBoot e27fa7b](https://github.com/UniXNU/DarwinBoot/blob/e27fa7b0708023282b7bc9850e2b913efe96b51c/DarwinBootPkg/Driver/DarwinBoot.c#L25-L29) uses `SIZE_32MB` during memory placement. The build tree also supplies UniXNUPkg.
 * Existing verified sheng OS3.0.305.0.WNXMIXM UEFI input, 96 modules and 56 raw files. The sheng checker found 34 device-tree reservations, 77 descriptors, 27 stock regions, no static errors and no missing board inputs. The firmware DTB in the v0 donor remains a separate pinned input. The XNU ADT is separate from both.

@@ -4,6 +4,10 @@ The menu has two entries, **Android** (HyperOS) and **iPadOS 27**. R9I waits fiv
 
 This is an offline host tool for the existing 1 TB sheng layout with a dedicated 256 GiB `darwin` partition. It never communicates with a tablet or changes partitions. Keep every device image, backup, payload report and output outside the source checkout. The tested layout has a 192 MiB `boot_b` partition. Check the device layout and keep an independent recovery backup before considering deployment. An Android update can change the required base image.
 
+## R18A menu inputs
+
+[The R18A profile](r18-monitoring.md) pairs a reviewed 16 GiB FD with a 10 GiB XNU handoff. Both build and verify must use the same FD and the fresh R18A FAT. The v0 donor supplies only its shim and appended DTB when an FD is passed. The menu refuses a cross-profile loader, an ambiguous automatic window, or a different handoff. Select the complete historical menu when rolling back. Keep the old and new loaders separate.
+
 ## Timeout and rollback
 
 The current host tools default to `--default-os ipados` for both build and verification.
@@ -71,18 +75,18 @@ For an updated iPadOS payload, keep the tested firmware donor and replace the en
 ```sh
 python3 -B tools/dual-menu/menu.py build \
   --kshim "$KSHIM" --stock-boot "$STOCK" --runtime "$OUTPUT/selector.bin" \
-  --ipados-boot "$IPADOS_BOOT" --report "$BUILD/payload/payload.json" \
+  --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --report "$BUILD/payload/payload.json" \
   --payload "$BUILD/payload/payload.img" --out "$OUTPUT/menu.img"
 ```
 
-To take the FAT from the same new `IPADOS_BOOT` instead, replace `--payload "$BUILD/payload/payload.img"` with `--unixnu "$CORE"` in both commands. This path decodes `UNXNFAT1` and compares the result with the report. For a complete zero-padded B-slot image, use `--pad-to-slot` and a separate new output name. Neither form performs installation.
+For historical self-contained donors only, remove the FD override. To take the FAT from the same new `IPADOS_BOOT` instead, replace `--payload "$BUILD/payload/payload.img"` with `--unixnu "$CORE"` in both commands. This path decodes `UNXNFAT1` and compares the result with the report. For a complete zero-padded B-slot image, use `--pad-to-slot` and a separate new output name. Neither form performs installation.
 
 ## Verify
 
 ```sh
 python3 -B tools/dual-menu/menu.py verify \
   --kshim "$KSHIM" --stock-boot "$STOCK" \
-  --ipados-boot "$IPADOS_BOOT" --report "$BUILD/payload/payload.json" \
+  --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --report "$BUILD/payload/payload.json" \
   --payload "$BUILD/payload/payload.img" --image "$OUTPUT/menu.img"
 ```
 

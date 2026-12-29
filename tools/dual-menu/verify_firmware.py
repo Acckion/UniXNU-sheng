@@ -18,8 +18,8 @@ EXTRACTOR = "8809ae1a11de79998ce2ab8b34f997e04ad8711e74854f66ba2f1eff4cf04c79"
 
 def validate(fd, shim, driver, extractor):
     require(len(fd) == 0x300000 and len(shim) == 192, "incorrect sheng image size")
-    menu.check_loader(shim + fd)
-    require(sha(driver) == menu.DARWIN_BOOT_PE, "wrong DarwinBoot binary for this profile")
+    identity = menu.check_loader(shim + fd)
+    require(sha(driver) == menu.LOADERS[identity][1], "wrong DarwinBoot binary for this profile")
     require(menu.digest(extractor) == EXTRACTOR, "use the board's reviewed A76 UEFIExtract")
     with tempfile.TemporaryDirectory(prefix="sheng-fd-check-") as scratch:
         folder = Path(scratch)

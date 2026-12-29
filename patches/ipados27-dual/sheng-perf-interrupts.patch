@@ -1,0 +1,22 @@
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -539,6 +539,19 @@
+ extern bool sheng_sigp_recover(cpu_data_t *target_proc);
+ volatile uint32_t sheng_idle_sigp_cleared, sheng_idle_sigp_refused, sheng_idle_enter[8], sheng_idle_disallowed[8];
+ 
++/* Same cumulative counters as PROCESSOR_CPU_STAT. Read from the existing
++ * diagnostic worker, without waking or sending an IPI to another CPU. */
++void sheng_sample_interrupts(uint32_t *out);
++void
++sheng_sample_interrupts(uint32_t *out)
++{
++	const unsigned int highest = ml_get_max_cpu_number();
++	for (unsigned int i = 0; i < 8; ++i) {
++		cpu_data_t *cdp = i <= highest && i < MAX_CPUS ? CpuDataEntries[i].cpu_data_vaddr : NULL;
++		out[i] = cdp ? (uint32_t)os_atomic_load(&cdp->cpu_stat.irq_ex_cnt, relaxed) : 0;
++	}
++}
++
+ void __attribute__((noreturn))
+ cpu_idle(void)
+ {

@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Read sheng R18 counters from paired USB or a saved v5 window. No screenshots or raw system logs."""
+import argparse
+import asyncio
+import collections
+import gzip
+import json
+import math
+import os
+from pathlib import Path
+import re
+import runpy
+import struct
+import sys
+import time
+
+MIB = 1 << 20
+LAYOUT = {
+    "seq": 1, "us": 1, "panic_us": 1, "usb_fail": 1, "events": 2, "touch": 2, "wdt": 8,
+    "mem": 13, "cpu": 9, "heat": 4, "gpu": 6, "dpu": 12, "lost": 3,
+}
+# The initial 10 GiB trial lacked these counters. Decode complete old or new
+# rows, without quietly treating missing counters as successful measurements.
+EXTENSION = {"logger_s": 1, "unsupported": 1, "idle": 8, "irq": 8}
+LIMIT = 1 << 32
+PHASE = ("no_recent_touch", "contact", "release_0_200ms", "release_200_1000ms")
+LINE = b"[perf1] "
+WINDOW = 32 * MIB
+PAGE = 16384
+
+
+def require(condition, error):
+    if not condition:
+        raise ValueError(error)
+
+
+def parse(raw):
+    """Reject untrusted/partial data. Only numeric fields can appear in the output file."""
+    require(isinstance(raw, bytes) and raw.startswith(LINE) and len(raw) <= 4096, "not a performance row")
+    pairs = [item.partition(b"=") for item in raw[len(LINE):].strip().split(b" ")]
+    fields = {k.decode("ascii"): v for k, _, v in pairs}
+    layout = LAYOUT | EXTENSION if "logger_s" in fields else LAYOUT
+    require(len(fields) == len(pairs) and set(fields) == set(layout) | {"frames"} and
+            all(eq for _, eq, _ in pairs), "unexpected counter set")
+    sample = {}
+    for name, size in layout.items():
+        values = fields[name].split(b",")
+        require(len(values) == size and all(re.fullmatch(rb"-?[0-9]{1,20}", x) for x in values),
+                "invalid counter array " + name)
+        ints = list(map(int, values))
+        for i, value in enumerate(ints):
+            if name == "heat" or (name == "wdt" and i == 3):
+                require(-(1 << 31) <= value < (1 << 31), "signed counter out of range")
+            else:
+                wide = name in ("us", "panic_us") or (name == "mem" and i < 3)
+                require(0 <= value < 1 << (64 if wide else 32), "unsigned counter out of range")
+        sample[name] = ints if size > 1 else ints[0]
+    require(0 < sample["us"] and sample["panic_us"] <= sample["us"], "invalid clock")
+    encoded = fields["frames"]
+    if encoded == b"-":
+        encoded = b""
+    require(re.fullmatch(rb"(?:[0-9a-f]{8}){0,360}", encoded) is not None, "invalid frame vector")
+    points = []
+    for i in range(0, len(encoded), 8):
+        value = int(encoded[i:i+8], 16)
+        t = sample["us"] - (value & ((1 << 30) - 1))
+        require(t > (points[-1][0] if points else 0), "invalid latch order")
+        points.append([t, value >> 30])
+    n = (sample["events"][1] - sample["events"][0]) & 0xffffffff
+    require(n >= len(points) and n >= sample["lost"][0], "missing event count")
+    require(sample["mem"][0] == 10 << 30 and
+            0 < sample["mem"][1] <= sample["mem"][0] and
+            0 < sample["mem"][3] * PAGE <= sample["mem"][0] and
+            sample["mem"][5] <= sample["mem"][3], "unexpected 16 KiB VM accounting")
+    require(sample["wdt"][6] <= 1 and sample["wdt"][7] <= 1, "invalid ping flags")
+    sample["frames"] = points
+    return sample
+
+
+def validate(row):
+    """Apply the same validation to numeric JSONL input as to on-device rows."""
+    require(isinstance(row, dict), "invalid sample")
+    fields = LAYOUT | EXTENSION if "logger_s" in row else LAYOUT
+    require(set(row) == set(fields) | {"frames"}, "incomplete sample")
+    terms = []
+    for key, size in fields.items():
+        values = row[key] if size > 1 else [row[key]]
+        require(type(values) is list and len(values) == size and all(type(x) is int for x in values),
+                "not a numeric vector")
+        terms.append(key + "=" + ",".join(map(str, values)))
+    require(type(row["frames"]) is list and len(row["frames"]) <= 360, "frame count")
+    tokens = []
+    for point in row["frames"]:
+        require(type(point) is list and len(point) == 2 and all(type(x) is int for x in point),
+                "bad frame data")
+        stamp, phase = point
+        age = row["us"] - stamp
+        require(0 <= age < 1 << 30 and 0 <= phase < 4, "bad frame age or phase")
+        tokens.append(f"{(phase << 30) | age:08x}")
+    terms.append("frames=" + ("".join(tokens) or "-"))
+    return parse(LINE + " ".join(terms).encode("ascii"))
+
+
+def load_rows(path):
+    out = []
+    with path.open("rb") as stream:
+        for line in stream:
+            require(0 < len(line) <= 32768, "oversized JSONL record")
+            envelope = json.loads(line)
+            require(isinstance(envelope, dict) and "sample" in envelope, "expected a USB capture")
+            out.append(validate(envelope["sample"]))
+    return out
+
+
+def memory_snapshot(node):
+    """Read the handoff, never return addresses, identifiers or unrelated registry properties."""
+    def prop(key):
+        value = node.get(key)
+        require(isinstance(value, bytes) and len(value) == 8, "missing " + key)
+        return int.from_bytes(value, "little")
+
+    def table(key):
+        raw = node.get(key)
+        require(isinstance(raw, bytes) and len(raw) == 1024, "missing range table " + key)
+        intervals = []
+        for base, size in struct.iter_unpack("<QQ", raw):
+            if not size:
+                continue
+            require(base + size <= 1 << 64 and not (base | size) % 4096, "invalid memory interval")
+            intervals.append((base, base + size))
+        intervals.sort()
+        require(all(b <= c for (_, b), (c, _) in zip(intervals, intervals[1:])), "overlapping intervals")
+        return intervals
+
+    require(isinstance(node, dict), "no chosen node")
+    window = prop("darwinboot-memory-size")
+    floor = prop("darwinboot-memory-floor")
+    excluded = table("darwinboot-memory-excluded")
+    outside = table("darwinboot-memory-outside")
+    require(window == 10 << 30 and floor == 0x8c0000000, "unexpected boot window")
+    require(node.get("darwinboot-memory-outside-kept") == struct.pack("<QQ", 0xd0000000, 0x70000),
+            "missing fixed DMA reservation")
+    holes = sum(b - a for a, b in excluded)
+    require(holes < window and not any(a < d and b > c for a, b in excluded for c, d in outside),
+            "invalid usable window")
+    return dict(window_bytes=window, excluded_count=len(excluded), excluded_bytes=holes,
+                outside_count=len(outside), outside_table_bytes=sum(b - a for a, b in outside),
+                outside_use="handoff-only", dma_kept_bytes=0x70000)
+
+
+def window_rows(path):
+    """Trust committed slots of the newest R18 boot only, including after a wrap."""
+    with path.open("rb") as source:
+        zipped = source.read(2) == b"\x1f\x8b"
+        source.seek(0)
+        stream = gzip.GzipFile(fileobj=source) if zipped else source
+        data = stream.read(WINDOW + 1)
+    require(len(data) == WINDOW, "expected just the 32 MiB log window")
+    lib = runpy.run_path(str(Path(__file__).with_name("read-sheng-log.py")))
+    h = lib["header"](data)
+    require((h["header_bytes"], h["msg_first"], h["msg_blocks"]) == (168, 1, 32),
+            "unexpected v5 header")
+    require((h["magic"], h["version"], h["first_lba"], h["window_blocks"], h["slot_first"],
+             h["slot_blocks"], h["slot_count"], h["tag"].rstrip(b"\0")) ==
+            (b"SHLOG001", 5, 257737472, 8192, 33, 16, 509, b"dual-r18"), "wrong log layout or release")
+    count, written = h["slot_count"], h["slots_written"]
+    stats = {k: h[k] for k in ("slots_written", "rounds", "state", "write_errors", "uptime_s")}
+    out = []
+    for i in range(max(0, written - count), written):
+        at = (33 + (i % count) * 16) * 4096
+        lines = data[at:at+65536].split(b"\0", 1)[0].splitlines()
+        if not lines or not re.fullmatch(rb"#slot %d t=[0-9]+s tag=dual-r18" % i, lines[0]):
+            continue
+        values = [x for x in lines if x.startswith(LINE)]
+        if len(values) != 1:
+            continue
+        try:
+            row = parse(values[0])
+        except ValueError:
+            continue
+        if row["seq"] == i and ("logger_s" not in row or
+                                row["logger_s"] == int(lines[0].split(b" t=")[1].split(b"s")[0])):
+            out.append(row)
+    stats["unreadable"] = min(count, written) - len(out)
+    return out, stats
+
+
+def compare(local, usb, written=None):
+    """Use the committed range even when rows on either edge were unreadable."""
+    slots = {r["seq"]: r for r in local}
+    checked = 0
+    last = -1
+    for row in usb:
+        require(row["seq"] > last, "USB comparison needs strictly increasing slots")
+        last = row["seq"]
+        if row["seq"] in slots:
+            require(slots[row["seq"]] == row, "USB and v5 data differ")
+            checked += 1
+    require(checked, "no overlapping slots")
+    # Rows inside the surviving bounds may be damaged, not overwritten.
+    lower, upper = (min(slots), max(slots)) if written is None else (max(0, written-509), written-1)
+    outside = sum(r["seq"] < lower or r["seq"] > upper for r in usb)
+    result = dict(usb_verified=checked, usb_outside_retained_rows=outside)
+    if missing := len(usb) - checked - outside:
+        result["usb_without_matching_slot"] = missing
+    return result
+
+
+def frame_stats(intervals):
+    vals = sorted(intervals)
+    if not vals:
+        return {"intervals": 0, "fps": None}
+    def pct(q):
+        return round(vals[math.ceil(q*len(vals))-1] / 1000, 3)
+    return dict(intervals=len(vals), seconds=round(sum(vals) / 1e6, 3),
+                fps=round(1e6 * len(vals) / sum(vals), 2), p50_ms=pct(.50), p95_ms=pct(.95),
+                p99_ms=pct(.99), max_ms=pct(1), gt_16_7_ms=sum(x > 16700 for x in vals),
+                gt_33_3_ms=sum(x > 33300 for x in vals), gt_50_ms=sum(x > 50000 for x in vals))
+
+
+def mem_stats(row):
+    m = row["mem"]
+    return dict(window_MiB=m[0]/MIB, actual_MiB=m[1]/MIB, sane_MiB=m[2]/MIB, managed_pages=m[3],
+                kernel_page_bytes=PAGE,
+                **{key + "_MiB": round(n * PAGE / MIB, 3) for key, n in zip(
+                    ("managed", "excluded_pages", "free", "free_min", "free_target", "wired",
+                     "active", "inactive", "speculative", "compressor_logical"), m[3:])})
+
+
+def hardware_summary(rows):
+    """Cumulative device counters are separate from deltas across the observation."""
+    first, end = rows[0], rows[-1]
+
+    def delta(field, i):
+        return (end[field][i] - first[field][i]) % LIMIT
+
+    def named(field, keys):
+        return dict(zip(keys.split(), end[field], strict=True))
+
+    result = dict(
+        watchdog=named("wdt", "attempts successful failed last_result attempt_age_ms success_age_ms pinging stopped"),
+        gpu=named("gpu", "level busy_pct failed_votes hangs faults input_boosts"),
+        display=named("dpu", "flips latches copied map_errors slow_latches max_latch_us total_latch_us "
+                              "gpu_waits total_gpu_wait_us max_gpu_wait_us waits_ge_250ms waits_ge_8ms"),
+        touch=named("touch", "edges hid_reports"),
+        cpu_last=[dict(mhz=end["cpu"][d], busy_pct=end["cpu"][d+1],
+                       throttled_windows=end["cpu"][d+2]) for d in (0, 3, 6)],
+        window_deltas=dict(touch_edges=delta("touch", 0), hid_reports=delta("touch", 1),
+                           successful_pings=delta("wdt", 1), failed_pings=delta("wdt", 2),
+                           failed_gpu_votes=delta("gpu", 2), gpu_hangs=delta("gpu", 3),
+                           faults=delta("gpu", 4), throttle_windows=[delta("cpu", i) for i in (2, 5, 8)],
+                           **{k: delta("dpu", i) for i, k in enumerate((
+                               "flips", "latches", "copied", "map_errors", "slow_latches", None, None,
+                               "gpu_waits", "total_gpu_wait_us", None, "waits_ge_250ms", "waits_ge_8ms")) if k}))
+    if "irq" in end:
+        # A quiet core does not prove failure. Never infer halted CPUs from idle time alone.
+        clocks = [first["us"]] * 8
+        silence = [0] * 8
+        for prev, row in zip(rows, rows[1:]):
+            for i in range(8):
+                if (row["seq"] != prev["seq"] + 1 or row["irq"][i] != prev["irq"][i]
+                        or row["idle"][i] != prev["idle"][i]):
+                    clocks[i] = row["us"]
+                silence[i] = max(silence[i], row["us"] - clocks[i])
+        result.update(unsupported_requests=end["unsupported"], logger_seconds=end["logger_s"],
+                      unsupported_in_window=end["unsupported"] - first["unsupported"],
+                      first_positive_unsupported_slot=next(
+                          (row["seq"] for row in rows if row["unsupported"]), None),
+                      max_irq_and_idle_quiet_s=[round(n / 1e6, 2) for n in silence],
+                      irq_delta=[delta("irq", i) for i in range(8)],
+                      idle_entries_delta=[delta("idle", i) for i in range(8)])
+    return result
+
+
+def touch_runs(rows):
+    """Group recent-touch latch intervals without cutting long frames by duration.
+
+    A quiet latch, loss or discontinuity ends a run. Retain short runs as well
+    as long ones. A separate bracket drops only unbounded head/tail intervals.
+    This is a latch grouping, not a classifier for gestures or applications.
+    """
+    run = []
+    prev = None
+    for row in rows:
+        if (any(row["lost"]) or prev is None or row["seq"] != prev["seq"] + 1 or
+                row["events"][0] != prev["events"][1]):
+            if run:
+                yield run
+            run = []
+        prev = row
+        if any(row["lost"]):
+            continue
+        for us, phase in row["frames"]:
+            if phase:
+                run.append((us, phase, row["seq"]))
+            elif run:
+                yield run
+                run = []
+    if run:
+        yield run
+
+
+def touch_summary(rows):
+    # Hardware deltas come from whole samples. An edge sample can cover
+    # more than one run. Never attribute them to an individual frame.
+    by_seq = {row["seq"]: row for row in rows}
+    runs = []
+    for run in touch_runs(rows):
+        contacts = [i for i, (_, phase, _) in enumerate(run) if phase == 1]
+        dt = [r[0] - l[0] for l, r in zip(run, run[1:])]
+        bounded = dt[contacts[0]:contacts[-1]] if contacts else []
+        start, end = run[0][2], run[-1][2]
+        baseline = by_seq.get(start - 1)
+        counters = None
+        if (baseline and not any(baseline["lost"]) and
+                baseline["events"][1] == by_seq[start]["events"][0]):
+            sample_rows = [by_seq[i] for i in range(start, end+1)]
+            peaks = [max((r["heat"][i] for r in sample_rows
+                          if -50000 <= r["heat"][i] <= 180000), default=None) for i in range(4)]
+            deltas = hardware_summary([baseline, by_seq[end]])["window_deltas"]
+            counters = dict(baseline_slot=start-1, peak_mC=peaks,
+                            min_free_MiB=round(min(r["mem"][5] for r in sample_rows)*PAGE/MIB, 3),
+                            **{k: deltas[k] for k in ("throttle_windows", "gpu_waits", "total_gpu_wait_us",
+                                                     "waits_ge_8ms", "gpu_hangs", "faults", "copied",
+                                                     "map_errors", "slow_latches")})
+        runs.append(dict(slot_range=[start, end], contact_latches=len(contacts),
+                         recent=frame_stats(dt), contact_bounded=frame_stats(bounded),
+                         whole_slot_counters=counters))
+    return runs
+
+
+def summarize(rows):
+    require(rows, "no valid R18 samples")
+    intervals = collections.defaultdict(list)
+    prev = last = None
+    skipped = missing = duplicates = segments = idle_gaps = 0
+    unique = []
+    total = clean = 0
+    first_panic = None
+    max_wdt = None
+    peaks = [None]*4
+    for row in rows:
+        if prev:
+            if row["seq"] == prev["seq"] and row["us"] == prev["us"]:
+                require(row == prev, "conflicting duplicate")
+                duplicates += 1
+                continue
+            require(row["seq"] > prev["seq"] and row["us"] > prev["us"], "mixed boots or time reversal")
+            require(("irq" in row) == ("irq" in prev), "mixed counter versions")
+            require(not prev["panic_us"] or prev["panic_us"] == row["panic_us"], "changed panic marker")
+            if "irq" in row:
+                require(row["logger_s"] >= prev["logger_s"] and
+                        row["unsupported"] >= prev["unsupported"], "counter reset")
+            gap = row["seq"] - prev["seq"] - 1
+            missing += gap
+            if gap or row["events"][0] != prev["events"][1]:
+                segments += 1
+                last = None
+        total += 1
+        unique.append(row)
+        prev = row
+        if row["panic_us"] and first_panic is None:
+            first_panic = row["panic_us"]
+            first_seen = row
+        w = row["wdt"]
+        if w[6] and not w[7] and w[5] != 0xffffffff:
+            max_wdt = max(w[5], max_wdt or 0)
+        for i, mc in enumerate(row["heat"]):
+            if -50000 <= mc <= 180000:
+                peaks[i] = max(mc, peaks[i] if peaks[i] is not None else mc)
+        if any(row["lost"]):
+            skipped += 1
+            last = None
+            continue
+        clean += len(row["frames"])
+        for us, category in row["frames"]:
+            if last:
+                dt = us - last[0]
+                require(dt > 0, "nonmonotonic frame data")
+                # Only include intervals bounded by recent touch at both ends.
+                # Report stationary gaps separately rather than inventing frames.
+                if category and last[1]:
+                    intervals["interactive"].append(dt)
+                    intervals[PHASE[category]].append(dt)
+                else:
+                    idle_gaps += 1
+            last = us, category
+    return dict(samples=total, duplicates=duplicates, missing_slots=missing, discontinuities=segments,
+                lossy_samples=skipped, valid_latches=clean, quiet_boundary_intervals=idle_gaps,
+                duration_s=round((prev["us"]-rows[0]["us"])/1e6, 3),
+                slot_range=[rows[0]["seq"], prev["seq"]],
+                first_seen_panic_clock_s=first_panic / 1e6 if first_panic else None,
+                first_observed_panic_slot=first_seen["seq"] if first_panic else None,
+                recorded_after_panic_s=round((prev["us"] - first_panic) / 1e6, 3) if first_panic else None,
+                max_active_ping_age_ms=max_wdt, property_failures=prev["usb_fail"],
+                cpu_gpu_peak_mC=peaks, last_memory=mem_stats(prev),
+                min_free_MiB=round(min(row["mem"][5] for row in rows)*PAGE/MIB, 3),
+                samples_below_free_min=sum(r["mem"][5] < r["mem"][6] for r in unique),
+                **hardware_summary(unique),
+                touch_runs=touch_summary(unique),
+                pacing={k: frame_stats(intervals[k]) for k in ("interactive", *PHASE[1:])})
+
+
+async def connect():
+    from pymobiledevice3.lockdown import create_using_usbmux
+    from pymobiledevice3.usbmux import list_devices
+    usb = [d for d in await list_devices() if str(d.connection_type) == "USB"]
+    require(len(usb) == 1, "expected one paired USB tablet")
+    phone = await create_using_usbmux(serial=usb[0].serial, connection_type="USB", autopair=False)
+    try:
+        require(phone.paired, "unlock and trust this computer first")
+        for key, expected in (("ProductType", "iPad17,3"), ("BuildVersion", "24A446"),
+                              ("HardwareModel", "J820AP")):
+            require(await phone.get_value(key=key) == expected, "unexpected release")
+        return phone
+    except BaseException:
+        await phone.close()
+        raise
+
+
+async def read_usb(phone):
+    from pymobiledevice3.services.diagnostics import DiagnosticsService
+    async with DiagnosticsService(phone) as service:
+        node = await service.ioregistry(name="chosen")
+    require(isinstance(node, dict), "chosen unavailable")
+    data = node.get("ShengPerfV1")
+    require(data is not None, "no R18 worker snapshot")
+    return parse(data), memory_snapshot(node)
+
+
+async def capture(duration, path, waiting):
+    """No background job. Close on timeout or loss of the measured session."""
+    phone = None
+    errors = collections.Counter()
+    rows = []
+    started = last = 0
+    limit = time.monotonic() + waiting
+    reason = "no USB device"
+    with path.open("x", encoding="ascii") as stream:
+        try:
+            while not rows or time.monotonic() - started < duration:
+                try:
+                    if phone is None:
+                        phone = await asyncio.wait_for(connect(), 12)
+                    row, handoff = await asyncio.wait_for(read_usb(phone), 7)
+                    if not rows:
+                        print("R18 handoff", json.dumps(handoff), flush=True)
+                        started = time.monotonic()
+                    if rows and (handoff != original_handoff or
+                                 (row["seq"] == rows[-1]["seq"] and row != rows[-1])):
+                        reason = "different boot or inconsistent snapshot"
+                        break
+                    original_handoff = handoff
+                    if not rows or row["seq"] != rows[-1]["seq"]:
+                        if rows and (row["us"] <= rows[-1]["us"] or row["seq"] < rows[-1]["seq"]):
+                            reason = "new boot"
+                            break
+                        rows.append(row)
+                        last = time.monotonic()
+                        print(json.dumps(dict(sample=row, handoff=handoff,
+                                              host_elapsed_ms=round(1000*(last-started))), separators=(",", ":")),
+                              file=stream, flush=True)
+                        if (len(rows) == 1 or len(rows) % 10 == 0 or
+                                (len(rows) > 1 and (row["panic_us"] != rows[-2]["panic_us"] or
+                                                   row.get("unsupported") != rows[-2].get("unsupported")))):
+                            print(f"slot {row['seq']} managed {mem_stats(row)['managed_MiB']} MiB "
+                                  f"ping {row['wdt'][5]} ms latches {row['dpu'][1]} "
+                                  f"first_panic_us {row['panic_us']} "
+                                  f"unsupported {row.get('unsupported', 'n/a')}", flush=True)
+                    elif time.monotonic() - last > 12:
+                        reason = "worker stopped advancing for 12 seconds"
+                        break
+                except Exception as exc:
+                    reason = type(exc).__name__
+                    errors[reason] += 1
+                    if phone is not None:
+                        try:
+                            await asyncio.wait_for(phone.close(), 2)
+                        except Exception:
+                            pass
+                        phone = None
+                    if rows and time.monotonic() - last > 12:
+                        break
+                    if not rows and time.monotonic() >= limit:
+                        raise ValueError("no usable R18 USB sample before deadline (" + reason + ")") from None
+                await asyncio.sleep(.9 if rows else 1.5)
+            else:
+                reason = "duration"
+        finally:
+            if phone is not None:
+                try:
+                    await asyncio.wait_for(phone.close(), 2)
+                except Exception:
+                    pass
+    return rows, {"end": reason, "last_sample_age_s": round(time.monotonic()-last, 1),
+                  "transport_errors": dict(errors)}
+
+
+def main():
+    os.umask(0o077)
+    cmd = argparse.ArgumentParser(description=__doc__)
+    group = cmd.add_mutually_exclusive_group(required=True)
+    group.add_argument("--usb", type=Path, help="create a new private numeric JSONL file")
+    group.add_argument("--window", type=Path, help="local v5 log window (.gz or raw)")
+    group.add_argument("--input", type=Path, help="resume analysis of an existing JSONL recording")
+    cmd.add_argument("--wait", type=int, default=20, help="seconds to wait for the first trusted USB sample")
+    cmd.add_argument("--seconds", type=int, default=90, help="USB capture duration after first valid sample")
+    cmd.add_argument("--compare-usb", type=Path, help="verify overlapping USB rows against a --window dump")
+    cmd.add_argument("--from-slot", type=int, default=0)
+    cmd.add_argument("--to-slot", type=int, default=(1 << 32)-1)
+    args = cmd.parse_args()
+    if not 0 <= args.wait <= 600 or not 1 <= args.seconds <= 86400:
+        cmd.error("invalid duration")
+    if args.compare_usb and not args.window:
+        cmd.error("--compare-usb requires --window")
+    if not 0 <= args.from_slot <= args.to_slot < LIMIT:
+        cmd.error("invalid slot range")
+    if args.usb:
+        rows, meta = asyncio.run(capture(args.seconds, args.usb, args.wait))
+    elif args.window:
+        rows, meta = window_rows(args.window)
+        if args.compare_usb:
+            meta.update(compare(rows, load_rows(args.compare_usb), meta["slots_written"]))
+    else:
+        rows = load_rows(args.input)
+        meta = {}
+    report = summarize([r for r in rows if args.from_slot <= r["seq"] <= args.to_slot])
+    report.update(meta)
+    print(json.dumps(report, indent=2))
+    if meta.get("end", "duration") != "duration":
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, ImportError, EOFError, RecursionError) as err:
+        sys.exit("Cannot read performance data: " + str(err))

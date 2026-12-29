@@ -146,6 +146,14 @@ class Policy(unittest.TestCase):
 class LocalMenu(unittest.TestCase):
     target = os.environ.get("MENU_DEFAULT", "ipados")
 
+    def test_profile_mismatch(self):
+        kernel = self.tool.boot.parse(self.image)["kernel"]
+        slot = self.tool.manifest.parse(kernel)["entries"][1]
+        loader = menu.check_loader(kernel[slot["offset"]:slot["offset"] + slot["size"]])
+        wrong = menu.UEFI if loader == menu.UEFI_16G else menu.UEFI_16G
+        with self.assertRaisesRegex(ValueError, "different firmware"):
+            menu.verify_header(self.tool, self.image, self.stock, self.target, wrong)
+
     def test_timeout_target(self):
         other = "android" if self.target == "ipados" else "ipados"
         table = self.tool.manifest.parse(self.tool.boot.parse(self.image)["kernel"])

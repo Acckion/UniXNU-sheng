@@ -88,7 +88,7 @@
 "panic_screen" = true
 # User-visible switches stay on the loader line. The iPadOS 27 SM8550 defaults
 # live in BootWatchdogPolicy.c and can be overridden here.
-"kernel_args" = ["build-tag=dual-r17", "dpu-layers=2", "sheng-tap-ms=175", "board-clock=8", "gpu-owned-coherent=1", "dpu-ubwc=2", "dpu-vblank=1", "fb-half=2", "awdl=1", "-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0", "native-source-storage=1", "native-ufs-root=1", "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1", "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2", "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1", "aks=1", "aks-sls=3", "offline-hid-input=1", "offline-hid-home=1", "touch=4", "touch-hid=1", "buttons=1", "keyboard=1", "log=1", "smp=1", "als=1", "dp=1", "platform-sleep=1", "data-persist=2", "adsp=2", "audio=4", "wifi=5", "bluetooth=1", "backlight=1", "cpufreq=4", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "dpu-scanout=2", "no-lc=1", "vsync=120", "vsync-fixed=1", "gpu-dcvs=1", "disable-watchdogd=1", "lite=0", "gpu-addon=1", "usb=1", "gpu-dcvs-active-min=5"]
+"kernel_args" = ["build-tag=dual-r18", "window-auto=0", "dpu-layers=2", "sheng-tap-ms=175", "board-clock=8", "gpu-owned-coherent=1", "dpu-ubwc=2", "dpu-vblank=1", "fb-half=2", "awdl=1", "-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0", "native-source-storage=1", "native-ufs-root=1", "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1", "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2", "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1", "aks=1", "aks-sls=3", "offline-hid-input=1", "offline-hid-home=1", "touch=4", "touch-hid=1", "buttons=1", "keyboard=1", "log=1", "smp=1", "als=1", "dp=1", "platform-sleep=1", "data-persist=2", "adsp=2", "audio=4", "wifi=5", "bluetooth=1", "backlight=1", "cpufreq=4", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "dpu-scanout=2", "no-lc=1", "vsync=120", "vsync-fixed=1", "gpu-dcvs=1", "disable-watchdogd=1", "lite=0", "gpu-addon=1", "usb=1", "gpu-dcvs-active-min=5"]
 
 [payload.runtime]
 tool = "scripts/build-boot-runtime.py"
@@ -272,6 +272,22 @@ ramdisk_max_bytes = 199229440
 # The core's legacy table name only supplies image sizing. Never flash userdata.
 ["os_overrides"."ipados-27.0.1-24A446"]
 remove = ["payload.install"]
+
+# This dual profile is for the 16 GiB tablet. Only the sheng map can describe
+# its physical banks. Keep 17.x, 26.x and macOS on their own settings.
+["os_overrides"."ipados-27.0.1-24A446"."firmware"."defines"]
+"SHENG_RAM_GB" = "16"
+
+# 16 KiB pages. Use the 13 GiB upper run. Never infer size from marketing data.
+# The excluded and outside tables follow fuxi 9113271 and sheng's macOS profile.
+# Only the excluded ranges affect this XNU allocator. Outside RAM stays unowned.
+["os_overrides"."ipados-27.0.1-24A446"."payload"."adt"]
+"owned_memory_size" = "0x280000000"
+"owned_memory_floor" = "0x8c0000000"
+"owned_memory_excluded_ranges" = 64
+"owned_memory_outside_ranges" = 64
+"owned_memory_outside_reserved" = ["0xd0000000:0x70000"]
+"loader_inputs" = true
 
 # Public 13-inch M5 Wi-Fi display profile for this iPadOS build only. Keep the boot target,
 # physical CPU features, chips, pairing and per-unit values unchanged.

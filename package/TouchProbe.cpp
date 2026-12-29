@@ -46,6 +46,9 @@ extern "C" {
 char native_touch_rows[4][120];
 char native_touch_trace[8][120];
 volatile uint32_t native_touch_loop_step;
+// The log worker consumes only contact transitions. Never export coordinates.
+uint64_t sheng_contact_edges[128];
+uint32_t sheng_contact_count;
 volatile uint32_t native_touch_stage_req, native_touch_stage_done, native_touch_step, native_touch_frames,
     native_touch_valid, native_touch_contacts, native_touch_hid_reports;
 volatile int native_touch_error;
@@ -407,6 +410,16 @@ void publish(unsigned count, const nvt_contact *c) {
         ids[i] = c[i].tracking_id; xs[i] = c[i].x; ys[i] = c[i].y < 0 ? c[i].y : (20319 - (c[i].y > 20319 ? 20319 : c[i].y));
     }
     trackStrokes(count, ids, xs, ys);
+    // Same serialized writer as native_touch_seq. Do nothing on a steady contact.
+    static bool held;
+    if (held != (count != 0)) {
+        held = count != 0;
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+        uint32_t i = __atomic_load_n(&sheng_contact_count, __ATOMIC_RELAXED);
+        __atomic_store_n(&sheng_contact_edges[i & 127u], (ns / 1000u) * 2u + (held ? 1u : 0u), __ATOMIC_RELAXED);
+        __atomic_store_n(&sheng_contact_count, i + 1u, __ATOMIC_RELEASE);
+    }
     native_touch_seq = native_touch_seq + 1;
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_count = count;

@@ -107,7 +107,23 @@ def check_model_delta(before, after, sku):
     return set(fields)
 
 
-def compare(before, after, tablet_model=None, *, ipad_features=None):
+def check_memory(tree):
+    """Only zeroed handoff records may enter the release. DarwinBoot owns their final values."""
+    node = chosen(tree)
+    expected = {
+        "darwinboot-memory-size": struct.pack("<Q", 10 << 30),
+        "darwinboot-memory-floor": struct.pack("<Q", 0x8C0000000),
+        "darwinboot-memory-excluded": bytes(64 * 16),
+        "darwinboot-memory-outside": bytes(64 * 16),
+        "darwinboot-memory-outside-kept": struct.pack("<QQ", 0xD0000000, 0x70000),
+        "darwinboot-loader-inputs": bytes(64),
+    }
+    for key, value in expected.items():
+        check(node.get(key) == value, "wrong 16 GiB handoff property: " + key)
+    return {(("device-tree", "chosen"), key) for key in expected}
+
+
+def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -124,6 +140,8 @@ def compare(before, after, tablet_model=None, *, ipad_features=None):
     allowed = {(("device-tree", "chosen"), "random-seed"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
+    if memory:
+        allowed.update(check_memory(after))
     if tablet_model is not None:
         allowed.update(check_model_delta(before, after, tablet_model))
     if ipad_features:
@@ -160,7 +178,7 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16)
+    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -210,6 +228,8 @@ def build(args):
     check(ctx.schema_version == 2 and ctx.board["os"]["name"] == "ipados-27.0.1-24A446",
           "unsupported board or OS")
     check_tablet_model(ctx.board["adt"])
+    check(ctx.board["firmware"]["defines"].get("SHENG_RAM_GB") == "16",
+          "the R18 kernel requires the 16 GiB sheng firmware")
     kernel = ctx.work / "kernel/kernel.macho"
     check(proof["independent_prelink"] and sha(kernel) == proof["candidate_sha256"]
           and proof["map_sha256"] == sha(kernel.with_suffix(".map.json"))
@@ -235,7 +255,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    check({"build-tag=dual-r17", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
+    check({"build-tag=dual-r18", "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),
           "unexpected hardware profile")

@@ -180,6 +180,7 @@ extern volatile unsigned boot_progress_banner_rows __attribute__((weak_import));
 extern char boot_progress_ext[8][48] __attribute__((weak_import));
 extern char boot_progress_ext_wide[2][112] __attribute__((weak_import));
 extern char boot_progress_panic_text[2048] __attribute__((weak_import));
+extern unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, unsigned now, unsigned panic_seen) __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_state __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_header __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_gpt __attribute__((weak_import));
@@ -884,6 +885,13 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   const int n = snprintf(head, sizeof head, "#slot %u t=%us tag=%s", slot, now, boot_log_tag);
   if (log_diag_on && n > 0 && (size_t)n < sizeof head) snprintf(head + n, sizeof head - (size_t)n, " diag=1 export-at=%us", log_diag_export_at);
   at = put(out, at, cap, head, sizeof head);
+  // Regular worker only. Panic flush never allocates a property or waits for IORegistry.
+  if (log_display_on && !boot_log_panicked && &sheng_perf_sample && cap - at >= 4096) {
+    LOG_AT("perf");
+    unsigned used = sheng_perf_sample(out + at, (unsigned)(cap - at), slot, now,
+                                      &boot_progress_panic_text && boot_progress_panic_text[0]);
+    if (used && used < cap - at) at += used;
+  }
   {
     uint64_t frequency, virtual_counter, second = 0;
     __asm__ volatile("mrs %0,cntfrq_el0\n\tmrs %1,cntvct_el0" : "=r"(frequency), "=r"(virtual_counter));
@@ -2923,7 +2931,8 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   if (&ml_outside_memory_pages && &ml_outside_memory_refused) {
     char row[100];
     snprintf(row, sizeof row, "[memory outside] adopted %u pages (%u MiB), left %u pages", ml_outside_memory_pages,
-             ml_outside_memory_pages >> 8, ml_outside_memory_refused);
+             ml_outside_memory_pages >> ((&page_shift && page_shift >= 12 && page_shift <= 16) ?
+                                         (20u - (unsigned)page_shift) : 8u), ml_outside_memory_refused);
     at = put(out, at, cap, row, sizeof row);
   }
   // System physical RAM and VM page counters (M6.0 RAM verification + M6.2-M6.4 wired memory tracking).

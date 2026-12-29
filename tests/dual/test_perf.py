@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Host-only replay of R18 handoffs, latch encoding and v5 slots using invented data."""
+import gzip
+import json
+import os
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import sheng_perf as perf
+
+pack = runpy.run_path(str(ROOT / "scripts/pack-sheng-dual.py"))
+rlog = runpy.run_path(str(ROOT / "scripts/read-sheng-log.py"))
+M = 1 << 20
+
+
+def handoff():
+    return {"darwinboot-memory-size": struct.pack("<Q", 10 << 30),
+            "darwinboot-memory-floor": struct.pack("<Q", 0x8c0000000),
+            "darwinboot-memory-excluded": bytes(1024),
+            "darwinboot-memory-outside": bytes(1024),
+            "darwinboot-memory-outside-kept": struct.pack("<QQ", 0xd0000000, 0x70000),
+            "darwinboot-loader-inputs": bytes(64)}
+
+
+def line(n, pts=(), extended=True, **change):
+    us = 20_000_000 + n * 2_000_000
+    frames = "".join(f"{(phase << 30) + age:08x}" for age, phase in pts)
+    fields = dict(seq=n, us=us, panic_us=0, usb_fail=0, events=[4*n, 4*n+4], touch=[1, 10],
+                  wdt=[n, n, 0, 0, 1, 2, 1, 0],
+                  mem=[10 << 30, 10 << 30, 10090*M, 640000, 0, 40000, 1000, 2000,
+                       4000, 2000, 6000, 10, 50],
+                  cpu=[2000, 0, n, 1700, 88, 2*n, 3000, 10, 0],
+                  heat=[41500, 43000, 46000, -2147483648],
+                  gpu=[2, 85, 0, 0, 0, 7], dpu=[n, n] + [0]*10,
+                  frames=frames or "-", lost=[0, 0, 0])
+    if extended:
+        fields.update(logger_s=2*n, unsupported=n//3, idle=[111]*8, irq=[n]*7+[1])
+    fields.update(change)
+    def val(v):
+        return ",".join(map(str, v)) if isinstance(v, list) else str(v)
+    return perf.LINE + " ".join(f"{k}={val(v)}" for k, v in fields.items()).encode() + b"\n"
+
+
+def sample(n, *args, **kwargs):
+    return perf.parse(line(n, *args, **kwargs))
+
+
+class Memory(unittest.TestCase):
+    def test_checked_adt(self):
+        node = handoff()
+        tree = {("device-tree", "chosen"): node}
+        self.assertEqual(len(pack["check_memory"](tree)), 6)
+        for k in node:
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                pack["check_memory"]({("root", "chosen"): {**node, k: b"\x01"+node[k][1:]}})
+        with self.assertRaises(ValueError):
+            pack["check_memory"]({**tree, ("another", "chosen"): node})
+
+    def test_handoff_only(self):
+        node = handoff()
+        node["darwinboot-memory-excluded"] = struct.pack("<QQ", 0x9c0000000, 4096) + bytes(1008)
+        node["darwinboot-memory-outside"] = struct.pack("<QQ", 0x80000000, M) + bytes(1008)
+        result = perf.memory_snapshot(node)
+        self.assertEqual(result["excluded_bytes"], 4096)
+        self.assertEqual(result["outside_use"], "handoff-only")
+        self.assertEqual(result["outside_table_bytes"], M)
+        self.assertEqual(result["window_bytes"], 10 << 30)
+        self.assertNotIn("0x80000000", str(result))
+        self.assertEqual(perf.mem_stats(sample(2))["managed_MiB"], 10000)
+        self.assertEqual(perf.mem_stats(sample(2))["free_MiB"], 625)
+
+    def test_bad_map(self):
+        node = handoff()
+        for suffix, val in (("floor", bytes(8)), ("size", struct.pack("<Q", 12 << 30)),
+                            ("outside-kept", bytes(16)), ("outside", bytes(16)),
+                            ("outside", struct.pack("<QQ", 1, 4096) + bytes(1008)),
+                            ("excluded", struct.pack("<QQ", 2**64-4096, 8192) + bytes(1008)),
+                            ("outside", struct.pack("<QQQQ", M, M, M, M) + bytes(992))):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                perf.memory_snapshot({**node, "darwinboot-memory-"+suffix: val})
+        for key in tuple(node)[:-1]:
+            with self.assertRaises(ValueError):
+                perf.memory_snapshot({k: v for k, v in node.items() if k != key})
+
+
+class Frames(unittest.TestCase):
+    def test_encoder(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "perf-events"
+            subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", ROOT/"package", Path(__file__).with_name("perf_events.cpp"),
+                            "-o", exe], check=True)
+            subprocess.run([exe], check=True)
+
+    def test_nearest_rank_and_boundaries(self):
+        durations = [8_333]*90 + [16_700]*5 + [33_300]*3 + [50_000, 100_000]
+        s = perf.frame_stats(durations)
+        self.assertEqual([s[k] for k in ("p50_ms", "p95_ms", "p99_ms")], [8.333, 16.7, 50])
+        self.assertEqual([s[k] for k in ("gt_16_7_ms", "gt_33_3_ms", "gt_50_ms")], [5, 2, 1])
+        self.assertEqual(s["fps"], round(1e8 / sum(durations), 2))
+        self.assertIsNone(perf.frame_stats([])["fps"])
+
+    def test_contact_and_release(self):
+        a = sample(2, [(58999, 0), (42999, 1), (32999, 1), (12999, 2)])
+        b = sample(3, [(1_982_999, 3), (1_952_999, 0)])
+        result = perf.summarize([a, a, b])
+        self.assertEqual(result["duplicates"], 1)
+        self.assertEqual(result["window_deltas"]["throttle_windows"], [1, 2, 0])
+        self.assertEqual(result["irq_delta"], [1]*7+[0])
+        self.assertEqual(result["max_irq_and_idle_quiet_s"], [0.0]*7+[2.0])
+        self.assertIsNone(result["cpu_gpu_peak_mC"][3])
+        self.assertEqual(result["quiet_boundary_intervals"], 2)
+        self.assertEqual(result["pacing"]["contact"]["fps"], 100)
+        self.assertEqual(result["pacing"]["release_0_200ms"]["fps"], 50)
+        self.assertEqual(result["pacing"]["release_200_1000ms"]["p50_ms"], 30)
+        self.assertEqual(result["pacing"]["interactive"]["fps"], 50)
+
+    def test_touch_runs(self):
+        # Two contact latches span a long frame. The quiet edge and final
+        # release stay in the full metrics, but not the contact bracket.
+        a = sample(1, [(700000, 0), (640000, 1), (140000, 2), (40000, 1)])
+        b = sample(2, [(1940000, 3), (1939000, 0), (1938999, 2)])
+        c = sample(3, [(1999000, 1)], lost=[0, 1, 0])
+        d = sample(4, [(9000, 1), (1000, 1)])
+        e = sample(6, [(1000, 1)])
+        f = sample(7, [(1000, 1)], events=[22, 23])
+        x = perf.summarize([a, a, b, c, d, e, f])
+        runs = x["touch_runs"]
+        self.assertEqual([r["slot_range"] for r in runs], [[1, 2], [2, 2], [4, 4], [6, 6], [7, 7]])
+        self.assertEqual(runs[0]["recent"]["seconds"], .7)
+        self.assertEqual(runs[0]["contact_bounded"]["seconds"], .6)
+        self.assertEqual(runs[0]["contact_bounded"]["max_ms"], 500)
+        self.assertIsNone(runs[1]["contact_bounded"]["fps"])
+        self.assertEqual(runs[2]["recent"]["fps"], 125)
+        self.assertTrue(all(r["whole_slot_counters"] is None for r in (runs[0], *runs[2:])))
+        self.assertEqual(runs[1]["whole_slot_counters"]["throttle_windows"], [1, 2, 0])
+        self.assertEqual(runs[1]["whole_slot_counters"]["baseline_slot"], 1)
+        self.assertIsNone(runs[1]["whole_slot_counters"]["peak_mC"][3])
+        self.assertEqual(sum(r["recent"]["intervals"] for r in runs),
+                         x["pacing"]["interactive"]["intervals"])
+        self.assertEqual(x["first_positive_unsupported_slot"], 3)
+        self.assertEqual(x["unsupported_in_window"], 2)
+
+    def test_platform_refusal(self):
+        """Execute only the checked-in error branch, with no system or security service."""
+        patch = (ROOT / "patches/ipados27-dual/sheng-unsupported-proposal.patch").read_text()
+        lines = [s[1:] for s in patch.splitlines() if s.startswith("+") and not s.startswith("+++")]
+        guard = "\n".join(lines[lines.index(next(s for s in lines if "if (oid->oid_name" in s)):])
+        harness = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+struct endpoint { const char *oid_name; };
+static uint32_t sheng_platform_unsupported, normal_calls;
+static int check(const char *namestring, const char *leaf, int access_error) {
+    int error = access_error;
+    struct endpoint item = {leaf};
+    struct endpoint *oid = &item;
+    if (error) goto dropref;
+    INSERT_BRANCH
+    ++normal_calls;
+dropref:
+    return error;
+}
+int main(void) {
+    const char *name = "security.mac.image4.nonce.generate_proposal";
+    assert(check(name, "generate_proposal", EPERM) == EPERM);
+    assert(check(name, "generate_proposal", 0) == ENOTSUP);
+    assert(check(name, "other", 0) == 0);
+    assert(check("other.generate_proposal", "generate_proposal", 0) == 0);
+    assert(check("security.mac.image4.image.activate", "activate", 0) == 0);
+    assert(sheng_platform_unsupported == 1 && normal_calls == 3);
+}
+""".replace("INSERT_BRANCH", guard)
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d)/"guard"
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
+                            "-Werror", "-x", "c", "-", "-o", binary], check=True, text=True, input=harness)
+            subprocess.run([binary], check=True)
+
+    def test_loss(self):
+        a = sample(1, [(0, 1)])
+        b = sample(2, [(1, 2)], lost=[0, 1, 0])
+        c = sample(3, [(1, 2)])
+        d = sample(5, [(1, 2)])
+        e = sample(6, [(1, 2)], events=[23, 26])
+        s = perf.summarize([a, b, c, d, e])
+        self.assertEqual(s["lossy_samples"], 1)
+        self.assertEqual(s["missing_slots"], 1)
+        self.assertEqual(s["discontinuities"], 2)
+        self.assertIsNone(s["pacing"]["interactive"]["fps"])
+
+    def test_legacy_and_reset(self):
+        a, b = sample(1, extended=False), sample(2, extended=False)
+        self.assertNotIn("irq_delta", perf.summarize([a, b]))
+        for rows in ([], [b, a], [a, sample(2)], [a, dict(a, usb_fail=3)],
+                     [sample(0, panic_us=1000), sample(1)]):
+            with self.assertRaises(ValueError):
+                perf.summarize(rows)
+        s = perf.summarize([sample(1, panic_us=22000000), sample(2, panic_us=22000000)])
+        self.assertEqual(s["recorded_after_panic_s"], 2.0)
+        self.assertEqual(s["first_observed_panic_slot"], 1)
+
+    def test_sanitize(self):
+        good = sample(2, [(30, 1), (0, 3)])
+        self.assertEqual(perf.validate(good), good)
+        for bad in (dict(good, frames=[[0, 0]]), dict(good, name="extra"),
+                    dict(good, seq=True), dict(good, touch=["1", 2]),
+                    dict(good, frames=[[good["us"], 4]])):
+            with self.assertRaises(ValueError):
+                perf.validate(bad)
+        for raw in (line(2) + b" seq=3", line(2, usb_fail=-1), line(2, us=0),
+                    line(2, frames="f"), line(1, frames="not-numeric"), line(2, idle=[1]),
+                    line(2, heat=[2**31]*4), line(2, mem=[10]*13),
+                    line(2, [(0, 1), (4, 3)]), line(2, panic_us=10**12), b"[panic] test"):
+            with self.assertRaises(ValueError):
+                perf.parse(raw)
+
+
+class Recorder(unittest.TestCase):
+    def test_comparison_coverage(self):
+        s = [sample(n) for n in range(6)]
+        self.assertEqual(perf.compare([s[1], s[4]], s),
+                         dict(usb_verified=2, usb_outside_retained_rows=2, usb_without_matching_slot=2))
+        self.assertEqual(perf.compare([s[1], s[4]], s, written=6),
+                         dict(usb_verified=2, usb_outside_retained_rows=0, usb_without_matching_slot=4))
+        for usb in ([s[1], s[1]], [s[2], s[1]], [s[0]], [dict(s[1], usb_fail=2)]):
+            with self.assertRaises(ValueError):
+                perf.compare([s[1], s[4]], usb)
+
+    def test_v5_window_and_usb(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "capture.gz"
+            buf = bytearray(perf.WINDOW)
+            rlog["HEADER"].pack_into(buf, 0, b"SHLOG001", 5, 168, 200, 257737472,
+                                     8192, 1, 32, 30, 33, 16, 509, 512, 1022, 512,
+                                     0, 0, 0, 2, b"dual-r18")
+
+            def insert(n, release="dual-r18", record=None):
+                offset = (33 + n % 509 * 16)*4096
+                head = f"#slot {n} t={2*n}s tag={release}\n".encode()
+                data = head + (line(n) if record is None else record) + b"[other] private\n\0"
+                buf[offset:offset+len(data)] = data
+
+            # Slots 0-2 rolled over, and 512 is not committed in the header.
+            insert(3)
+            insert(509)
+            insert(510)
+            insert(511)
+            insert(512)
+            insert(4, release="dual-r17")
+            insert(5, record=line(4))
+            insert(6, record=b"[perf1] bad\n")
+            insert(7, record=line(7)+line(7))
+            insert(8, record=line(8, logger_s=20))
+            path.write_bytes(gzip.compress(buf, compresslevel=1))
+            rows, info = perf.window_rows(path)
+            self.assertEqual(rows, [sample(i) for i in (509, 510, 511)])
+            self.assertEqual(info["unreadable"], 506)
+            tape = Path(d)/"trace.jsonl"
+            tape.write_text("\n".join(json.dumps({"sample": sample(i)}) for i in [1, 509, 511]))
+            self.assertEqual(perf.compare(rows, perf.load_rows(tape)),
+                             {"usb_verified": 2, "usb_outside_retained_rows": 1})
+            with self.assertRaises(ValueError):
+                perf.compare(rows, [sample(510, usb_fail=1)])
+            with self.assertRaises(ValueError):
+                perf.compare(rows, [sample(1)])
+            self.assertNotIn("private", json.dumps(info))
+            buf[0] = 0
+            path.write_bytes(buf)
+            with self.assertRaises(ValueError):
+                perf.window_rows(path)
+            path.write_bytes(b"partial")
+            with self.assertRaises(ValueError):
+                perf.window_rows(path)
+
+    def test_non_overwriting(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as d:
+            tape = Path(d) / "trace.jsonl"
+            tape.write_text("before")
+            with self.assertRaises(FileExistsError):
+                asyncio.run(perf.capture(1, tape, 1))
+            self.assertEqual(tape.read_text(), "before")
+
+
+if __name__ == "__main__":
+    unittest.main()

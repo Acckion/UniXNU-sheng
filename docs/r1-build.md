@@ -12,12 +12,13 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | U | [UniXNU e839161](https://github.com/UniXNU/UniXNU/tree/e839161d2405ef2fcb4bea26ba72e6203aabc1bf) with the selected SoC, drivers, kits, board firmware inputs and build caches |
 | F | [Kerfand fuxi 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c), used only for comparisons |
 | M | Independent [NativeMetal 19d7e705](https://github.com/UniXNU/NativeMetal/tree/19d7e705ad716b3659908a7bc2eb7536de0b65e0) checkout |
-| UEFI, EDK2, FD | [R3 firmware inputs](r3-handoff.md#firmware-inputs-and-checks), including the matching panic font, approved 3 MiB sheng FD and the 32 MiB placement rule for 16 KiB XNU. |
+| UEFI, EDK2, FD | [R18A firmware inputs](r3-handoff.md#firmware-inputs-and-checks), including the matching panic font, approved 3 MiB sheng FD and the 32 MiB placement rule for 16 KiB XNU. |
 | KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |
 | OS_ROOT | The owner's matching 24A446 J820AP OS volume mounted read-only, with accessible runtime resources |
 | PREVIOUS | The same tablet's prior private EFI Payloads folder with kernel.macho.adt, kernel.macho.vroot and scratch-data.img. The sparse seed describes 215 GiB. |
 | SHENG_B1_ENDPOINT | The matching display-only backboardd endpoint from the previous sheng build. The code verifies its digest. Never supply an account library. |
-| KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the pinned local v0 intermediate. The commands below explicitly supply the R3 FD. Preserve the existing AS1 boot backup separately. Set LEGACY_BOOT to the older v0 donor for the ninth menu test. |
+| KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the pinned local v0 intermediate. Supply the R18A 16 GiB sheng FD separately. Preserve the existing AS1 boot backup separately. Set LEGACY_BOOT to the older v0 donor for the firmware replacement test. |
+| R17_MENU, R17_PAYLOAD, R16_MENU, R16_PAYLOAD, R15_MENU, R15_PAYLOAD | Complete earlier menus and their original verified FAT payloads. R14 is an optional additional control. |
 | OUT | A fresh private directory for reports and images. Use a volume with enough space for the kernel build, intermediate graphics compiler and local verification. |
 
 Read [the source index](fuxi-port.md) for the boundaries of this migration. Building a kernel with the standard package workflow alone does not assemble a dual menu.
@@ -68,11 +69,12 @@ python3 tools/dual-menu/menu.py runtime --kshim "$KSHIM" --deps "$DEPS" --toolch
 FAT="$OUT/efi/payload/payload.img"
 python3 tools/dual-menu/menu.py build --kshim "$KSHIM" --stock-boot "$STOCK" \
   --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --report "$OUT/efi/payload/payload.json" --payload "$FAT" \
-  --runtime "$OUT/selector.bin" --out "$OUT/menu.img" --pad-to-slot
+  --runtime "$OUT/selector.bin" --out "$OUT/menu.img" --pad-to-slot --default-os ipados
 python3 scripts/verify-dual-candidate.py --image "$OUT/menu.img" --payload "$FAT" \
   --kshim "$KSHIM" --stock-boot "$STOCK" --ipados-boot "$IPADOS_BOOT" --uefi-fd "$FD" --tree "$T" \
   --os-root "$OS_ROOT" --ipsw-cache "$CACHE" --runtime "$OUT/runtime" --prelink "$OUT/prelink.json" \
-  --previous "$PREVIOUS" --reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
+  --previous "$PREVIOUS" --reference-r17 "$R17_MENU" "$R17_PAYLOAD" \
+  --reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
   --reference-r15 "$R15_MENU" "$R15_PAYLOAD" --out "$OUT/receipt.json"
 python3 scripts/check-tablet-suite.py --unixnu "$U" --tree "$T" --fuxi "$F" \
   --metal "$M" --os-root "$OS_ROOT" --out "$OUT/host"
@@ -331,7 +333,7 @@ is still absent, compare the counter sequence with R11 and revisit the
 hypothesis before making any further service changes.
 
 For the optional historical comparison, pass all of the following controls.
-For routine R17 builds supply both the R16 panel release and its R15 control.
+For R18A supply the R17 release, R16 panel release and R15 control. Earlier pairs extend the historical comparison.
 
 ```sh
 --reference-r4 "$R4_TREE" "$R4_MENU" "$R4_PAYLOAD" \
@@ -346,15 +348,20 @@ For routine R17 builds supply both the R16 panel release and its R15 control.
 --reference-r13 "$R13_MENU" "$R13_PAYLOAD" \
 --reference-r14 "$R14_MENU" "$R14_PAYLOAD" \
 --reference-r15 "$R15_MENU" "$R15_PAYLOAD" \
---reference-r16 "$R16_MENU" "$R16_PAYLOAD"
+--reference-r16 "$R16_MENU" "$R16_PAYLOAD" \
+--reference-r17 "$R17_MENU" "$R17_PAYLOAD"
 ```
 
 The R9I control uses the R9 payload. Decode the archives from the menus.
 R9I and R10 differ only by the signed self-check among 68 entries.
-All 68 entries must match across R10, R11, R12, R13, R14, R15, R16 and R17.
+All 68 entries must match across R10, R11, R12, R13, R14, R15, R16, R17 and R18A.
 The verifier also rebuilds the trust module list, compares the stock
 kernel, verifies the Data seed and checks the candidate for the new display,
 audio and USB paths. Keep the verified R13 readback locally for recovery.
+
+## R18A fixed memory window
+
+Read [R18A memory and monitoring](r18-monitoring.md) before selecting firmware or comparing results. The two on-device trials share the same release tag. Only the revised image contains the interrupt counters and reports unsupported platform requests. The control comparison checks the final FAT, two approved loader profiles, unchanged runtime and GPU policy.
 
 ## R17 GPU input window
 
@@ -421,7 +428,7 @@ Check actual UI layout, corner clipping, gestures and window resizing on the tab
 | stereo-sound-recording | The current [input route](../package/AudioProbe.cpp) uses AMIC3. Speaker channels do not establish two independent microphone inputs. |
 | wireless-splitter | A paired headset does not prove simultaneous playback or independent volume control on two headsets. |
 | iap2-protocol-supported | Test a real accessory session independently of USB enumeration. |
-| device-perf-memory-class, memory-configurations | The J820AP tree has 8 and 12:16. Xcode lists 12 and 16 for the two app resource variants. The current DarwinBoot memory window is 4.75 GiB. Keep memory declarations and limits unchanged. |
+| device-perf-memory-class, memory-configurations | The J820AP tree has 8 and 12:16. Xcode lists 12 and 16 for the two app resource variants. The R16 window was 4.75 GiB. R18A changes the actual window separately from these declarations. |
 
 The release comparison requires the R15 control image. It checks the four
 product additions, the rebuilt display kernel, its integrity metadata and
@@ -683,7 +690,7 @@ the existence of a file and does not establish that the job ran.
 
 ## Qualification boundary
 
-The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R17 recipe uses the dual-r17 build tag. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
+The earlier reference is [R4](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-r4). The R18A recipe uses the dual-r18 build tag and window-auto=0. Never install old artifacts from R3, R3W, R3D or R3N with mismatched Data bindings. The [previous R3W](https://github.com/Acckion/UniXNU-sheng/tree/e0ed80ba3f21af4baeec7cba3844abadba1671c1) remains available for comparison. To reproduce the R3 code use the [R3 revision](https://github.com/Acckion/UniXNU-sheng/tree/5382d1ed59aab0e799901756c81cff480f331e9b). The diagnostic profile uses the last 32 MiB of the dedicated log reserve. R6 used startup checkpoints and R7 records audio counters. Omit both log flags for a separate logging-off build. Use a distinct build tag for a new experiment.
 
 R5 selects 57 entries with 13 board-reviewed function bindings and two board-reviewed data bindings. The IOHIDFamily and AppleARMWatchdogTimer GOT entries are checked in the prelink, the EFI payload and the compact menu. The prelink has zero missing references and six inherited function stubs. [The pinned core emitter](https://github.com/UniXNU/UniXNU/blob/e839161d2405ef2fcb4bea26ba72e6203aabc1bf/kits/XnuPrelink/fileset_emit.py#L753) sets `runtime_qualified` and `loadable` to false and derives `mapping_complete` from missing references. Only `mapping_complete` is true. Keep the [owner and address limits](../scripts/sheng-prelink/24A446-limits.json) and count stubs separately.
 

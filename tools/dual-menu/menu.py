@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from types import SimpleNamespace
 
 import menu_payload as payload
@@ -114,6 +115,13 @@ BOOTSHIM = "f7ee5e091c70ece86710bcc99256974a66b41134b5b07d77ceea2cfa9f758d16"
 FD = "8a316a1ef67ebbed554e87bde6c4d56586cf8ed10733489448dea808d543cc91"
 DARWIN_BOOT = "e27fa7b0708023282b7bc9850e2b913efe96b51c"
 DARWIN_BOOT_PE = "e4594d1d3999261a1d57a1080ba9c2f04da9af3f31aa86c1bf74444a131b27db"
+# Same BootShim, DTB, 16 KiB / 32 MiB DarwinBoot source. New platform SEC
+# and 16 GiB descriptors from uefi-sheng f8cd578. The earlier tuple remains
+# usable for exact historical verification and rollback, never for R18.
+UEFI_16G = "61b80a5c84d82c84840fa0621039b690697fcba943176444f918438bdbe7a692"
+FD_16G = "ae63ac9668e4c332229be0a3bc859028301e495f8607c785f547d8149e998573"
+PE_16G = "bf2ef92644333f7d2df94804d9c8f9bbc2edb16604e10949b017de2f6253b1cc"
+LOADERS = {UEFI: (FD, DARWIN_BOOT_PE), UEFI_16G: (FD_16G, PE_16G)}
 DONOR_DTB = "508c3ab6e62f06f093c921a4a3ff40691b41d0ae3ca731ebbe253bbfa452831c"
 MENU_DTB = "6ef01d8c2467955f0e4412e6c41967ea66b993b729416e7a3884515a85ce680b"
 # K2 and AS1 have identical manifest bytes after normalizing the initrd length.
@@ -146,8 +154,9 @@ def check_loader(raw):
             struct.unpack_from("<QQ", raw, 8) == (0xA7100000, len(raw)), "wrong sheng BootShim header")
     identity = sha(raw)
     require(identity != LEGACY_UEFI, "2 MiB DarwinBoot in a 16 KiB XNU build, use the 32 MiB loader")
-    require(identity == UEFI and sha(raw[:192]) == BOOTSHIM and sha(raw[192:]) == FD,
+    require(identity in LOADERS and sha(raw[:192]) == BOOTSHIM and sha(raw[192:]) == LOADERS[identity][0],
             "unqualified sheng firmware or BootShim")
+    return identity
 
 
 def prepare_loader(uefi, dtb, new_fd, has_payload):
@@ -156,7 +165,7 @@ def prepare_loader(uefi, dtb, new_fd, has_payload):
         # A previous same-board v0 file can supply just the shim and FDT.
         # Never silently combine an older FAT with another loader.
         require(has_payload, "--uefi-fd also requires a separately verified --payload")
-        require(sha(uefi) in (UEFI, LEGACY_UEFI) and sha(uefi[:192]) == BOOTSHIM,
+        require(sha(uefi) in (*LOADERS, LEGACY_UEFI) and sha(uefi[:192]) == BOOTSHIM,
                 "unrecognized donor for sheng firmware replacement")
         require(new_fd.is_file() and new_fd.stat().st_size == 0x300000, "wrong firmware volume size")
         uefi = uefi[:192] + new_fd.read_bytes()
@@ -177,6 +186,22 @@ def inputs(tool, args, work):
     uefi, dtb = tool.upstream.extract.gunzip(donor["kernel"])
     uefi = prepare_loader(uefi, dtb, args.uefi_fd, args.payload is not None)
     files, inventory, payload_sha = payload.load_input(tool, donor, args, work)
+    args_xnu = tomllib.loads(files[payload.CONFIG].decode())["entry"][0]["args"].split()
+    extended = "build-tag=dual-r18" in args_xnu
+    require((sha(uefi) == UEFI_16G) == extended, "payload and RAM SKU differ")
+    if extended:
+        require([v for v in args_xnu if v.startswith("window-auto=")] == ["window-auto=0"],
+                "R18 requires a fixed memory window")
+        # Also check the actual handoff properties when menu.py is used alone.
+        import runpy
+        scripts = HERE.parents[1] / "scripts"
+        before = sys.path[:]
+        try:
+            sys.path.insert(0, str(scripts))
+            pack = runpy.run_path(str(scripts / "pack-sheng-dual.py"))
+            pack["check_memory"](pack["read_adt"](files[payload.KERNEL + ".adt"]))
+        finally:
+            sys.path[:] = before
     return stock, uefi, dtb, files, inventory, payload_sha
 
 
@@ -220,7 +245,7 @@ def assemble(tool, stock, uefi, dtb, files, runtime, work, target):
         return tool.boot.build(stock, packed)
 
 
-def verify_header(tool, image, stock, target):
+def verify_header(tool, image, stock, target, expected_loader=None):
     require(len(image) <= LIMIT or len(image) == SLOT, "unknown outer image size")
     boot = tool.boot.parse(image)
     kernel = boot["kernel"]
@@ -261,7 +286,8 @@ def verify_header(tool, image, stock, target):
         cursor = start + entry["size"]
     require(cursor == INITRD + size and not any(kernel[cursor:end]), "trailing initrd bytes")
     loader = entries[1]
-    check_loader(kernel[loader["offset"]:loader["offset"] + loader["size"]])
+    actual = check_loader(kernel[loader["offset"]:loader["offset"] + loader["size"]])
+    require(expected_loader is None or expected_loader == actual, "different firmware in menu")
     for index, expected in ((2, MENU_DTB), (4, RUNTIME)):
         entry = entries[index]
         start = entry["offset"]
@@ -283,7 +309,9 @@ def package(args, work):
     else:
         require(args.image.stat().st_size <= SLOT, "oversized input image")
         image = args.image.read_bytes()
-    blob, length = verify_header(tool, image, stock, args.default_os)
+    loader = check_loader(uefi)
+    fd_sha, pe_sha = LOADERS[loader]
+    blob, length = verify_header(tool, image, stock, args.default_os, loader)
     raw = payload.unpack(blob)
     require(len(raw) == payload.compact_size(sum(map(len, files.values()))), "unexpected compact FAT size")
     check = work / "verify.fat"
@@ -299,9 +327,9 @@ def package(args, work):
     return dict(upstream=SOURCE, menu_sha256=sha(image[:length]), menu_bytes=length,
                 file_sha256=sha(image), file_bytes=len(image), slot_bytes=SLOT,
                 initrd_bytes=len(blob), initrd_limit=MAX_BLOB, compact_bytes=len(raw),
-                payload_sha256=payload_sha, uefi_sha256=UEFI, runtime_sha256=RUNTIME,
-                firmware_fd_sha256=FD, bootshim_sha256=BOOTSHIM, darwin_boot_revision=DARWIN_BOOT,
-                qualified_driver_sha256=DARWIN_BOOT_PE, cpu_page_bytes=16384, l2_block_bytes=32 * MIB,
+                payload_sha256=payload_sha, uefi_sha256=loader, runtime_sha256=RUNTIME,
+                firmware_fd_sha256=fd_sha, bootshim_sha256=BOOTSHIM, darwin_boot_revision=DARWIN_BOOT,
+                qualified_driver_sha256=pe_sha, cpu_page_bytes=16384, l2_block_bytes=32 * MIB,
                 default=menu_default(args.default_os)[2], entries=["Android", "iPadOS 27"], timeout_ms=5000,
                 efi_files_compared=len(inventory), stock_kernel_equal=True, device_tested=False)
 
