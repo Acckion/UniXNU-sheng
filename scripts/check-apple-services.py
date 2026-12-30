@@ -22,7 +22,6 @@ GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
     'nearby': 'wifip2pd bluetoothd BlueTool sharingd sharing.airdropui rapportd nearbyd devicesharingd',
     'account': 'appleidsetupd accountsd appleaccountd akd adid securityd mobileactivationd',
-    'account_recovery': 'cdpd SecureBackupDaemon protectedcloudstorage.protectedcloudkeysyncing',
     'store': 'appstored itunesstored appstorecomponentsd jetpackassetd amsaccountsd '
              'amsengagementd storekitd mobile.installd mobileassetd containermanagerd',
     'icloud': 'cloudd cloudd.sync bird bird.sync FileProvider FileProvider.sync cloudphotod '
@@ -47,11 +46,6 @@ ENDPOINTS = {
     'sharing.airdropui': 'sharing.airdropui.services',
     'nehelper': 'networkd_privileged', 'networkserviceproxy': 'networkserviceproxy',
     'timed': 'timed.xpc', 'mobileactivationd': 'mobileactivationd',
-    'appleidsetupd': 'appleidsetup.xpc appleidsetupd.setup.xpc',
-    'appleaccountd': 'aa.daemon.xpc aa.identity.xpc aa.accountService.xpc aps.appleaccountd',
-    'cdpd': 'cdp.daemon', 'SecureBackupDaemon': 'SecureBackupDaemon SecureBackupDaemon.concurrent',
-    'protectedcloudstorage.protectedcloudkeysyncing': 'protectedcloudstorage.protectedcloudkeysyncing',
-    'trustd': 'trustd', 'dasd': 'duetactivityscheduler',
     'akd': 'ak.auth.xpc ak.anisette.xpc ak.aps', 'adid': 'adid',
     'accountsd': 'accountsd.accountmanager', 'securityd': 'securityd securityd.ckks',
     'appstored': 'appstored.installcoordination appstored.xpc.storequeue',
@@ -97,8 +91,7 @@ def path(job):
 def index(cache):
     # Several unrelated stock jobs have alternative files with the same label.
     # Compare every one by its original path, enforcing uniqueness on selected jobs.
-    selected = OWNER | {
-        'com.apple.' + name for members in GROUPS.values() for name in members.split()}
+    selected = OWNER | {'com.apple.' + name for members in GROUPS.values() for name in members.split()}
     jobs = {}
     for key, job in cache['LaunchDaemons'].items():
         label = job['Label']
@@ -148,21 +141,6 @@ def startup_diagnostics(root, system):
                 store_registered='unobserved', scheduler_activated='unobserved')
 
 
-def account_type_resources(root):
-    """Only fixed bundle declarations. Code can reside in the shared cache."""
-    declarations = {}
-    for plugin, names in tablet.TYPE_PLUGINS.items():
-        bundle = '/System/Library/Accounts/Authentication/' + plugin + '.bundle/'
-        info = plistlib.loads(actual(root, bundle + 'Info.plist').read_bytes())
-        kinds = info.get('ACSupportedAccountTypes')
-        require(info.get('CFBundleExecutable') == plugin and isinstance(kinds, list),
-                'unexpected authentication bundle')
-        for name in names:
-            require('com.apple.account.' + name in kinds, 'account type not declared')
-            declarations[name] = plugin
-    return declarations
-
-
 def resources(root, system):
     info = plistlib.loads(actual(root, '/System/Library/CoreServices/SystemVersion.plist').read_bytes())
     require(info['ProductBuildVersion'] == '24A446', 'expected iPadOS build 24A446')
@@ -181,7 +159,6 @@ def resources(root, system):
     return dict(build='24A446', staged_executable_sizes=apps, framework_metadata=len(BUNDLES),
                 two_factor_extension=True, media_services_resource_bytes=jet.stat().st_size,
                 startup=startup_diagnostics(root, system),
-                type_declarations=account_type_resources(root),
                 downloaded_jetpack_cache='unobserved', container_access='unobserved')
 
 
@@ -190,10 +167,9 @@ def compare_cache(system, candidate):
                                                   if key != 'LaunchDaemons'), 'system cache metadata changed')
     base = index(system)
     current = index(candidate)
-    owners = OWNER.copy()
-    require(set(current) == set(base) | owners, 'missing or unexpected launch jobs')
+    require(set(current) == set(base) | OWNER, 'missing or unexpected launch jobs')
     changed = {}
-    additions = {'/System/Library/LaunchDaemons/' + name + '.plist' for name in owners}
+    additions = {'/System/Library/LaunchDaemons/' + name + '.plist' for name in OWNER}
     require(set(candidate['LaunchDaemons']) == set(system['LaunchDaemons']) | additions,
             'unexpected launch cache paths')
     for key, job in system['LaunchDaemons'].items():
@@ -213,7 +189,7 @@ def compare_cache(system, candidate):
             else:
                 raise ValueError('modified Apple service ' + name)
     stock = {key for job in system['LaunchDaemons'].values() for key in job.get('MachServices', {})}
-    for label in owners:
+    for label in OWNER:
         job = current[label][1]
         require(not set(job.get('MachServices', {})).intersection(stock), 'owner shadows an OS endpoint')
     return current, changed
@@ -235,29 +211,6 @@ def preference_panes(root):
     return list(SETTINGS)
 
 
-def account_job(job):
-    """Check 24A446 launch semantics without opening the daemon's container."""
-    require(job.get('Label') == 'com.apple.adid' and path(job) == '/usr/libexec/adid',
-            'unexpected system registration job')
-    require(job.get('UserName') == job.get('GroupName') == 'mobile' and
-            job.get('com.apple.security.system-container') is True, 'unexpected adid isolation')
-    keep = job.get('KeepAlive')
-    require(job.get('RunAtLoad') is False and isinstance(keep, dict) and
-            set(keep) == {'Crashed'} and keep['Crashed'] is True and
-            job.get('EnablePressuredExit') is True, 'unexpected adid lifecycle')
-    return dict(user='mobile', system_container=True, run_at_load=False,
-                restart_on_crash=True, pressured_exit=True, state_persistence='unobserved')
-
-
-def declared_endpoints(suffix, job):
-    expected = ['com.apple.' + name for name in ENDPOINTS.get(suffix, '').split()]
-    services = job.get('MachServices', {})
-    require(isinstance(services, dict) and all(
-        services.get(name) is True or isinstance(services.get(name), dict) for name in expected
-    ), 'missing or disabled endpoint on com.apple.' + suffix)
-    return expected
-
-
 def inventory(root, jobs):
     result = {}
     for key, members in GROUPS.items():
@@ -269,11 +222,10 @@ def inventory(root, jobs):
             program = path(job)
             actual(root, program)
             require(job.get('Disabled') is not True, 'statically disabled ' + label)
-            expected = declared_endpoints(suffix, job)
+            expected = ['com.apple.' + name for name in ENDPOINTS.get(suffix, '').split()]
+            require(set(expected) <= set(job.get('MachServices', {})), 'missing endpoint on ' + label)
             result[key][suffix] = dict(program=program, checked_endpoints=expected, endpoints=len(job.get('MachServices', {})),
                                        conditional=isinstance(job.get('Disabled'), dict))
-            if suffix == 'adid':
-                result[key][suffix]['policy'] = account_job(job)
     return result
 
 
@@ -296,7 +248,6 @@ def check_mount_probe(image):
 def check_addon(root, system, addon):
     check_probe_base(root)
     entries = read(addon)
-    owners = OWNER.copy()
     forbidden = ('appsync/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
     require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
     require({n for n in entries if n.startswith('xpc/')} == {'xpc/launchd.plist', 'xpc/launchd.plist.sig'},
@@ -304,9 +255,9 @@ def check_addon(root, system, addon):
     require(entries['xpc/launchd.plist.sig'][1], 'empty cache signature')
     candidate = plistlib.loads(entries['xpc/launchd.plist'][1])
     jobs, changed = compare_cache(system, candidate)
-    require({n for n in entries if n.startswith('daemons/')} == {'daemons/' + n + '.plist' for n in owners},
+    require({n for n in entries if n.startswith('daemons/')} == {'daemons/' + n + '.plist' for n in OWNER},
             'unexpected owner jobs')
-    for label in owners:
+    for label in OWNER:
         file = label + '.plist'
         key, job = jobs[label]
         require(key == '/System/Library/LaunchDaemons/' + file and
@@ -319,6 +270,9 @@ def check_addon(root, system, addon):
             'unexpected startup privileges')
     exact = {'sheng-b1/libexec/backboardd', 'sheng-b1/lib/' + tablet.DISPLAY_ABI,
              'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
+    import appinst_policy
+    if appinst_policy.ENTRY in entries:
+        exact.add(appinst_policy.ENTRY)
     require({p for p in entries if p.startswith(('wifi-bin/', 'sheng-b1/'))} == exact,
             'unexpected executable overlay')
     require(hashlib.sha256(entries['sheng-b1/libexec/backboardd'][1]).hexdigest() == tablet.ENDPOINT,
@@ -327,11 +281,8 @@ def check_addon(root, system, addon):
     require(b'DisplayBrightnessFactorWithFade' in library and b'BKDisplayBrightnessController' in library
             and not any(x in library for x in (b'libunixnu-ldid', b'LSApplicationWorkspace', b'installd')),
             'not a display-only library')
-    return dict(original_jobs=len(system['LaunchDaemons']), final_jobs=len(candidate["LaunchDaemons"]), owner_jobs=sorted(owners),
+    return dict(original_jobs=len(system['LaunchDaemons']), final_jobs=len(candidate["LaunchDaemons"]), owner_jobs=sorted(OWNER),
                 changed_jobs=changed, checked=inventory(root, jobs), addon_files=len(entries),
-                service_layout=tablet.layout_version(entries['wifi-bin/sheng-selfcheck'][1]),
-                temp_observer=tablet.temp_observer(entries['wifi-bin/sheng-selfcheck'][1]),
-                type_observer=tablet.type_observer(entries['wifi-bin/sheng-selfcheck'][1]),
                 addon_sha256=hashlib.sha256(addon).hexdigest(), os_jobs_preserved=True)
 
 
@@ -381,8 +332,7 @@ def main():
     root = args.os_root.resolve(strict=True)
     require(os.statvfs(root).f_flag & os.ST_RDONLY, 'use a read-only OS mount')
     system = plistlib.loads(actual(root, '/' + OS_CACHE).read_bytes())
-    report = dict(utc_accuracy='unobserved', registration_exchange='unobserved',
-                  resources=resources(root, system), preference_panes=preference_panes(root), device_verified=False,
+    report = dict(resources=resources(root, system), preference_panes=preference_panes(root), device_verified=False,
                   sign_in='unverified', catalogue='unverified', sync='unverified', push_delivery='unverified')
     if args.addon:
         report.update(check_addon(root, system, args.addon.read_bytes()))

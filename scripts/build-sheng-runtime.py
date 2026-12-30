@@ -413,20 +413,32 @@ def plugin(tree, root, work):
 
 
 def runtime(tree, request, os_root=None):
-    from tablet_runtime import install, receipt
     settings = json.loads(request.read_text())
     if tree != Path(settings["tree"]).resolve(strict=True):
         raise ValueError("runtime request and assembled tree differ")
-    core = load(tree / "scripts/build-boot-runtime.py", "sheng_boot_runtime")
-    with tempfile.TemporaryDirectory(prefix="sheng-24A446-") as scratch:
-        report = install(core, tree, settings, Path(scratch), plugin, os_root)
-        saved = sys.argv
-        try:
+
+    # The core builder changes sys.path. Keep the board modules together,
+    # including when this entry point is loaded with runpy or isolated Python.
+    saved_path, saved_argv = sys.path[:], sys.argv
+    try:
+        core = load(tree / "scripts/build-boot-runtime.py", "sheng_boot_runtime")
+        sys.path.insert(0, str(HERE))
+        import tablet_runtime as tablet
+
+        for name in ("tablet_runtime", "tablet_validation", "tablet_display", "tablet_appinst",
+                     "appinst_policy", "tablet_wallpaper"):
+            module = sys.modules.get(name)
+            if module is None or Path(module.__file__).resolve() != (HERE / (name + ".py")).resolve():
+                raise ImportError(f"Expected sheng module {name} from {HERE}")
+
+        with tempfile.TemporaryDirectory(prefix="sheng-24A446-") as scratch:
+            report = tablet.install(core, tree, settings, Path(scratch), plugin, os_root)
             sys.argv = [str(core.__file__), "--request", str(request)]
             core.main()
-        finally:
-            sys.argv = saved
-        receipt(report, Path(settings["output"]))
+            tablet.receipt(report, Path(settings["output"]))
+    finally:
+        sys.argv = saved_argv
+        sys.path[:] = saved_path
 
 
 def main():

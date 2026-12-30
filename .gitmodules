@@ -28,3 +28,6 @@
 [submodule "drivers/QcomQshSensors"]
 	path = drivers/QcomQshSensors
 	url = https://github.com/UniXNU/QcomQshSensors.git
+[submodule "drivers/AppleAuthStore"]
+	path = drivers/AppleAuthStore
+	url = https://github.com/UniXNU/AppleAuthStore

@@ -35,7 +35,7 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [Stock services](apple-services.md) | The tablet uses the system account and installation services. |
+| AppleAuthStore | [System account and media services](apple-services.md) | Fuxi pins 6721554e. R1 does not package the companion authorization stack, its credential transport or a second account agent. |
 
 ## Kernel, clocks and memory
 

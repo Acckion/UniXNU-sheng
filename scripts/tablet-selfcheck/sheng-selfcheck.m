@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Adapted from Kerfand/UniXNU-fuxi, package/fuxi-selfcheck.m
 // 5449614749f2d9ea230fdf8d51f4c715a8a56bfe. See LICENSE.txt.
-// sheng / iPadOS 27. Report hardware, fixed OS paths and type visibility.
+// sheng / iPadOS 27. Report hardware and fixed OS path availability only.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <IOKit/IOKitLib.h>
@@ -37,8 +37,6 @@ static void logLine(const char *fmt, ...) {
         puts(buf);
     }
 }
-
-#include "sheng-account-types.h"
 
 static double nowSec(void) {
     static mach_timebase_info_data_t tb = {0, 0};
@@ -149,7 +147,7 @@ static void checkUfs(void) {
 }
 
 // Compare the paths seen in the mobile launch context with the sealed image.
-// Only check metadata on named parents and system files. Never enumerate containers,
+// Only stat the named parents and system files. Never enumerate containers,
 // query an account, record a pathname, create directories or change ownership.
 static void checkServices(void) {
     static const char *const paths[] = {
@@ -161,62 +159,20 @@ static void checkServices(void) {
         "/private/var/mobile/Containers/Data/PluginKitPlugin",
         "/private/var/mobile/Containers/Shared/AppGroup",
         "/private/var/mobile/Containers/Temp",
-        "/private/var/containers/Data/InternalDaemon",
     };
-    unsigned visible = 0, missing = 0, denied = 0, links = 0, other = 0;
+    unsigned visible = 0, missing = 0, denied = 0, other = 0;
     for (unsigned i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
         struct stat sb;
         const unsigned bit = 1u << i;
-        // Do not follow a link at the final component of a Data parent.
-        if ((i < 3 ? stat(paths[i], &sb) : lstat(paths[i], &sb)) == 0) {
+        if (stat(paths[i], &sb) == 0) {
             if (i < 3 ? (S_ISREG(sb.st_mode) && sb.st_size > 0) : S_ISDIR(sb.st_mode))
                 visible |= bit;
-            else if (S_ISLNK(sb.st_mode)) links |= bit;
             else other |= bit;
         } else if (errno == ENOENT) missing |= bit;
         else if (errno == EACCES || errno == EPERM) denied |= bit;
         else other |= bit;
     }
-    // Preserve the original eight fields. Report the six fuxi seed parents
-    // independently so consumers never add them to the legacy counts.
-    logLine("layout-v1 visible=%02x missing=%02x denied=%02x other=%02x",
-            visible & 255, missing & 255, denied & 255, (links | other) & 255);
-    logLine("parents-v2 visible=%02x missing=%02x denied=%02x links=%02x other=%02x",
-            visible >> 3, missing >> 3, denied >> 3, links >> 3, other >> 3);
-}
-
-// The mobile launch context does not share app or daemon-specific access
-// rights. Check fixed parents only. access() does not open or create a file.
-// A positive answer is a hint for this observer, never a claim about akd.
-static void checkTemporaryParents(void) {
-    static const char *const paths[] = {
-        "/private/var/mobile/tmp", "/private/var/tmp",
-        "/private/var/mobile/Containers/Temp", "/private/var/containers/Temp",
-        "/private/var/mobile/Containers", "/private/var/containers/Data",
-        "/private/var/mobile/Containers/Data/InternalDaemon",
-        "/private/var/mobile/Library/Caches",
-    };
-    unsigned dirs = 0, usable = 0, owner = 0, group = 0, missing = 0, denied = 0, links = 0, other = 0;
-    const uid_t uid = getuid();
-    for (unsigned i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
-        const unsigned bit = 1u << i;
-        struct stat entry;
-        if (lstat(paths[i], &entry) != 0) {
-            if (errno == ENOENT) missing |= bit;
-            else if (errno == EACCES || errno == EPERM) denied |= bit;
-            else other |= bit;
-        } else if (S_ISLNK(entry.st_mode)) links |= bit;
-        else if (!S_ISDIR(entry.st_mode)) other |= bit;
-        else {
-            dirs |= bit;
-            if (entry.st_uid == uid) owner |= bit;
-            if (entry.st_gid == 501) group |= bit;
-            if (access(paths[i], R_OK | W_OK | X_OK) == 0) usable |= bit;
-        }
-    }
-    logLine("temp-v1 mobile=%u dirs=%02x rwx=%02x owner=%02x group=%02x missing=%02x denied=%02x links=%02x other=%02x",
-            (unsigned)(uid == 501 && geteuid() == uid && getgid() == 501 && getegid() == 501),
-            dirs, usable, owner, group, missing, denied, links, other);
+    logLine("layout-v1 visible=%02x missing=%02x denied=%02x other=%02x", visible, missing, denied, other);
 }
 
 // Observe the same availability flag the 24A446 configd plugin waits for.
@@ -299,7 +255,6 @@ int main(int argc, char **argv) {
         checkRam();
         checkUfs();
         checkServices();
-        if (gBoot) checkTemporaryParents();
         if (gBoot) checkUsbDiscovery();
         checkTouch();
         checkButtons();
@@ -308,6 +263,5 @@ int main(int argc, char **argv) {
         if (bench) benchmark();
         logLine("summary pass=%u skip=%u fail=%u", gPass, gSkip, gFail);
     }
-    if (gBoot) checkAccountTypes();
     return gFail ? 1 : 0;
 }

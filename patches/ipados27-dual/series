@@ -29,8 +29,12 @@ sheng-ipados27-wallpaper-834.patch
 fuxi-jetsam-floor.patch
 fuxi-window-memory-excluded-ranges.patch
 fuxi-kernel-timebase.patch
+sheng-stock-services.patch
 sheng-display-only.patch
 sheng-job-visibility.patch
 sheng-tablet-sleep.patch
 sheng-unsupported-proposal.patch
 sheng-perf-interrupts.patch
+../xnu-12377/fuxi-apple-auth-store-mount.patch
+../xnu-12377/fuxi-apple-auth-store-inject.patch
+../xnu-12377/fuxi-jetpack-cache-sandbox.patch

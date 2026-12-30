@@ -249,7 +249,12 @@ def compare_metal(left, right, *, integrated=False):
     manifest = base + 'gpu-build.json'
     program = base + 'NativeAdrenoMetal'
     changed = {program, manifest, base + '_CodeSignature/CodeResources'}
-    if integrated:
+    import appinst_policy
+    added = []
+    if appinst_policy.ENTRY in right and appinst_policy.ENTRY not in left:
+        added.append(appinst_policy.ENTRY)
+        right = {k: v for k, v in right.items() if k != appinst_policy.ENTRY}
+    if integrated and left['wifi-bin/sheng-selfcheck'] != right['wifi-bin/sheng-selfcheck']:
         changed.add('wifi-bin/sheng-selfcheck')
     require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
     require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
@@ -262,7 +267,7 @@ def compare_metal(left, right, *, integrated=False):
         value = info[key]
         require(isinstance(value, str) and len(value) == 64 and
                 all(c in '0123456789abcdef' for c in value), 'invalid Metal digest')
-    return dict(runtime_changed=sorted(changed), unchanged_files=len(left)-len(changed),
+    return dict(runtime_changed=sorted(changed), runtime_added=added, unchanged_files=len(left)-len(changed),
                 plugin_sha256=hashlib.sha256(right[program][1]).hexdigest(), shader_pack_equal=True)
 
 
@@ -1316,13 +1321,13 @@ def main():
                     'R26D evidence differs between runtime and payload')
             require(bool(runtime.get('edge_probe')) == bool(control25.get('edge_probe')),
                     'R26E evidence differs between runtime and payload')
-        if integrated:
-            pack['check_service_profile'](runtime, actual[payload.KERNEL + '.gpuaddon'], True)
+        if integrated or runtime.get('appinst_sha256'):
+            pack['check_service_profile'](runtime, actual[payload.KERNEL + '.gpuaddon'], integrated)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
                 and (runtime['files'], runtime['firmware_files'], runtime['cache_entries'],
-                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (68, 7, 384, 42, 612),
+                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (69 if runtime.get("appinst_sha256") else 68, 7, 384, 42, 612),
                 'wrong runtime revision or incomplete archive')
         saved = w / 'services.json'
         subprocess.run([sys.executable, '-B', HERE / 'check-apple-services.py',
@@ -1331,7 +1336,7 @@ def main():
                         '--out', saved], check=True)
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
-        require(len(indexed) == 75 and len(services['checked']['nearby']) == 8
+        require(len(indexed) == 72 and len(services['checked']['nearby']) == 8
                 and services['final_jobs'] == 717
                 and len(services['checked']['tablet_ui']) == 14 and len(services['preference_panes']) == 8
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'

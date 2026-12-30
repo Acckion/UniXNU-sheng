@@ -308,13 +308,15 @@ def log_options(enabled, early=False):
 def check_service_profile(records, addon, integrated):
     """Check the tablet self-check and runtime inventory."""
     counts = records["files"], records["verified_executables"], records["matching_owner_entries"]
-    check(counts == (68, 8, 9), "unexpected runtime inventory")
+    import appinst_policy
+    client = records.get("appinst_sha256")
+    check(counts == ((69, 9, 10) if client else (68, 8, 9)), "unexpected runtime inventory")
     if integrated:
-        check(records.get("service_layout") == 2 and
-              all(records.get(k) is True for k in ("temp_observer", "type_observer", "edge_probe",
-                                                   "portrait_probe", "interaction_probe")),
-              "missing integrated self-check or R26E graphics")
+        check(all(records.get(k) is True for k in ("edge_probe", "portrait_probe", "interaction_probe")),
+              "missing R26E graphics probes")
     entries = read_addon(addon)
+    if client:
+        appinst_policy.check_archive(entries, client)
     check(len(entries) == counts[0], "runtime report count mismatch")
 
 

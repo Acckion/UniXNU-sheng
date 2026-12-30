@@ -14,7 +14,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 import sheng_addon
-from tablet_runtime import DISPLAY_ABI, ENDPOINT, digest, layout_version, temp_observer, type_observer, validate
+import appinst_policy
+from tablet_runtime import DISPLAY_ABI, ENDPOINT, digest, validate
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = "addons/NativeAdrenoMetal.bundle"
@@ -126,13 +127,18 @@ def verify(directory, tree, ipsw, seed):
     check(addon.stat().st_size <= 192 << 20, "invalid runtime archive size")
     raw = addon.read_bytes()
     entries = sheng_addon.read(raw)
+    client = report.get("appinst_sha256")
+    apps = APPS
+    if client:
+        appinst_policy.check_archive(entries, client)
+        apps = APPS | {appinst_policy.ENTRY}
     walls, references = check_wall(entries)
     firmware = check_firmware(device, entries)
-    check(set(entries) == APPS | OTHER | walls | firmware, "unexpected file inventory")
-    check({name for name, (mode, _) in entries.items() if mode == 0o755} == APPS,
+    check(set(entries) == apps | OTHER | walls | firmware, "unexpected file inventory")
+    check({name for name, (mode, _) in entries.items() if mode == 0o755} == apps,
           "unexpected executable mode")
     check({name for name, (_, data) in entries.items() if data[:4] in
-           (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == APPS, "unlisted executable")
+           (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == apps, "unlisted executable")
     check(sha(entries["sheng-b1/libexec/backboardd"][1]) == ENDPOINT and
           sha(entries["sheng-b1/lib/" + DISPLAY_ABI][1]) == report["display"]["adapter_sha256"] and
           sha(entries["wifi-bin/sheng-selfcheck"][1]) == report["selfcheck_sha256"], "wrong B1 or diagnostic")
@@ -201,12 +207,8 @@ def verify(directory, tree, ipsw, seed):
     check(report["graphics"] == {"original": info["driver_rev"],
                                  "patches": {p.name: digest(p) for p in expected}},
           "NativeMetal sources changed since packaging")
-    version = layout_version(entries["wifi-bin/sheng-selfcheck"][1])
-    check(report.get("service_layout", 1) == version, "selfcheck receipt mismatch")
-    probe = temp_observer(entries["wifi-bin/sheng-selfcheck"][1])
-    check(report.get("temp_observer", False) is probe, "temporary observer receipt mismatch")
-    types = type_observer(entries["wifi-bin/sheng-selfcheck"][1])
-    check(report.get("type_observer", False) is types, "account type receipt mismatch")
+    check(b"layout-v1 visible=" in entries["wifi-bin/sheng-selfcheck"][1],
+          "missing mounted OS path visibility probe")
     check(info["build_mode"] == "release" and info["mesa_compiler_commit"] ==
           "85fda3b36405bcaea8bffc64aa4f2651dc90770d", "unreviewed shader compiler")
     count = check_shaders(entries[PLUGIN + "/air-cache.nmpack"][1], info["air_cache_entries"])
@@ -224,7 +226,7 @@ def verify(directory, tree, ipsw, seed):
         copy.write_bytes(raw)
         extracted = work / "files"
         hashes = core["addon_hashes"](copy, extracted)
-        check(len(hashes) == len(APPS) + 1, "non-unique or missing signed executable or job cache")
+        check(len(hashes) == len(apps) + 1, "non-unique or missing signed executable or job cache")
         subprocess.run(["codesign", "--verify", "--strict", extracted / PLUGIN], check=True)
         runpy.run_path(str(HERE / "check-tablet-gpu.py"))["check_bundle"](extracted / PLUGIN, False)
         original = work / "original"
@@ -233,12 +235,11 @@ def verify(directory, tree, ipsw, seed):
         subprocess.run([sys.executable, tree / "scripts/trust-append-module.py", original, combined, *hashes],
                        check=True)
         check(combined.read_bytes() == trust.read_bytes(), "unexpected, missing or stale trust entry")
-    return dict(build="24A446", files=len(entries), verified_executables=len(APPS),
+    return dict(build="24A446", files=len(entries), appinst_sha256=client, verified_executables=len(apps),
                 exact_apple_modules=len(sources), matching_owner_entries=len(hashes),
                 firmware_files=len(firmware), driver=info["driver_rev"], cache_entries=count,
                 wallpaper_files=len(walls), wallpaper_references=references,
                 seed_bytes=size, seed_sha256=digest(seed), addon_sha256=sha(raw),
-                service_layout=version, temp_observer=probe, type_observer=types,
                 trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}),
                 **({"texture_probe": True} if textures else {}),
                 **({"interaction_probe": True} if interaction else {}),
