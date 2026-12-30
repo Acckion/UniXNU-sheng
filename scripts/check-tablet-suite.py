@@ -34,6 +34,7 @@ def cases(a):
         ('tests/tablet-bluetooth/bootlog.py',),
         ('tests/tablet-usb/replay.py',),
         ('tests/brightness/test_restore.py',),
+        ('tests/brightness/test_packaging.py',),
         ('tests/tablet-display/replay.py', a.tree),
         ('tests/tablet-audio/replay.py', a.tree),
     ]

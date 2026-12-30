@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 import sheng_addon
 from sheng_graphics import Profile
 from sheng_graphics.recipe import verify_receipt
-from tablet_runtime import DISPLAY_ABI, ENDPOINT, digest, layout_version, temp_observer, type_observer, validate
+from sheng.brightness import b1
+from tablet_runtime import digest, layout_version, temp_observer, type_observer, validate
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = "addons/NativeAdrenoMetal.bundle"
@@ -24,7 +25,7 @@ WALL = {"wallpaper": (5, 4), "wallpaper-834": (5, 4),
         "wallpaper-floating": (16, 302), "wallpaper-floating-834": (16, 302)}
 APPS = {PLUGIN + "/NativeAdrenoMetal", "wifi-bin/unixnu-wpa_supplicant",
         "bluetooth-bin/BlueTool", "bluetooth-bin/bluetoothd", "bluetooth-lib/QcaBTType0.dylib",
-        "wifi-bin/sheng-selfcheck", "sheng-b1/libexec/backboardd", "sheng-b1/lib/" + DISPLAY_ABI}
+        "wifi-bin/sheng-selfcheck"} | b1.FILES
 OTHER = {PLUGIN + "/" + name for name in
          ("Info.plist", "_CodeSignature/CodeResources", "gpu-build.json", "air-cache.nmpack")} | {
     "addons/NativeAdrenoMetal.publish", "bluetooth-bin/QcaBluetooth.runtime",
@@ -135,9 +136,8 @@ def verify(directory, tree, ipsw, seed):
           "unexpected executable mode")
     check({name for name, (_, data) in entries.items() if data[:4] in
            (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == APPS, "unlisted executable")
-    check(sha(entries["sheng-b1/libexec/backboardd"][1]) == ENDPOINT and
-          sha(entries["sheng-b1/lib/" + DISPLAY_ABI][1]) == report["display"]["adapter_sha256"] and
-          sha(entries["wifi-bin/sheng-selfcheck"][1]) == report["selfcheck_sha256"], "wrong B1 or diagnostic")
+    check(b1.verify_overlay(entries) == report["display"], "B1 display receipt mismatch")
+    check(sha(entries["wifi-bin/sheng-selfcheck"][1]) == report["selfcheck_sha256"], "wrong diagnostic")
     check(b"-earlyu32v1-relshuf1-poster2" in entries[PLUGIN + "/NativeAdrenoMetal"][1],
           "unchanged AIR cache namespace")
     info = json.loads(entries[PLUGIN + "/gpu-build.json"][1])

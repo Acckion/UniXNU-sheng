@@ -76,7 +76,7 @@ BOARD = {
     'FuxiWifiGlue.c': 'package/ShengWifiControl.inc',
     'NetworkStackProbe.cpp': 'package/WifiNet.cpp',
     'ShengQrtr.h': 'package/ShengQrtr.c',
-    'jb/FuxiDisplayWake.m': 'scripts/appsync/BacklightMode.m',
+    'jb/FuxiDisplayWake.m': 'scripts/sheng/brightness/BacklightMode.m',
 }
 REFUSED = {'scripts/build-appsync.py', 'scripts/build-debug-ssh.py', 'package/jb/FuxiPasscode.m',
            'package/fuxi-sh.m'}

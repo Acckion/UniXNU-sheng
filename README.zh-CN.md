@@ -10,6 +10,7 @@
 - 板级内核补丁统一放在 [patches/xnu](patches/README.md)。iPadOS 27 使用与小米 13 同名的 [series](patches/xnu/series)，按平板原顺序加载 9 个共用补丁和 26 个平板补丁。其他系统在同一目录中保留各自的清单。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
+- [手动亮度与唤醒恢复](docs/tablet-input.md#manual-brightness)使用独立的 `ShengBacklight.dylib`。iPadOS 决定目标亮度，B1 适配系统请求，驱动负责写入和核对两路背光。
 - [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
 
 **保护双系统分区。** 使用上面的双系统构建流程。不要执行上游 macOS 的单系统安装或格式化命令，也不要向 Android 的 `userdata` 写入 iPadOS。

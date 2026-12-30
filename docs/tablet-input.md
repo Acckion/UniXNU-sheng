@@ -85,6 +85,35 @@ the display, backlight and key records with the physical observation.
 * Keep `usb=1` for ordinary QcomDwc3 publication. The existing board
   entry and system USB stack handle normal attachment and pairing.
 
+## Manual brightness
+
+On 24A446, iPadOS chooses brightness and owns the slider. The ambient
+light service only reports samples. If iPadOS does not consume them,
+the driver leaves manual brightness alone.
+
+* [BacklightMode.m](../scripts/sheng/brightness/BacklightMode.m) adapts
+  two calls in `backboardd`. It selects the physical CoreBrightness
+  controller when the virtual controller would discard requests. After
+  a matching fade to zero it forwards a full wake restore through
+  `DisplayBrightnessFactor` with the original value. It never chooses
+  a light level or sends a hardware command.
+* [ShengBacklight](../package/AppleARMBacklight.cpp) converts the system
+  `brightness-nits` request into a panel level. It owns the two KTZ8866
+  writes, their readback, retries and display power checks.
+* [b1.py](../scripts/sheng/brightness/b1.py) builds
+  `/usr/lib/ShengBacklight.dylib` from source. The 24A446 board stages
+  the library and its matching display service in `sheng-backlight` on
+  the first verified OS mount. Building the GPU plugin is independent.
+
+The [kernel display overlay](../patches/xnu/sheng-display-only.patch)
+expects the dedicated library and service together. The 24A446 runtime
+keeps AppSync disabled. There is no fallback to the old library name.
+Rebuild the kernel and runtime together. For an existing checkout,
+[import the previous display service once](r1-build.md#prepare-the-display-input).
+Keep the [historical license notice](../scripts/sheng/brightness/LICENSE)
+with the Objective-C source. The other components mentioned in that
+notice are absent from the display package.
+
 ## Host checks
 
 Run these from the device checkout after initializing its input drivers.
@@ -94,6 +123,8 @@ python3 -B scripts/checks/check-tablet-input.py
 python3 -B scripts/host/check-lid-clamshell-host.py
 python3 -B scripts/host/check-display-standby-host.py
 python3 -B scripts/host/check-backlight-curve-host.py
+python3 -B tests/brightness/test_restore.py
+python3 -B tests/brightness/test_packaging.py
 python3 -B scripts/host/check-touch-wake-host.py
 python3 -B scripts/host/check-touch-lid-host.py
 python3 -B scripts/host/check-touch-diag-export-host.py

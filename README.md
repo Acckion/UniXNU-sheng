@@ -13,6 +13,7 @@
 | What changed from Xiaomi 13 | [58bfdad alignment](docs/fuxi-port.md) · [290 paths](docs/fuxi-files.tsv) · [1,194 driver files](docs/fuxi-driver-files.tsv) |
 | Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
 | Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
+| Check manual brightness | [System control, B1 wake restore and paired panel drivers](docs/tablet-input.md#manual-brightness) |
 | Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
 
 The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.

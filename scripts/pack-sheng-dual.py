@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 from sheng import sheng_data_volume
+from sheng.brightness import b1
 from sheng_graphics import check_package
 from sheng_addon import read as read_addon
 from sheng import sheng_ui_policy
@@ -317,6 +318,7 @@ def check_service_profile(records, addon, integrated):
               "missing integrated self-check or R26E graphics")
     entries = read_addon(addon)
     check(len(entries) == counts[0], "runtime report count mismatch")
+    b1.verify_overlay(entries)
 
 
 def build(args):
@@ -361,15 +363,16 @@ def build(args):
           and proof["closure_count"] == 57 and proof["reviewed_data"] == 2
           and proof["mapping_complete"] is True and proof["missing"] == 0 and proof["stubbed"] <= 6,
           "kernel or map not reviewed")
-    menu.check_kernel(kernel.read_bytes())
-    sheng_data_volume.verify(ctx.tree, seed.read_bytes(), kernel.read_bytes())
+    kernel_bytes = kernel.read_bytes()
+    menu.check_kernel(kernel_bytes)
+    sheng_data_volume.verify(ctx.tree, seed.read_bytes(), kernel_bytes)
     spec = ctx.board["payload"]
     spec["kernel_args"] = refresh.select(spec["kernel_args"], args.fixed_refresh, args.ui_review)
     check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
     interaction = refresh.profile(spec["kernel_args"]) in refresh.PAIRED
     check(records.get("interaction_probe", False) is interaction, "wrong R26 graphics plugin")
     check_package(os.environ, records)
-    check((sheng_ui_policy.INTERACTION in kernel.read_bytes()) == interaction, "wrong interaction kernel")
+    check((sheng_ui_policy.INTERACTION in kernel_bytes) == interaction, "wrong interaction kernel")
     check(records.get("texture_probe", False) is (args.ui_review == "textures" or interaction),
           "wrong R25 texture observer")
     check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
@@ -385,10 +388,10 @@ def build(args):
                   (v.startswith("diag=") and v != "diag=0") for v in expected), "unexpected capture or reset")
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
-    service_checks["check_kernel"](kernel.read_bytes(), expected)
-    sheng_ui_policy.state_tag(kernel.read_bytes())  # no R23S/D forced cluster or bandwidth vote
+    service_checks["check_kernel"](kernel_bytes, expected)
+    sheng_ui_policy.state_tag(kernel_bytes)  # no R23S/D forced cluster or bandwidth vote
     tag = refresh.profile(expected)
-    integrated = b"ShengMotionDisplay" in kernel.read_bytes()
+    integrated = b"ShengMotionDisplay" in kernel_bytes
     check_service_profile(records, addon.read_bytes(), integrated)
     check(integrated == bool(args.stock_tree), "supply --stock-tree only for the integrated kernel")
     if integrated:

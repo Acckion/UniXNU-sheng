@@ -17,6 +17,7 @@ from sheng_addon import require, read
 import tablet_runtime as tablet
 from sheng import sheng_ui_policy
 from sheng import sheng_refresh
+from sheng.brightness import b1
 
 GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
@@ -297,7 +298,7 @@ def check_addon(root, system, addon):
     check_probe_base(root)
     entries = read(addon)
     owners = OWNER.copy()
-    forbidden = ('appsync/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
+    forbidden = ('appsync/', 'sheng-b1/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
     require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
     require({n for n in entries if n.startswith('xpc/')} == {'xpc/launchd.plist', 'xpc/launchd.plist.sig'},
             'launch cache and detached signature required')
@@ -317,16 +318,10 @@ def check_addon(root, system, addon):
     require(jobs[tablet.LABEL][0] == OWNER_PROBE and
             jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
             'unexpected startup privileges')
-    exact = {'sheng-b1/libexec/backboardd', 'sheng-b1/lib/' + tablet.DISPLAY_ABI,
-             'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
-    require({p for p in entries if p.startswith(('wifi-bin/', 'sheng-b1/'))} == exact,
+    exact = {'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
+    require({p for p in entries if p.startswith('wifi-bin/')} == exact,
             'unexpected executable overlay')
-    require(hashlib.sha256(entries['sheng-b1/libexec/backboardd'][1]).hexdigest() == tablet.ENDPOINT,
-            'unexpected display endpoint')
-    library = entries['sheng-b1/lib/' + tablet.DISPLAY_ABI][1]
-    require(b'DisplayBrightnessFactorWithFade' in library and b'BKDisplayBrightnessController' in library
-            and not any(x in library for x in (b'libunixnu-ldid', b'LSApplicationWorkspace', b'installd')),
-            'not a display-only library')
+    b1.verify_overlay(entries)
     return dict(original_jobs=len(system['LaunchDaemons']), final_jobs=len(candidate["LaunchDaemons"]), owner_jobs=sorted(owners),
                 changed_jobs=changed, checked=inventory(root, jobs), addon_files=len(entries),
                 service_layout=tablet.layout_version(entries['wifi-bin/sheng-selfcheck'][1]),
@@ -338,7 +333,7 @@ def check_addon(root, system, addon):
 def check_kernel(image, args):
     for text in (b'owner-staged-apps=1', b'owner-dataprotect=1',
                  b'disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.ReportMemoryException,com.apple.fairplayd.A2 ',
-                 b'/private/var/ngpu/sheng-b1/libexec', b'jetsam-min-mb=256',
+                 b'jetsam-min-mb=256',
                  b'sheng_governors_touch_started', b'sheng-input-wake', b'sheng_gpu_touch_started',
                  b'qcom_iris_encoder_start_input', b'qcom_dwc3_usb_host_attached',
                  b'wifi-net: event subscription', b'armcpu-psci-idle=2',
@@ -346,7 +341,8 @@ def check_kernel(image, args):
                  b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ', b' platform-sleep-psci=0 platform-sleep-wake-after=15 '):
         require(text in image, 'missing tablet policy ' + text.decode())
     check_mount_probe(image)
-    for text in (b'/private/var/ngpu/appsync/', b'libunixnu_ios_auth_compat.dylib',
+    b1.verify_kernel(image)
+    for text in (b'/private/var/ngpu/appsync/', b'/private/var/ngpu/sheng-b1/', b'libunixnu_ios_auth_compat.dylib',
                  b'/usr/libexec/unixnu-anisetted', b'/usr/libexec/unixnu-appinst'):
         require(text not in image, 'unexpected legacy runtime path')
     selected = {}

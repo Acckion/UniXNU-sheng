@@ -20,15 +20,15 @@
  		}
  		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d\n", bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status);
  	}
-+	/* A separate subtree for the fixed 24A446 B1 display adapter. Neither a previous
-+	 * appsync directory nor an old account service tree may overlay system jobs.
-+	 * The legacy display endpoint imports the historic install name. Its new
-+	 * library is built solely from BacklightMode.m and has no installer support. */
-+	static const char b1_lib[] = "/private/var/ngpu/sheng-b1/lib", b1_lib_point[] = "/usr/lib";
-+	static const char b1_bin[] = "/private/var/ngpu/sheng-b1/libexec", b1_bin_point[] = "/usr/libexec";
++	/* sheng 24A446 uses a dedicated backlight service and library.
++	 * Both paths must match scripts/sheng/brightness/b1.py.
++	 * Only expose the matching service after its library is present.
++	 * The system account and installation services stay independent. */
++	static const char b1_lib[] = "/private/var/ngpu/sheng-backlight/lib", b1_lib_point[] = "/usr/lib";
++	static const char b1_bin[] = "/private/var/ngpu/sheng-backlight/libexec", b1_bin_point[] = "/usr/libexec";
 +	static volatile int b1_lib_stage, b1_lib_status, b1_bin_stage, b1_bin_status;
 +	native_gpu_addon_mount(p, scratch, 0x600, b1_lib, sizeof(b1_lib),
-+	    b1_lib_point, sizeof(b1_lib_point), "/usr/lib/dyld", "/usr/lib/UniXNUAppSync.dylib",
++	    b1_lib_point, sizeof(b1_lib_point), "/usr/lib/dyld", "/usr/lib/ShengBacklight.dylib",
 +	    &b1_lib_stage, &b1_lib_status);
 +	if (b1_lib_stage == 5 && !b1_lib_status) {
 +		native_gpu_addon_mount(p, scratch, 0x600, b1_bin, sizeof(b1_bin),

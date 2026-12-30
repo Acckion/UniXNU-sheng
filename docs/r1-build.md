@@ -18,7 +18,7 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |
 | OS_ROOT | The owner's matching 24A446 J820AP OS volume mounted read-only, with accessible runtime resources |
 | PREVIOUS | The same tablet's prior private EFI Payloads folder with kernel.macho.adt, kernel.macho.vroot and scratch-data.img. The sparse seed describes 215 GiB. |
-| SHENG_B1_ENDPOINT | The matching display-only backboardd endpoint from the previous sheng build. The code verifies its digest. Never supply an account library. |
+| SHENG_B1_ENDPOINT | The matching [sheng brightness executable](#prepare-the-display-input) for 24A446. The [display builder](tablet-input.md#manual-brightness) verifies its digest and rebuilds the brightness library from source. |
 | KSHIM, DEPS, ARM_BIN, STOCK, IPADOS_BOOT | [Menu inputs](dual-menu.md) including the unmodified stock boot and the pinned local v0 intermediate. Supply the R18A 16 GiB sheng FD separately. Preserve the existing AS1 boot backup separately. Set LEGACY_BOOT to the older v0 donor for the firmware replacement test. |
 | R10_RUNTIME, R10_RUNTIME_CHECK | The local R10 runtime and its verified receipt provide the Wi-Fi control. R19 always rebuilds the Metal plug-in. |
 | R18A_MENU, R18A_PAYLOAD, R18A_RECEIPT | Matching 192 MiB R18A image, its separate FAT and host verification receipt. Keep the original payload report beside each reference FAT. |
@@ -26,6 +26,29 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | OUT | A fresh private directory for reports and images. Use a volume with enough space for the kernel build, intermediate graphics compiler and local verification. |
 
 Read [the source index](fuxi-port.md) for the boundaries of this migration. Building a kernel with the standard package workflow alone does not assemble a dual menu.
+
+## Prepare the display input
+
+For 24A446, `SHENG_B1_ENDPOINT` points to a local sheng display service
+linked against `/usr/lib/ShengBacklight.dylib`. The executable stays
+outside Git. An existing endpoint with the current digest needs no
+migration. To import the previous B1 build once, run from the board
+checkout with a new private destination and your own earlier tablet
+runtime archive.
+
+```sh
+export SHENG_B1_ENDPOINT="$PRIVATE_INPUTS/brightness/24A446/backboardd"
+python3 -B scripts/sheng/brightness/migrate.py \
+  --archive "$PREVIOUS_ADDON" --out "$SHENG_B1_ENDPOINT"
+```
+
+The importer accepts only the pinned, locally built B1 service. It
+preserves the other imports and entitlements and checks the resulting
+signature and file digest. The previous runtime remains unchanged.
+An original OS binary, the old library or a phone executable cannot
+replace this input. Rebuild the kernel and runtime as a pair. Reuse
+neither a pre-migration kernel nor its runtime with the new display
+component.
 
 ## Build the kernel and runtime
 

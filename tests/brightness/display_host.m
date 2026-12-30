@@ -10,7 +10,7 @@ static int mockedSysctl(const char *name,void *buf,size_t *len,void *input,size_
     *len=strlen(mockBuild)+1; memcpy(buf,mockBuild,*len); return 0;
 }
 #define sysctlbyname mockedSysctl
-#include "candidate.inc"
+#include "BacklightMode.m"
 #undef sysctlbyname
 @interface BKDisplayBrightnessController : NSObject
 @property (nonatomic,strong) id lastKey, lastValue;
@@ -34,8 +34,31 @@ static void put(BKDisplayBrightnessController *c, id key, id v, BOOL change) {
 }
 static void off(BKDisplayBrightnessController *c){put(c,P,@(.185f),NO); put(c,F,@(0.f),NO);}
 static void on(BKDisplayBrightnessController *c,BOOL change){put(c,P,@(.185f),NO);put(c,F,@(1.f),change);}
+// Exercise the mode selection directly. This test process is not backboardd.
+static long long receivedMode;
+static unsigned starts;
+static BOOL recordInit(id receiver, SEL command, long long mode) {
+    assert(receiver && command == sel_registerName("initBLControl:"));
+    starts++;
+    receivedMode = mode;
+    return mode == 1;
+}
+static void checkModes(void) {
+    assert(!originalInit && !originalDisplayProperty);
+    originalInit = recordInit;
+    NSObject *control = [NSObject new];
+    const long long modes[] = {-1, 0, 1, 2, 3, 4, 0x100000003LL};
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(*modes); i++) {
+        long long expected = modes[i] == 3 ? 1 : modes[i];
+        BOOL result = initBLControl(control, sel_registerName("initBLControl:"), modes[i]);
+        assert(starts == i + 1 && receivedMode == expected && result == (expected == 1));
+    }
+    originalInit = NULL;
+    printf("PASS %u initialization cases, only virtual mode mapped to physical\n", starts);
+}
 int main(void){
  @autoreleasepool {
+    checkModes();
     BKDisplayBrightnessController *c=[BKDisplayBrightnessController new], *d=[BKDisplayBrightnessController new];
     assert(!strcmp(method_getTypeEncoding(class_getInstanceMethod(c.class,@selector(setProperty:forKey:))),"v32@0:8@16@24"));
     mockBuild=NULL; prepareDisplayRestore(); off(c);on(c,NO);

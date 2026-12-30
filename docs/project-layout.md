@@ -11,6 +11,7 @@ Keep the [fuxi reference paths](fuxi-port.md) available when reorganizing sheng 
 | Hardware, devices and components | [board.toml](../board.toml) · [DTS](../dts/sheng.dts) | [Board sources](../package/) · [component pins](../.gitmodules) |
 | Boot and storage | [Dual menu](dual-menu.md) · [prelink](../scripts/prelink-sheng.py) | [Boot menu tools](../tools/dual-menu/) · [packaging scripts](../scripts/packaging/) |
 | Display, input and USB interfaces | [Display builder](../scripts/build-gop-legacy-display-27.py) | [ABI fixtures](../scripts/abi/) · [object readers, templates and compile commands](../scripts/sheng_display/) |
+| Manual brightness | [System and panel responsibilities](tablet-input.md#manual-brightness) | [B1 display adapter](../scripts/sheng/brightness/) · [Panel driver](../package/AppleARMBacklight.cpp) |
 | NativeMetal | [Build](../scripts/build-sheng-runtime.py) · [verify](../scripts/verify-sheng-runtime.py) | [Profile selection](../scripts/sheng_graphics/) · [ordered inputs](../patches/tablet-gpu/series.toml) |
 | Release and rollback checks | [Pack](../scripts/pack-sheng-dual.py) · [verify](../scripts/verify-dual-candidate.py) | [Options, policy comparison and older control cases](../scripts/sheng_release/) |
 | Reusable Python code | [Board modules](../scripts/sheng/) | Use `from sheng import …` with the board scripts directory on the module path. |

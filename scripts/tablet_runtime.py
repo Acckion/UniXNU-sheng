@@ -11,16 +11,12 @@ import subprocess
 import sys
 
 from sheng import tablet_wallpaper as wall
+from sheng.brightness import b1
 
 HERE = Path(__file__).resolve().parent
 CHECK = "sheng-selfcheck"
 LABEL = "org.unixnu." + CHECK
 JOB = LABEL + ".plist"
-# Compatibility ABI of the existing sheng B1 display endpoint. Only this one file
-# from the earlier tablet image is an input. Never take its old shared library.
-ENDPOINT = "e23b63bf05c68204ad0b14ab93a6be7b390411ae748e1f831abda9d2c3c21b1d"
-DISPLAY_ABI = "UniXNUAppSync.dylib"
-ORIGINAL = "fbba7fd2925990dd859b24629ecab5cdbf6f2fac8c1c357ec0f9e412ded75559"
 
 
 def digest(path):
@@ -81,28 +77,6 @@ def sign_owner_program(path, identifier):
     subprocess.run(["codesign", "--verify", "--strict", path], check=True)
 
 
-def display(root, endpoint, out):
-    check(digest(root / "usr/libexec/backboardd") == ORIGINAL, "different OS display ABI")
-    check(endpoint.is_file() and digest(endpoint) == ENDPOINT, "expected the 24A446 B1 display endpoint")
-    lib = out / "lib" / DISPLAY_ABI
-    tool = out / "libexec/backboardd"
-    for file in (tool, lib):
-        file.parent.mkdir(parents=True)
-    tool.write_bytes(endpoint.read_bytes())
-    check(digest(tool) == ENDPOINT, "display endpoint changed")
-    tool.chmod(0o755)
-    subprocess.run(["codesign", "--verify", "--strict", tool], check=True)
-    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
-    subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64e-apple-ios27.0",
-                    "-isysroot", sdk, "-fobjc-arc", "-Os", "-Wall", "-Wextra", "-Werror",
-                    "-framework", "Foundation", "-dynamiclib", HERE / "appsync/BacklightMode.m",
-                    "-install_name", "/usr/lib/" + DISPLAY_ABI,
-                    "-Wl,-reexport_framework,Foundation", "-Wl,-compatibility_version,3000",
-                    "-Wl,-current_version,5027.0.69", "-Wl,-segalign,0x4000", "-o", lib], check=True)
-    sign_owner_program(lib, "org.unixnu.sheng.backlight")
-    return {"adapter_sha256": digest(lib), "endpoint_sha256": digest(tool)}
-
-
 def validate(settings):
     check(settings.get("target") == "ios27" and settings.get("build") == "24A446"
           and settings.get("page_size") == 16384 and settings.get("gpu_backend") == "native",
@@ -134,13 +108,16 @@ def install(core, tree, settings, work, plugin, os_root=None):
     mounted, overlays = [], []
     extra = work / "extra"
     extra.mkdir()
-    display_dir = extra / "sheng-b1"
+    display_dir = extra / b1.OVERLAY
 
     @contextlib.contextmanager
     def scoped_mount(image, staging):
         with (contextlib.nullcontext(os_root) if os_root else mount(image, staging)) as root:
             version = plistlib.loads((root / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
             check(version.get("ProductBuildVersion") == "24A446", "unexpected OS build")
+            # Stage once from the verified OS mount, independent of the graphics backend.
+            if "display" not in report:
+                report["display"] = b1.stage(root, Path(endpoint), display_dir, sign_owner_program)
             mounted.append(root)
             try:
                 yield root
@@ -164,7 +141,6 @@ def install(core, tree, settings, work, plugin, os_root=None):
 
     def native(target, pagesize=None):
         check(target == "ios27" and pagesize == 16384 and len(mounted) == 1, "unexpected plugin request")
-        report["display"] = display(mounted[0], Path(endpoint), display_dir)
         result = plugin(tree, mounted[0], work / "plugin")
         report["graphics"] = json.loads((work / "plugin/sources.json").read_text())
         return result
@@ -200,7 +176,7 @@ def install(core, tree, settings, work, plugin, os_root=None):
                 check(not (parent / source).exists(), "file collision")
                 shutil.copyfile(checkdir / source, parent / source)
             (paths["wifi-bin"] / CHECK).chmod(0o755)
-            args = (*args, "sheng-b1", display_dir, *overlays)
+            args = (*args, b1.OVERLAY, display_dir, *overlays)
             report["staged"] = True
         return script(name, *args, **kwargs)
 
@@ -214,7 +190,7 @@ def sets_ready(paths):
 
 
 def receipt(report, output):
-    check(report.get("staged") and len(report["wallpapers"]) == 4
+    check(report.get("staged") and report.get("display") and len(report["wallpapers"]) == 4
           and "/System/Library/LaunchDaemons/" + JOB in report["jobs"],
           "partial tablet runtime")
     (output / "tablet-runtime.json").write_text(json.dumps(report, indent=2) + "\n")
