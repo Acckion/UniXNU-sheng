@@ -43,7 +43,7 @@ def main():
     tools = {name: shutil.which(name) for name in ('clang', 'ld.lld', 'llvm-objcopy', 'llvm-nm') + (() if args.skip_qemu else ('qemu-system-aarch64',))}
     if not all(tools.values()):
         raise SystemExit('Put LLVM, lld and QEMU on PATH')
-    subprocess.run(['python3', ROOT / 'scripts/check-sheng-fv.py'], check=True)
+    subprocess.run(['python3', ROOT / 'scripts/checks/check-sheng-fv.py'], check=True)
     fd = (ROOT / 'uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd').read_bytes()
     if len(fd) != size:
         raise SystemExit('FD size differs from sheng configuration')

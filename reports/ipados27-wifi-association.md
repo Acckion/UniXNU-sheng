@@ -24,7 +24,7 @@ BSS and cached peer state, refreshed once per second with a 3 dB event threshold
 
 ## Verification
 
-`scripts/check-wifi-association.py` passes ASan/UBSan for wire layouts,
+`scripts/checks/check-wifi-association.py` passes ASan/UBSan for wire layouts,
 credentials, completion events, switching, cancellation and power-off.
 `drivers/Ath12kWifi/tools/test-mainline-runtime.py` covers join deadlines,
 port authorization, delayed events and RSSI filtering. Device verification

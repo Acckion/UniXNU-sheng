@@ -49,7 +49,7 @@ if [ $build_kernel = 1 ]; then
     echo "$slide" > "$S"
   done
   if [ -f "$T/tree/build/native-legacy-display/native-slide" ]; then
-    "${DIS_PYTHON:-python3}" "$DEVICE/scripts/check-legacy27-binds.py" "$K/kernel.macho" | tee -a "$LOG" || { echo "display bindings do not reach the original code"; exit 1; }
+    "${DIS_PYTHON:-python3}" "$DEVICE/scripts/checks/check-legacy27-binds.py" "$K/kernel.macho" | tee -a "$LOG" || { echo "display bindings do not reach the original code"; exit 1; }
   fi
 fi
 # The kernel command line is cut near 1000 bytes (an image at exactly 1000 lost its autoreset): refuse anything past 900 before the payload step.

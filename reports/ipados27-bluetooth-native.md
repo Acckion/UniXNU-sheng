@@ -36,7 +36,7 @@ An already powered-off controller completes the sleep request successfully.
 From the workspace root:
 
 ```sh
-python3 UniXNU-sheng/scripts/check-bluetooth-runtime.py \
+python3 UniXNU-sheng/scripts/checks/check-bluetooth-runtime.py \
   --runtime /path/to/generated/runtime --os-root /path/to/original/os \
   --seed-record /path/to/preserved/runtime/inputs.json
 ```

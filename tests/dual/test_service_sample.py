@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[2]/'scripts'
-APP = runpy.run_path(str(SCRIPTS/'check-service-sample.py'))
+APP = runpy.run_path(str(SCRIPTS/'checks/check-service-sample.py'))
 CLOCK = runpy.run_path(str(SCRIPTS/'sheng_account_clock.py'))
 with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
     INVENTORY = runpy.run_path(str(SCRIPTS/'check-apple-services.py'))

@@ -16,16 +16,17 @@ HOST = """sheng-dp sheng-dp-pipe sheng-sleep backlight-curve
           keyboard-service keyboard-trace panel-power qrtr qsh-als thermal-level thermal-policy touch-diag-export
           touch touch-lid touch-wake wifi-awdl wifi-link wifi-log-export wifi-scan wifi-scan-policy wifi-scan-result"""
 BOARD = """boot-watchdog-policy wcn-power wifi-association tablet-awdl tablet-network tablet-battery
-           tablet-governors tablet-input tablet-sensors sheng-motion"""
+           tablet-governors tablet-input tablet-sensors"""
 
 
 def cases(a):
     """Ordered command list shared by discovery and execution."""
     os_args = () if a.host_only else ('--os-root', a.os_root)
     xnu_args = ('--xnu-work', a.xnu_work) if a.xnu_work else ()
-    tests = [('scripts/check-' + name + '-host.py',) for name in HOST.split()]
-    tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
+    tests = [('scripts/host/check-' + name + '-host.py',) for name in HOST.split()]
+    tests.extend(('scripts/checks/check-' + name + '.py',) for name in BOARD.split())
     tests += [
+        ('scripts/check-sheng-motion.py',),
         ('scripts/read-sheng-motion.py', '--self-test'),
         ('tests/tablet-bluetooth/replay.py',),
         ('tests/tablet-bluetooth/bootlog.py',),
@@ -39,19 +40,19 @@ def cases(a):
         ('tests/dual/test_retire_scratch.py',),
         ('tests/dual/test_startup.py',),
         ('tests/dual/test_service_sample.py',),
-        ('scripts/check-sheng-dual-ufs.py', '--sanitize'),
-        ('scripts/check-sheng-early-ufs.py',),
-        ('scripts/check-tablet-clock.py', '--tree', a.tree, *xnu_args),
-        ('scripts/check-tablet-io.py', '--unixnu', a.unixnu),
-        ('scripts/check-tablet-spans.py', '--tree', a.tree),
+        ('scripts/checks/check-sheng-dual-ufs.py', '--sanitize'),
+        ('scripts/checks/check-sheng-early-ufs.py',),
+        ('scripts/checks/check-tablet-clock.py', '--tree', a.tree, *xnu_args),
+        ('scripts/checks/check-tablet-io.py', '--unixnu', a.unixnu),
+        ('scripts/checks/check-tablet-spans.py', '--tree', a.tree),
         ('tests/tablet-gpu/staged_submit.py', a.tree),
         ('tests/workspace/test_inputs.py',),
         ('tests/tablet-gpu/test_profiles.py',),
         ('tests/tablet-gpu/expand_profiles.py', '--tree', a.tree, '--metal', a.metal),
-        ('scripts/check-tablet-gpu.py', '--unixnu', a.unixnu, '--tree', a.tree, '--fuxi', a.fuxi, '--pm4'),
+        ('scripts/checks/check-tablet-gpu.py', '--unixnu', a.unixnu, '--tree', a.tree, '--fuxi', a.fuxi, '--pm4'),
         ('scripts/tablet-graphics/check.py', '--native-metal', a.metal, '--unixnu', a.unixnu,
          '--fuxi', a.fuxi, *os_args),
-        ('scripts/test-a740-single-tile.py', a.metal),
+        ('scripts/host/test-a740-single-tile.py', a.metal),
         ('scripts/tablet-selfcheck/build.py', '--test', '--out', a.out/'selfcheck' if a.out else None),
     ]
     names = [Path(test[0]).name for test in tests]
@@ -99,7 +100,7 @@ def main():
     for file, *args in tests:
         # The stock touch harness resolves the SoC kit, SPI source and real
         # Novatek image relative to the fully assembled tree.
-        path = (a.tree.resolve() if file == 'scripts/check-touch-host.py' else DEVICE) / file
+        path = (a.tree.resolve() if file == 'scripts/host/check-touch-host.py' else DEVICE) / file
         if path != DEVICE / file and path.read_bytes() != (DEVICE / file).read_bytes():
             raise ValueError('touch harness differs from the checkout')
         dest = out / (file.replace('/', '-') + '.log')

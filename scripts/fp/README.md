@@ -79,9 +79,9 @@ Do not mix old CLI/PAM binaries with this lifecycle or bypass it with raw comman
 On the build Mac, from this device checkout:
 
 ```sh
-python3 scripts/check-fingerprint-app-host.py
-python3 scripts/check-fingerprint-db-host.py
-python3 scripts/check-fingerprint-host.py
+python3 scripts/host/check-fingerprint-app-host.py
+python3 scripts/host/check-fingerprint-db-host.py
+python3 scripts/host/check-fingerprint-host.py
 python3 scripts/build-fingerprint-app.py /tmp/sheng-fingerprint-system
 ```
 

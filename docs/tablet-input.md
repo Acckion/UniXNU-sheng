@@ -90,16 +90,16 @@ the display, backlight and key records with the physical observation.
 Run these from the device checkout after initializing its input drivers.
 
 ```sh
-python3 -B scripts/check-tablet-input.py
-python3 -B scripts/check-lid-clamshell-host.py
-python3 -B scripts/check-display-standby-host.py
-python3 -B scripts/check-backlight-curve-host.py
-python3 -B scripts/check-touch-wake-host.py
-python3 -B scripts/check-touch-lid-host.py
-python3 -B scripts/check-touch-diag-export-host.py
+python3 -B scripts/checks/check-tablet-input.py
+python3 -B scripts/host/check-lid-clamshell-host.py
+python3 -B scripts/host/check-display-standby-host.py
+python3 -B scripts/host/check-backlight-curve-host.py
+python3 -B scripts/host/check-touch-wake-host.py
+python3 -B scripts/host/check-touch-lid-host.py
+python3 -B scripts/host/check-touch-diag-export-host.py
 ```
 
-Run `python3 -B scripts/check-touch-host.py` from the assembled tree
+Run `python3 -B scripts/host/check-touch-host.py` from the assembled tree
 with QcomGeniSpi, ShengNovatekTouch, the board kit and the Novatek
 firmware available.
 

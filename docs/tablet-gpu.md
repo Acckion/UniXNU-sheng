@@ -42,11 +42,11 @@ Use the generated tree for the selected device. Omit `--fuxi` or `--tree`
 when those inputs are unavailable.
 
 ```sh
-python3 -B scripts/check-gpu-dcvs-policy-host.py
-python3 -B scripts/check-gpu-power-host.py
-python3 -B scripts/check-tablet-gpu.py
+python3 -B scripts/host/check-gpu-dcvs-policy-host.py
+python3 -B scripts/host/check-gpu-power-host.py
+python3 -B scripts/checks/check-tablet-gpu.py
 tree="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
-python3 -B scripts/check-tablet-gpu.py --unixnu "$U" --tree "$tree" --fuxi "$Y" --pm4
+python3 -B scripts/checks/check-tablet-gpu.py --unixnu "$U" --tree "$tree" --fuxi "$Y" --pm4
 ```
 
 All 4,000 fast-window comparisons matched the prior arithmetic. In a
@@ -65,7 +65,7 @@ The tablet runtime applies six local patches in a private source export. They pr
 [Single-tile specialization](../patches/tablet-gpu/runtime/optional-a740-single-tile.patch) is selected in the R1 runtime. It applies to specific non-layered 1x UBWC color passes, with one full target tile, a clear followed by store, no depth attachment and 8 to 128 draws. The wide version changed 2,787 of 6,060 host command streams and regressed stock coverage. The specialization changed 160. All 480 tablet full-screen cases stayed on the previous path. The broad FMA routing experiment is excluded. No clock or power ceiling was raised.
 
 ```sh
-python3 -B scripts/test-a740-single-tile.py "$M"
+python3 -B scripts/host/test-a740-single-tile.py "$M"
 python3 -B scripts/verify-sheng-runtime.py --tree "$T" --runtime "$OUT/runtime" \
   --seed "$PREVIOUS/scratch-data.img" --ipsw-cache "$CACHE" --out "$OUT/runtime-check.json"
 ```

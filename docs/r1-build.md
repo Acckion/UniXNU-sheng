@@ -379,7 +379,7 @@ floor, temperature policy, panel-off and low-power gates apply. A short
 interaction may consume a little more energy. Constant touch and saturated
 rendering can already request the highest permitted level.
 
-Run `python3 scripts/check-tablet-gpu.py`. With a 16 ms sample period,
+Run `python3 scripts/checks/check-tablet-gpu.py`. With a 16 ms sample period,
 4% synthetic GPU busy time and no new input, the first lower vote moves
 from 112 to 208 ms. A 128 ms gap between reports no longer drops a level
 in this trace. The test also checks pending input under thermal pressure,

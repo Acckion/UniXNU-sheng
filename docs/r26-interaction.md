@@ -48,7 +48,7 @@ Build the existing mounted 24A446 profile with `SHENG_R25_UI=1`, `SHENG_R25_TEXT
 
 ```sh
 python3 -B -m unittest discover -s tests/dual -p 'test_*.py'
-python3 -B scripts/check-cpufreq-snapshot-host.py --interaction
+python3 -B scripts/host/check-cpufreq-snapshot-host.py --interaction
 python3 -B tests/tablet-gpu/r26_gate.py "$NATIVE_METAL" "$PACKAGES"
 python3 -B scripts/sheng_r26_review.py R26 runs "$PERF"
 python3 -B scripts/sheng_r26_review.py R26 portrait "$BACKBOARDD"

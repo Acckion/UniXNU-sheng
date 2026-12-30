@@ -15,9 +15,9 @@ kit = tree / "drivers/Adreno740"
 with tempfile.TemporaryDirectory(prefix="sheng-submit-") as tmp:
     root = Path(tmp)
     (root / "kits").symlink_to(tree / "kits", target_is_directory=True)
-    (root / "scripts").mkdir()
-    checker = root / "scripts/check-native-adreno-scheduling.py"
-    shutil.copyfile(device / "scripts" / checker.name, checker)
+    checker = root / "scripts/checks/check-native-adreno-scheduling.py"
+    checker.parent.mkdir(parents=True)
+    shutil.copyfile(device / checker.relative_to(root), checker)
     private = root / "drivers/Adreno740"
     private.mkdir(parents=True)
     for item in kit.iterdir():

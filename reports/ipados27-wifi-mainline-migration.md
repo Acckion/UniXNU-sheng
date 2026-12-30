@@ -76,9 +76,9 @@ formatting and register reads.
 | SME/WPA and rekey | `python3 tools/test-supplicant.py` in Ath12kWifi |
 | cfg80211 mapping | `python3 tools/test-cfg80211-control.py` in Ath12kWifi |
 | Exact production linkage | `python3 tools/check-mainline-link.py --build-report FILE --kernel FILE` in Ath12kWifi |
-| Apple80211 completion | `python3 scripts/check-wifi-association.py` in the board repository |
-| Firmware VFS reads | `python3 scripts/check-wifi-firmware.py` in the board repository |
-| RX boundary and DMA capacity | `python3 scripts/check-wifi-rx.py`, `python3 scripts/check-wifi-dma.py` in the board repository |
+| Apple80211 completion | `python3 scripts/checks/check-wifi-association.py` in the board repository |
+| Firmware VFS reads | `python3 scripts/checks/check-wifi-firmware.py` in the board repository |
+| RX boundary and DMA capacity | `python3 scripts/checks/check-wifi-rx.py`, `python3 scripts/checks/check-wifi-dma.py` in the board repository |
 
 Host sanitizer fixtures pass with simulated radio operations. The core
 lifecycle frees all 287 tracked allocations. The production audit covers

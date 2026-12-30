@@ -191,7 +191,7 @@ def verify(directory, tree, ipsw, seed):
         hashes = core["addon_hashes"](copy, extracted)
         check(len(hashes) == len(APPS) + 1, "non-unique or missing signed executable or job cache")
         subprocess.run(["codesign", "--verify", "--strict", extracted / PLUGIN], check=True)
-        runpy.run_path(str(HERE / "check-tablet-gpu.py"))["check_bundle"](extracted / PLUGIN, False)
+        runpy.run_path(str(HERE / "checks/check-tablet-gpu.py"))["check_bundle"](extracted / PLUGIN, False)
         original = work / "original"
         combined = work / "verified"
         subprocess.run([sys.executable, tree / "scripts/bundle-ipsw-trust.py", original, *sources], check=True)

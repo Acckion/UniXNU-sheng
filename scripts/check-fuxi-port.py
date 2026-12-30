@@ -61,7 +61,7 @@ PATCH = {
     'jetsam-floor': ('adapted', DUAL+'fuxi-jetsam-floor.patch'),
     'virtual-timebase-24m': ('partial', DUAL+'fuxi-kernel-timebase.patch'),
     'cmcapture-v57-overlay': ('phone-only', 'package/CameraProbe.cpp'),
-    'vt-kobj-grant': ('excluded', 'scripts/check-tablet-io.py'),
+    'vt-kobj-grant': ('excluded', 'scripts/checks/check-tablet-io.py'),
     'adreno-sandbox': ('excluded', 'docs/tablet-graphics.md'),
     'vmm-present-proc-filter': ('excluded', 'docs/apple-services.md'),
     'jetpack-cache-sandbox': ('excluded', 'docs/apple-services.md'),
@@ -115,7 +115,7 @@ def target(path, sha):
     if path.startswith('patches/xnu/fuxi-'):
         return PATCH[p.stem.removeprefix('fuxi-')]
     if path == 'patches/adreno740/cpu-table-replay.patch':
-        return 'included', 'scripts/check-tablet-gpu.py'
+        return 'included', 'scripts/checks/check-tablet-gpu.py'
     if path == 'patches/darwinboot/01-entry-poc-clean.patch':
         return 'tablet', 'tools/dual-menu/menu.py'
     if path in SAME_FILE:
@@ -159,11 +159,11 @@ def target(path, sha):
         if 'firmware' in path:
             return 'tablet', 'proprietary-files.txt'
         if 'gpu' in path or 'gmu' in path or 'adreno' in path:
-            return 'tablet', 'scripts/check-tablet-gpu.py'
+            return 'tablet', 'scripts/checks/check-tablet-gpu.py'
         if 'root' in path or 'data-seed' in path:
             return 'tablet', 'scripts/pack-sheng-dual.py'
         if 'usb' in path or 'uvc' in path or 'iris' in path:
-            return 'tablet', 'scripts/check-tablet-io.py'
+            return 'tablet', 'scripts/checks/check-tablet-io.py'
         if 'display' in path or 'touch' in path:
             return 'tablet', 'scripts/build-gop-legacy-display-27.py'
         return 'tablet', path if (HERE/path).is_file() else 'board.toml'

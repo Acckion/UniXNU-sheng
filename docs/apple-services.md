@@ -71,10 +71,10 @@ The final cache has **717 jobs**. All 715 original records remain. Only the Blue
 
 ## Private troubleshooting
 
-Use a short, locally reviewed newline-delimited JSON log export. The [reducer](../scripts/check-service-sample.py) accepts standard input only and has no device commands. Keep exported logs private.
+Use a short, locally reviewed newline-delimited JSON log export. The [reducer](../scripts/checks/check-service-sample.py) accepts standard input only and has no device commands. Keep exported logs private.
 
 ```sh
-python3 -B scripts/check-service-sample.py --out "$OUT/counts.json" < "$INPUT_NDJSON"
+python3 -B scripts/checks/check-service-sample.py --out "$OUT/counts.json" < "$INPUT_NDJSON"
 python3 -B tests/dual/test_service_sample.py
 ```
 

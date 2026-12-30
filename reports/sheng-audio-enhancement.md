@@ -96,11 +96,11 @@ Do not add a polling restart or bypass the pause, health or recovery gates.
 
 Validation performed without opening an audio device:
 
-- scripts/check-audio-client-host.py: the production provider and user-client
+- scripts/host/check-audio-client-host.py: the production provider and user-client
   close/request methods with ASan/UBSan, observer and multi-owner behavior,
   independent directions, rejected/duplicate/invalid requests, owner close,
   overflow and 3000 concurrent connection lifetimes.
-- scripts/check-audio-enhancement-host.py: actual HAL setters/getters and both
+- scripts/host/check-audio-enhancement-host.py: actual HAL setters/getters and both
   conversions at all 65 quarter-step positions; 10001 curve/inverse and
   previous-gain ceiling samples; existing quantization and effects fixtures.
 - ShengAudioService.cpp passes arm64e syntax-only checking with the existing
@@ -305,7 +305,7 @@ hardware watchdog/brownout controls remain in place. Digital limiting is not
 speaker protection. Positive low-bass boost waits for driver measurements.
 Independent driver tuning also requires a validated multi-slot route.
 
-Run `scripts/check-audio-enhancement-host.py` and the existing
+Run `scripts/host/check-audio-enhancement-host.py` and the existing
 `check-audioreach-host.py`. Tests cover curve inversion, quiet-level dither,
 actual custom-property marshalling and validation, bypass, spectral response,
 stereo linking, bounded peaks, history reset and transitions. Host DSP results
