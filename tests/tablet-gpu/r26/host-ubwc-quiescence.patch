@@ -1,0 +1,17 @@
+--- a/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
++++ b/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+@@ -7515,6 +7515,14 @@
+             assert(readCompIdProp(s9sp) == 0u);
+             run_single_pass(q, lt9, MTLLoadActionClear);
+         }
++        // waitUntilCompleted can precede the submit thread releasing its
++        // last strong reference to the previous landscape texture. Let that
++        // wrapper retire before injecting the portrait pairing failure.
++        // A permanently retained anchor is a failure, not a reason to skip.
++        const IOSurfaceID fixtureSid = IOSurfaceGetID(s9sp);
++        for (unsigned i=0; i<500 && nm_v2_test_anchor_map_has(fixtureSid); ++i)
++            usleep(1000);
++        assert(!nm_v2_test_anchor_map_has(fixtureSid));
+         @autoreleasepool {
+             nm_v2_test_reset_ubwc_companions(fdev);
+             nm_v2_test_clear_ubwc_meta_events(fdev);
