@@ -407,7 +407,7 @@ def main():
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
         require(len(indexed) == 75 and len(services['checked']['nearby']) == 8
-                and services['final_jobs'] == 717
+                and services['final_jobs'] == 719
                 and len(services['checked']['tablet_ui']) == 14 and len(services['preference_panes']) == 8
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')

@@ -188,8 +188,8 @@ def verify(directory, tree, ipsw, seed):
                   "AppSync signed file differs from its receipt: " + key)
             apps.add(key)
         system_execs = appsync_report.get("system_executables", {})
-        for key, digest in system_execs.items():
-            check(key.startswith("appsync/") and key in entries and sha(entries[key][1]) == digest,
+        for key, expected_digest in system_execs.items():
+            check(key.startswith("appsync/") and key in entries and sha(entries[key][1]) == expected_digest,
                   "AppSync system executable differs from its receipt: " + key)
         check(APPSYNC_REQUIRED <= set(entries), "incomplete AppSync overlay")
         check(entries["appsync/helper/UniXNUAppSync.runtime"] == (0o644, b"24A446\n")

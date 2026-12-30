@@ -231,9 +231,40 @@ def compare_metal(left, right, *, integrated=False):
     changed = {program, manifest, base + '_CodeSignature/CodeResources'}
     if integrated:
         changed.add('wifi-bin/sheng-selfcheck')
-    require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
-    require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
-    require({k for k in left if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
+    old_overlay = {'sheng-b1/lib/UniXNUAppSync.dylib', 'sheng-b1/libexec/backboardd'}
+    new_overlay = {
+        'sheng-backlight/lib/ShengBacklight.dylib', 'sheng-backlight/libexec/backboardd',
+        'lib/libunixnu_apple_auth_store.dylib',
+        'bin/unixnu-anisetted', 'bin/unixnu-sapd',
+        'bin/unixnu-fp-engines/libCoreFP.so', 'bin/unixnu-fp-engines/libstoreapi.so',
+        'bin/unixnu-fp-engines/AOSKit_x86_64.zlib',
+        'daemons/org.unixnu.anisetted.plist', 'daemons/org.unixnu.sapd.plist',
+    }
+    if any(name.startswith('appsync/') for name in right):
+        # The 24A446 runtime now carries the B1 backlight paths, AppleAuthStore and AppSync.
+        require(len(left) == 68 and set(left) - set(right) == old_overlay, 'Metal runtime inventory')
+        added = set(right) - set(left)
+        require(new_overlay <= added and all(name.startswith('appsync/') for name in added - new_overlay),
+                'Metal runtime inventory')
+        shared = set(left) - old_overlay
+        require(all(left[k][0] == right[k][0] for k in shared), 'Metal file modes')
+        changed |= {'wifi-bin/sheng-selfcheck', 'xpc/launchd.plist', 'xpc/launchd.plist.sig'}
+        require({k for k in shared if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
+        old_cache = plistlib.loads(left['xpc/launchd.plist'][1])
+        new_cache = plistlib.loads(right['xpc/launchd.plist'][1])
+        old_jobs = old_cache['LaunchDaemons']
+        new_jobs = new_cache['LaunchDaemons']
+        added_jobs = set(new_jobs) - set(old_jobs)
+        require(set(old_jobs) <= set(new_jobs) and
+                added_jobs == {'/System/Library/LaunchDaemons/org.unixnu.anisetted.plist',
+                               '/System/Library/LaunchDaemons/org.unixnu.sapd.plist'} and
+                all(new_jobs[k] == old_jobs[k] for k in old_jobs) and
+                {k: v for k, v in old_cache.items() if k != 'LaunchDaemons'} ==
+                {k: v for k, v in new_cache.items() if k != 'LaunchDaemons'}, 'owner launch jobs drift')
+    else:
+        require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
+        require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
+        require({k for k in left if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
     before, after = (json.loads(entries[manifest][1]) for entries in (left, right))
     key = 'unsigned_executable_sha256'
     require(before.keys() == after.keys() and {k for k in before if before[k] != after[k]} == {key},
@@ -324,6 +355,10 @@ def check_gpu_tail(previous, current, previous_ms=100):
         value = key + str(ms).encode('ascii')
         require(end > start and value in line.split() and b'gpu-dcvs-hid-boost=1' in line.split(),
                 'wrong GPU input boost')
+        # The AppleAuthStore and AppSync runtime defaults live in the same built-in policy string.
+        suffix = b' appsync=1 ios-auth-compat=1 ios-store-compat=1 unixnu-fp-pager=1'
+        if line.endswith(suffix):
+            line = line[:-len(suffix)]
         return line.replace(value, key)
     require(policy(previous, previous_ms) == policy(current, 200), 'other built-in settings changed')
 
