@@ -351,6 +351,8 @@ def check_addon(root, system, addon):
             entries.get('bin/unixnu-anisetted', (None,))[0] == 0o755, 'missing AppleAuthStore runtime')
     require(b'AAAbsintheSapd' in entries['lib/libunixnu_apple_auth_store.dylib'][1],
             'AppleAuthStore lacks the sheng sapd Absinthe route')
+    require(b'store alignment mode=' in entries['lib/libunixnu_apple_auth_store.dylib'][1],
+            'AppleAuthStore lacks the sheng store GUID alignment')
     auth_exact = {'lib/libunixnu_apple_auth_store.dylib', 'bin/unixnu-anisetted'}
     if nacd:
         auth_exact |= {'bin/unixnu-nacd'}

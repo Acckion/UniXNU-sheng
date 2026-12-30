@@ -404,7 +404,7 @@ def build_apple_auth_store(device, work, pagesize, deps_cache):
 
     shutil.copytree(auth_dir, source, symlinks=True,
                     ignore=shutil.ignore_patterns(".git"))
-    for patch_name in ("sheng-native-ios.patch", "sheng-absinthe.patch"):
+    for patch_name in ("sheng-native-ios.patch", "sheng-store-guid-align.patch", "sheng-absinthe.patch"):
         patch = (device / "patches/apple-auth-store" / patch_name).resolve(strict=True)
         check(patch.is_file(), "missing sheng AppleAuthStore patch " + patch_name)
         run("git", "-C", source.resolve(), "apply", "--whitespace=nowarn", patch)
