@@ -51,7 +51,7 @@ class DisplayTrial(unittest.TestCase):
             {"product": self.product}, {"chosen": {"do-not-read": 1}}]}}))
 
     def test_explicit_profile(self):
-        self.assertEqual((m.NATIVE, m.BOOT), (90, 270))
+        self.assertEqual((m.NATIVE, m.BOOT), (270, 90))
         commands = "build-tag=dual-r25 vsync=120 vsync-fixed=0 dpu-vblank=1 dpu-scanout=2 dpu-layers=2".split()
         changed = r.select(commands, ui="mount")
         self.assertEqual(r.profile(changed), "dual-g25")
@@ -70,17 +70,37 @@ class DisplayTrial(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.select(keys, ui='textures', fixed=True)
 
-    def test_panel_and_legacy_coordinate_model(self):
-        # Older UI rotations 0, 90, 180, 270 are now 270, 0, 90, 180.
-        # The raw axis orientation never changes.
-        for old, new in ((0, 270), (90, 0), (180, 90), (270, 180)):
-            self.assertEqual((new + m.NATIVE) % 360, old)
-        self.assertEqual((m.NATIVE + m.BOOT) % 360, 0)
+    def test_manual_rotation_and_raw_coordinates(self):
+        # In the physical GOP, clockwise from the front camera, USB is
+        # at the right. The top of upright portrait must face away from it.
+        with patch.object(m, "FRAME_ASSET_SHA256", CHECK):
+            m.configure(self.initial, self.tree)
+        panel = self.initial["product"]["display0"]["u32"][m.ROTATION]
+        boot = self.initial["chosen"]["u32"][m.BOOT_KEY]
+        edges = ("camera", "usb", "opposite-camera", "opposite-usb")
+        for turn, top in ((0, "opposite-usb"), (180, "usb"),
+                          (90, "camera"), (270, "opposite-camera")):
+            self.assertEqual(edges[(panel + turn) % 360 // 90], top)
+        self.assertEqual((panel + boot) % 360, 0)
         for x in (0, 1, 500, 1524, 3046, 3047):
             for y in (0, 1, 601, 1016, 2030, 2031):
-                px, py = y, 3047 - x
+                px, py = 2031 - y, x
                 self.assertTrue(0 <= px < 2032 and 0 <= py < 3048)
-                self.assertEqual((3047 - py, px), (x, y))
+                self.assertEqual((py, 2031 - px), (x, y))
+
+    def test_historical_mount_is_separate(self):
+        prior = copy.deepcopy(self.after)
+        prior[m.PANEL][m.ROTATION] = words(90)
+        prior[m.CHOSEN][m.BOOT_KEY] = words(270)
+        with patch.object(m, "FRAME_ASSET_SHA256", CHECK):
+            m.configure(self.initial, self.tree, motion=False)
+            self.assertEqual(self.initial["product"]["display0"]["u32"][m.ROTATION], 90)
+            self.assertEqual(self.initial["chosen"]["u32"][m.BOOT_KEY], 270)
+            m.verify(self.before, prior, motion=False)
+            with self.assertRaises(ValueError):
+                m.verify(self.before, prior, motion=True)
+            with self.assertRaises(ValueError):
+                m.verify(self.before, self.after, motion=False)
 
     def test_stock_resources_only(self):
         with self.assertRaises(ValueError):

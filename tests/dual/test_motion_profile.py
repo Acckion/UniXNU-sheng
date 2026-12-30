@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Build and validate the single RF01 motion profile. No ROM or device."""
+import copy
 import hashlib
 from pathlib import Path
 import runpy
@@ -13,6 +14,8 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 m = runpy.run_path(str(SCRIPTS / 'pack-sheng-dual.py'))
+check_tree = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['check_r25t_tree']
+mount = m['mount']
 sensor = runpy.run_path(str(SCRIPTS / 'read-sheng-motion.py'))
 root, product = m['ROOT'], m['PRODUCT']
 value = bytes(range(20))
@@ -134,6 +137,8 @@ class MotionClass(unittest.TestCase):
         verify = m["check_integrated_payload"]
         self.assertFalse(verify(b"legacy", {}, "dual-r26"))
         with self.assertRaises(ValueError):
+            verify(b"sheng-motion-usb-down-v1\0", {}, "dual-r26")
+        with self.assertRaises(ValueError):
             verify(b"ShengAudioPolicy", {}, "dual-r26")
         with patch.dict(verify.__globals__, CLASS_HASH=digest):
             with self.assertRaises(ValueError):
@@ -142,15 +147,49 @@ class MotionClass(unittest.TestCase):
                 verify(b"ShengMotionDisplay", fake(), "rf01n-18")
             with patch.dict(verify.__globals__, verify_motion_kernel=lambda _: None,
                             verify_audio_kernel=lambda _, policy: self.assertTrue(policy)):
-                self.assertTrue(verify(b"ShengMotionDisplay", fake(), "dual-r26"))
+                tree = fake()
+                with self.assertRaises(ValueError):
+                    verify(b"ShengMotionDisplay", tree, "dual-r26")
+                tree[mount.PANEL] = {mount.ROTATION: struct.pack('<I', 270)}
+                tree[mount.CHOSEN] = {mount.BOOT_KEY: struct.pack('<I', 90)}
+                self.assertTrue(verify(b"ShengMotionDisplay", tree, "dual-r26"))
                 for tag in ("dual-c26", "dual-b26", "dual-r25", "dual-r26x"):
                     with self.assertRaises(ValueError):
-                        verify(b"ShengMotionDisplay", fake(), tag)
+                        verify(b"ShengMotionDisplay", tree, tag)
+                tree[mount.PANEL][mount.ROTATION] = struct.pack('<I', 90)
+                tree[mount.CHOSEN][mount.BOOT_KEY] = struct.pack('<I', 270)
+                with self.assertRaises(ValueError):
+                    verify(b"ShengMotionDisplay", tree, "dual-r26")
+
+    def test_only_the_validated_mount_can_differ_from_r25t(self):
+        old = fake()
+        del old[product]['product-id']
+        old[mount.PANEL] = {mount.ROTATION: struct.pack('<I', 90)}
+        old[mount.CHOSEN] = {mount.BOOT_KEY: struct.pack('<I', 270), 'random-seed': bytes(256)}
+        new = copy.deepcopy(old)
+        new[mount.CHOSEN]['random-seed'] = bytes(range(256))
+        check_tree(old, new, integrated=False)
+        new[product]['product-id'] = value
+        new[mount.PANEL][mount.ROTATION] = struct.pack('<I', 270)
+        new[mount.CHOSEN][mount.BOOT_KEY] = struct.pack('<I', 90)
+        with patch.dict(check_tree.__globals__['pack']['public_class'].__globals__, CLASS_HASH=digest):
+            check_tree(old, new, integrated=True)
+            for path, key, data in (
+                    (mount.PANEL, mount.ROTATION, struct.pack('<I', 90)),
+                    (mount.CHOSEN, mount.BOOT_KEY, struct.pack('<I', 270)),
+                    (mount.CHOSEN, mount.ROTATION, bytes(4)),
+                    (mount.CHOSEN, 'random-seed', bytes(256)),
+                    (mount.PANEL, 'display-scale', bytes(4)),
+                    (product, 'product-id', bytes(20))):
+                with self.subTest(key=key), patch.dict(new[path], {key: data}), self.assertRaises(ValueError):
+                    check_tree(old, new, integrated=True)
+            with patch.dict(old[mount.PANEL], new[mount.PANEL]), self.assertRaises(ValueError):
+                check_tree(old, new, integrated=True)
 
     def test_missing_and_retired_services(self):
         evidence = (b'<key>CAEnableMedina</key><false/>', b'RF01N display mobile', b'RF01N display root',
                     b'ShengMotionDisplay', b'ShengMotionDelivery', b'QcomQshSensorDevice',
-                    b'QcomQshCompassHidService',
+                    b'QcomQshCompassHidService', b'sheng-motion-usb-down-v1\0',
                     b'/private/var/mobile/Library/Preferences/com.apple.coreanimation.plist',
                     b'/private/var/root/Library/Preferences/com.apple.coreanimation.plist')
         kernel = b'\0'.join(evidence)

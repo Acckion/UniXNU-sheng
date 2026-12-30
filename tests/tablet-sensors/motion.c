@@ -316,7 +316,7 @@ int main(int argc, char **argv) {
     if (testAttach) {
         uint8_t input[10];
         assert(!DETAIL(PROBE) && GET(ACTIVE) == 1);
-        pose(g, 0, 0, SNO_PORTRAIT);
+        pose(0, g, 0, SNO_PORTRAIT);
         assert(sheng_motion_input_report(input) && input[0] == 1 && input[1] == 2);
         assert(!sheng_motion_input_report(NULL));
         const unsigned full = MS_DRIVER_BOUND | MS_DRIVER_ORIENTATION | MS_DRIVER_CLIENT |
@@ -337,16 +337,16 @@ int main(int argc, char **argv) {
         assert(DETAIL(EPOCH) == 2 && DETAIL(AUTO_REPLAYS) == 2 && count[6] == 5);
         now += 3100000; settle(); assert(!sheng_motion_input_report(input));
         sheng_motion_driver_state(full, 102); now += 400000; settle(); assert(count[6] == 5);
-        vector(0,g,0,0); settle(); assert(count[6] == 7 && DETAIL(AUTO_REPLAYS) == 3);
+        vector(0,0,g,0); settle(); assert(count[6] == 7 && DETAIL(AUTO_REPLAYS) == 3);
         sheng_motion_display(0); settle();
         assert(!sheng_motion_input_report(input) && GET(SCREEN) == 0);
         sheng_motion_display(1); settle();
         assert(!sheng_motion_input_report(input));
-        pose(g,0,0,SNO_PORTRAIT);
+        pose(0,g,0,SNO_PORTRAIT);
         assert(count[6] == 9 && resetReports == 4);
         /* A measured turn after the readiness deadline should not be doubled. */
         sheng_motion_driver_state(full, 103); now += 40000;
-        pose(0,g,0,SNO_LANDSCAPE_RIGHT);
+        pose(-g,0,0,SNO_LANDSCAPE_RIGHT);
         assert(count[6] == 10 && DETAIL(AUTO_REPLAYS) == 3);
         announce(0); settle();
         assert(!sheng_motion_input_report(input));
@@ -355,7 +355,7 @@ int main(int argc, char **argv) {
     }
     if (testRetry) {
         assert(published == 0x87 && GET(HID_ERRORS) == 1);
-        for (int i=0; i<9; ++i) { now += 40000; vector(0, g, 0, 0); settle(); }
+        for (int i=0; i<9; ++i) { now += 40000; vector(0, 0, g, 0); settle(); }
         assert(!count[SNS_HID_ORIENT] && GET(STATE) == SNO_PORTRAIT);
         now += 2000000; settle();
         assert(GET(HID_ERRORS) == 1 && published == 0xc7 && count[SNS_HID_ORIENT] == 2);
@@ -374,16 +374,16 @@ int main(int argc, char **argv) {
     }
     uint8_t lastOrientation[9];
     assert(!sheng_motion_last(lastOrientation));
-    // Measured edge order on sheng. A clockwise physical turn puts the
-    // front camera on the right. The remaining positions check both signs.
-    pose(g, 0, 0, SNO_PORTRAIT);
-    assert(abs((int32_t)load32(last[0]+5)+10000) <= 1);
-    pose(0, g, 0, SNO_LANDSCAPE_RIGHT);
-    assert(abs((int32_t)load32(last[0]+1)-10000) <= 1);
-    pose(-g, 0, 0, SNO_UPSIDE_DOWN);
-    assert(abs((int32_t)load32(last[0]+5)-10000) <= 1);
-    pose(0, -g, 0, SNO_LANDSCAPE_LEFT);
-    assert(abs((int32_t)load32(last[0]+1)+10000) <= 1);
+    // Measured SSC samples in clockwise order. Check the HID gravity
+    // vector independently so remapping just the enum cannot pass.
+    pose(g, 0, 0, SNO_LANDSCAPE_LEFT);     // Camera up, USB right.
+    assert(abs((int32_t)load32(last[0]+1)+10000) <= 1 && !load32(last[0]+5));
+    pose(0, g, 0, SNO_PORTRAIT);           // Camera right, USB down.
+    assert(!load32(last[0]+1) && abs((int32_t)load32(last[0]+5)+10000) <= 1);
+    pose(-g, 0, 0, SNO_LANDSCAPE_RIGHT);   // Camera down, USB left.
+    assert(abs((int32_t)load32(last[0]+1)-10000) <= 1 && !load32(last[0]+5));
+    pose(0, -g, 0, SNO_UPSIDE_DOWN);       // Camera left, USB up.
+    assert(!load32(last[0]+1) && abs((int32_t)load32(last[0]+5)-10000) <= 1);
     pose(0, 0, -g, SNO_FACE_DOWN);
     pose(0, 0, g, SNO_FACE_UP);
     for (int i=0; i<10; ++i) { now += 40000; vector(0, 0, 0, 0); settle(); }
@@ -396,7 +396,7 @@ int main(int argc, char **argv) {
     settle();
     assert(hz[1] == 100 && stream[1] && !stream[2]);
     vector(1, 1.25f, -0.5f, 0); settle();
-    assert((int32_t)load32(last[1]+1) == 5000 && (int32_t)load32(last[1]+5) == 12500);
+    assert((int32_t)load32(last[1]+1) == 12500 && (int32_t)load32(last[1]+5) == -5000);
     assert(!sheng_motion_request(1, 0));
     settle(); assert(!stream[1]);
     sheng_motion_fusion_request(8, 20000);
@@ -405,7 +405,7 @@ int main(int argc, char **argv) {
     assert(GET(ACTIVE) == 0x87 && stream[2] && stream[7] == SSC_MSG_ON_CHANGE_CONFIG);
     // Zero bias belongs to this synthetic field only. Before a calibrated
     // solution arrives, level is allowed but magnetic north is not.
-    now += 20000; vector(0, 0, 0, g); vector(1, 0, 0, 0); vector(2, 30, 0, -36); settle();
+    now += 20000; vector(0, 0, 0, g); vector(1, 0, 0, 0); vector(2, 0, 30, -36); settle();
     assert(GET(FUSION) && !GET(NORTH));
     assert(number(last[SNS_HID_DEVMOTION] + 0x44) == -1.0f);
     assert(!(last[SNS_HID_DEVMOTION][2] & 8) && !(last[SNS_HID_DEVMOTION][3] & 0x24));
@@ -417,7 +417,7 @@ int main(int argc, char **argv) {
     event(1 + PaganiSensorMagCal, SSC_MSG_CAL_EVENT, cal, spb_done(&o)); settle();
     assert(GET(CALIBRATION));
     for (int i=0; i<120; ++i) {
-        now += 20000; vector(0, 0, 0, g); vector(1, 0, 0, 0); vector(2, 30, 0, -36); settle();
+        now += 20000; vector(0, 0, 0, g); vector(1, 0, 0, 0); vector(2, 0, 30, -36); settle();
     }
     const uint8_t *fused = last[SNS_HID_DEVMOTION];
     float hdg = number(fused+0x44);
@@ -427,7 +427,7 @@ int main(int argc, char **argv) {
     assert((int32_t)load32(last[2]+5) == 300000);
     // A stopped gyro must not silently supply a stale quaternion.
     unsigned before = GET(FUSION);
-    now += 500000; vector(0, 0, 0, g); vector(2, 30, 0, -36); settle();
+    now += 500000; vector(0, 0, 0, g); vector(2, 0, 30, -36); settle();
     assert(GET(FUSION) == before && !GET(NORTH));
     // A wildly abnormal local field must not be forwarded as magnetic north.
     for (int i=0; i<12; ++i) {
@@ -442,7 +442,7 @@ int main(int argc, char **argv) {
     vector(0, g, 0, 0); settle(); assert(count[0] == saved);
     sheng_motion_display(1); settle();
     assert(!sheng_motion_last(lastOrientation) && GET(ACTIVE) == 0x87);
-    pose(g, 0, 0, SNO_PORTRAIT);
+    pose(0, g, 0, SNO_PORTRAIT);
     // Both screen edges can precede the next worker iteration. The old
     // sample and replay must not escape into the new screen session.
     saved = count[0]; before = count[SNS_HID_ORIENT];
@@ -451,7 +451,7 @@ int main(int argc, char **argv) {
     sheng_motion_display(1); sheng_motion_display(1); settle();
     assert(count[0] == saved && before == count[SNS_HID_ORIENT]);
     assert(!sheng_motion_last(lastOrientation) && !GET(STATE));
-    pose(g, 0, 0, SNO_PORTRAIT);
+    pose(0, g, 0, SNO_PORTRAIT);
     for (int i=0; i<20; i++) vector(0, g, 0, 0);
     assert(GET(DROPS) == 4);
     saved = count[0];

@@ -127,8 +127,12 @@ def select_motion_class(adt, stock):
     props.setdefault("bytes", {})["product-id"] = value.hex()
 
 
+MOTION_FRAME = b'sheng-motion-usb-down-v1\0'
+
+
 def verify_motion_kernel(kernel):
     """The integrated release uses only standard HID and the tablet display default."""
+    check(MOTION_FRAME in kernel, "rebuild the motion kernel for USB-down portrait")
     check(all(item in kernel for item in (
         b'<key>CAEnableMedina</key><false/>', b'RF01N display mobile', b'RF01N display root',
         b'ShengMotionDisplay', b'ShengMotionDelivery', b'QcomQshSensorDevice', b'QcomQshCompassHidService',
@@ -157,11 +161,12 @@ def verify_audio_kernel(kernel, *, policy=False):
 
 def check_integrated_payload(kernel, tree, tag):
     """Check actual payload bytes, including when building a menu from saved EFI."""
-    if not (b"ShengMotionDisplay" in kernel or b"ShengAudioPolicy" in kernel
+    if not (MOTION_FRAME in kernel or b"ShengMotionDisplay" in kernel or b"ShengAudioPolicy" in kernel
             or "product-id" in tree.get(PRODUCT, {})):
         return False
     check(tag == refresh.BALANCED, "motion and audio require the R26 balanced profile")
     public_class(tree)
+    mount.verify_angles(tree, motion=True)
     verify_motion_kernel(kernel)
     verify_audio_kernel(kernel, policy=True)
     return True
@@ -225,7 +230,7 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
         extra.add(refresh.DISPLAY)
     if mounted:
         check(apt and tablet_model == TABLET_MODEL, "unexpected display profile")
-        mount.verify(before, after)
+        mount.verify(before, after, motion=motion)
         extra.add(mount.PANEL)
     check(set(after) == set(before) | {audio} | extra, "board node set changed")
     check(after[audio] == {"name": b"audio\0", "acoustic-id": struct.pack("<I", 2029)},
@@ -396,10 +401,11 @@ def build(args):
     check(integrated == bool(args.stock_tree), "supply --stock-tree only for the integrated kernel")
     if integrated:
         check(tag == refresh.BALANCED, "the tablet profile requires --ui-review balanced")
+        verify_motion_kernel(kernel_bytes)
         select_motion_class(ctx.board["adt"], args.stock_tree)
     check((args.mount_tree is not None) == (tag in refresh.MOUNTED), "supply --mount-tree for the mounted display profiles")
     if tag in refresh.MOUNTED:
-        mount.configure(ctx.board["adt"], args.mount_tree)
+        mount.configure(ctx.board["adt"], args.mount_tree, motion=integrated)
     check({"build-tag=" + tag, "window-auto=0", "awdl=1", "als=1", "dp=1", "platform-sleep=1", "dpu-layers=2", "gpu-power=9", "gpu-dcvs=1",
            "gpu-owned-coherent=1", "dpu-scanout=2", "touch-hid=1", "buttons=1",
            "gpu-metal=1", "fb-gpu=1", "vsync=120", *log_options(args.boot_log, args.early_log)} <= set(expected),

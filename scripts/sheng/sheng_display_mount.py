@@ -20,11 +20,15 @@ CHROME = "chrome-identifier"
 FRAME = "framebuffer-identifier"
 CHROME_NAME = "com.apple.dt.devicekit.chrome.tablet5"
 FRAME_ASSET_SHA256 = "bb6a8e97dc4d033dc7de13420e15124cc3777669d6be85b03872057d6dc01469"
-# The USB-down portrait sample on this unit was UI 3 with a 90 degree
-# root rotation. Move that turn to the mount. Boot in UI 4 so the
-# resulting hardware orientation remains unchanged at startup.
-BOOT = 270
-NATIVE = 90
+# With the camera up, USB is on the right. Portrait places the top of
+# the UI on the opposite edge. Cancel the mount during the GOP handoff.
+NATIVE = 270
+BOOT = (-NATIVE) % 360
+
+
+def degrees(*, motion):
+    """Preserve the archived R25G/T and non-motion performance profiles."""
+    return (NATIVE, BOOT) if motion else (90, 270)
 
 
 def check(ok, reason):
@@ -53,8 +57,9 @@ def resources(path):
         raise ValueError("expected a decoded stock J820AP tree from 24A446") from None
 
 
-def configure(adt, path):
+def configure(adt, path, *, motion=True):
     """Add a product child plus the logical boot orientation before generation."""
+    native, boot = degrees(motion=motion)
     props = resources(path)
     chosen, product = adt["chosen"], adt["product"]
     check("display0" not in product, "existing built-in display")
@@ -63,20 +68,30 @@ def configure(adt, path):
     check(not any(isinstance(v, dict) and (ROTATION in v or "surface-type" in v)
                   for v in product.values()), "conflicting product rotation")
     product["display0"] = {
-        "u32": {"surface-type": 0, "display-scale": 2, ROTATION: NATIVE},
+        "u32": {"surface-type": 0, "display-scale": 2, ROTATION: native},
         "bytes": {CORNERS: pack("<4f", *([33.] * 4)).hex()},
         "string": props,
     }
-    chosen.setdefault("u32", {})[BOOT_KEY] = BOOT
+    chosen.setdefault("u32", {})[BOOT_KEY] = boot
 
 
-def verify(before, after):
+def verify_angles(tree, *, motion):
+    """Match both serialized words to the selected kernel, even on repack."""
+    native, boot = degrees(motion=motion)
+    chosen = tree.get(CHOSEN, {})
+    check(ROTATION not in chosen and chosen.get(BOOT_KEY) == pack("<I", boot) and
+          tree.get(PANEL, {}).get(ROTATION) == pack("<I", native),
+          "display mount and boot rotation do not match the kernel")
+    return native, boot
+
+
+def verify(before, after, *, motion=True):
     """Reject a changed GOP rotation, another display, or copied extra properties."""
     check(PANEL not in before and PANEL in after and CHOSEN in after,
           "conflicting or missing display description")
-    check(ROTATION not in before[CHOSEN] and ROTATION not in after[CHOSEN] and
-          BOOT_KEY not in before[CHOSEN] and after[CHOSEN].get(BOOT_KEY) == pack("<I", BOOT),
+    check(ROTATION not in before[CHOSEN] and BOOT_KEY not in before[CHOSEN],
           "unexpected chosen display rotation")
+    native, _ = verify_angles(after, motion=motion)
     check(after[PRODUCT].get(CORNERS) == pack("<II", 33, 1) and
           all(after[PRODUCT].get(k) == pack("<I", 100) for k in ("ui-background-quality", "ui-weather-quality")),
           "keep R16 panel properties")
@@ -88,7 +103,7 @@ def verify(before, after):
     check(type(fb) is bytes and fb.endswith(b"\0") and fb.isascii(), "missing display resource")
     verify_resources(CHROME_NAME, fb[:-1].decode("ascii"))
     check(panel == {"name": b"display0\0", "surface-type": bytes(4),
-                    "display-scale": pack("<I", 2), ROTATION: pack("<I", NATIVE),
+                    "display-scale": pack("<I", 2), ROTATION: pack("<I", native),
                     CORNERS: bytes.fromhex("00000442") * 4,
                     CHROME: CHROME_NAME.encode("ascii") + b"\0", FRAME: fb},
           "unexpected display properties")

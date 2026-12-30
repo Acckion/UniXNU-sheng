@@ -14,17 +14,18 @@ enum { PortBase = 0x4010, Slots = 16, MaxBytes = 1200 - QCOM_QRTR_HEADER };
 static const uint8_t connections[] = {
     SNS_CONN_LOOKUP, 1 + PaganiSensorAccel, 1 + PaganiSensorGyro, 1 + PaganiSensorMag, 1 + PaganiSensorMagCal
 };
+/* The packer pairs this object with the USB-down display mount. */
+__attribute__((used)) const char sheng_motion_frame_stamp[] = "sheng-motion-usb-down-v1";
 static const SnsConfig config = {
     .mode = 3, .orient = 1, .compass = 1, .compass_mode = SNS_COMPASS_MODE_FUSION,
-    /* SSC applies the individual chip mounts and delivers one common
-     * frame. On sheng the front-camera edge up yields -X gravity, and
-     * that same edge on the right yields -Y. Rotate to the framebuffer
-     * basis once, before raw delivery, attitude and magnetic calibration.
-     * R(x,y,z) = (-y,x,z) preserves handedness and the screen normal. */
+    /* SSC already accounts for the chip mounts. In the shared portrait
+     * frame gravity is -Y with USB down and -X with the camera above.
+     * Keep fusion, calibration and HID in that frame. The display mount
+     * alone accounts for the landscape framebuffer. */
     .axes = {
-        [PaganiSensorAccel] = {{1,0,2}, {1,0,0}},
-        [PaganiSensorGyro]  = {{1,0,2}, {1,0,0}},
-        [PaganiSensorMag]   = {{1,0,2}, {1,0,0}},
+        [PaganiSensorAccel] = {{0,1,2}, {0,0,0}},
+        [PaganiSensorGyro]  = {{0,1,2}, {0,0,0}},
+        [PaganiSensorMag]   = {{0,1,2}, {0,0,0}},
     },
     .type = {[PaganiSensorAccel] = "accel", [PaganiSensorGyro] = "gyro",
              [PaganiSensorMag] = "mag", [PaganiSensorMagCal] = "mag_cal"}

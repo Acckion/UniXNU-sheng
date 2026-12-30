@@ -30,6 +30,25 @@ from sheng_release.history import (
 )
 
 
+def check_r25t_tree(old, new, *, integrated):
+    """Validate both mounts before comparing the remaining R25T properties."""
+    from sheng import sheng_display_mount as mount
+
+    mount.verify_angles(old, motion=False)
+    mount.verify_angles(new, motion=integrated)
+    seed = 'random-seed'
+    a, b = pack['chosen'](old)[seed], pack['chosen'](new)[seed]
+    require(len(a) == len(b) == 256 and a != b, 'R26 invalid or reused seed')
+    expected = {p: dict(props) for p, props in old.items()}
+    expected[mount.CHOSEN][seed] = b
+    if integrated:
+        require(pack["PRODUCT"] in old and "product-id" not in old[pack["PRODUCT"]], 'unexpected baseline class')
+        expected[pack["PRODUCT"]]["product-id"] = pack["public_class"](new)
+        expected[mount.CHOSEN][mount.BOOT_KEY] = new[mount.CHOSEN][mount.BOOT_KEY]
+        expected[mount.PANEL][mount.ROTATION] = new[mount.PANEL][mount.ROTATION]
+    require(expected == new, 'R26 device tree drift')
+
+
 def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
     """Re-extract both images, anchoring the check at the per-unit R25T archive."""
     from sheng import sheng_display_mount as mount
@@ -53,21 +72,7 @@ def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
     for tree in (old, new):
         refresh.check_display({}, tree)
         pack['check_memory'](tree)
-        chosen = pack['chosen'](tree)
-        require(len(chosen['random-seed']) == 256 and mount.ROTATION not in chosen and
-                int.from_bytes(chosen[mount.BOOT_KEY], 'little') == mount.BOOT and
-                int.from_bytes(tree[mount.PANEL][mount.ROTATION], 'little') == mount.NATIVE,
-                'unexpected R26 mounted orientation')
-    if integrated:
-        require(pack["PRODUCT"] in old and "product-id" not in old[pack["PRODUCT"]], 'unexpected baseline class')
-        pack["public_class"](new)
-    def normalized(tree):
-        skip = {(("device-tree", "chosen"), "random-seed")}
-        if integrated:
-            skip.add((pack["PRODUCT"], "product-id"))
-        return {p: {k: v for k, v in obj.items() if (p, k) not in skip} for p, obj in tree.items()}
-    require(normalized(old) == normalized(new) and pack['chosen'](old)['random-seed'] !=
-            pack['chosen'](new)['random-seed'], 'R26 device tree drift or reused seed')
+    check_r25t_tree(old, new, integrated=integrated)
     def entry(name):
         data = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
         require(hashlib.sha256(data).hexdigest() == previous['firmware_files'][name], 'R25T entry mismatch')
@@ -101,7 +106,7 @@ def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
                 controls={'adaptive': tag != refresh.BASELINE, 'correct_uv': tag == refresh.BALANCED},
                 portrait_probe=portrait_probe,
                 **({"edge_probe": True} if edge_probe else {}),
-                display_degrees=[mount.NATIVE, mount.BOOT], supports_apt=True, vsync_hz=120,
+                display_degrees=list(mount.degrees(motion=integrated)), supports_apt=True, vsync_hz=120,
                 gpu_input_ms=200, common_tree_except_seed=not integrated, window_gib=10,
                 **({"verified_tablet_class": True} if integrated else {}),
                 performance='needs-device', portrait='needs-device', temperature='needs-device')
