@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """iPadOS 27 Data seed that skips Setup but still runs data migration (which installs the staged system apps), with the render
 server's framebuffer preferences of add-gpu-plugin-data.py --publish (no deep RGhA framebuffer, no compression).
-usage: make-nosetup-seed27.py BASE.dbr OUTPUT.dbr [--keep-migration]   (BASE: data-seed-215g-skip)
+usage: make-nosetup-seed27.py BASE.dbr OUTPUT.dbr [--keep-migration | --store-layout-only]
+--store-layout-only adds the fuxi container parents in a copy of a new
+installation template. It leaves preferences, setup and migration intact.
 --keep-migration keeps com.apple.migration (no first-boot data migration: on 27 it kept all cores busy for over 20 minutes, and 17's
 seed skipped it too while its staged apps still appeared)."""
-import plistlib, subprocess, sys, tempfile
+import argparse, plistlib, runpy, subprocess, sys, tempfile
 from pathlib import Path
 TREE = Path(__file__).resolve().parents[2] / 'UniXNU/out/sheng/tree'
 sys.path.insert(0, str(TREE / 'drivers/DarwinBoot/Test'))
 import packed_ramdisk
-keep = '--keep-migration' in sys.argv[1:]
-args = [a for a in sys.argv[1:] if a != '--keep-migration']
-base, output = Path(args[0]).resolve(), Path(args[1]).resolve()
-if output.exists():
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+parser.add_argument('base', type=Path)
+parser.add_argument('output', type=Path)
+opts = parser.add_mutually_exclusive_group()
+opts.add_argument('--keep-migration', action='store_true')
+opts.add_argument('--store-layout-only', action='store_true')
+args = parser.parse_args()
+base, output = args.base.resolve(strict=True), args.output.absolute()
+if not base.is_file() or output.exists() or output.is_symlink():
     sys.exit('Refuse to overwrite ' + str(output))
 logical, extents = packed_ramdisk.regions(base.read_bytes())
 with tempfile.TemporaryDirectory(prefix='seed27-') as td:
@@ -29,9 +36,16 @@ with tempfile.TemporaryDirectory(prefix='seed27-') as td:
         migration = mount / 'mobile/Library/Preferences/com.apple.migration.plist'
         if not migration.exists():
             sys.exit('no com.apple.migration.plist: wrong base seed?')
-        if not keep:
+        if not any(e.get('mount-point') == str(mount.resolve()) for e in attached['system-entities']):
+            sys.exit('seed mount mismatch')
+        if args.store_layout_only:
+            layout = runpy.run_path(str(Path(__file__).parent / 'fuxi/store_seed.py'))
+            for path in layout['prepare'](mount):
+                print('store parent', path)
+        elif not args.keep_migration:
             migration.unlink()
-        for home, name in [(h, n) for h in ('mobile', 'root') for n in ('backboardd.plist', '.GlobalPreferences.plist')]:
+        homes = () if args.store_layout_only else ('mobile', 'root')
+        for home, name in [(h, n) for h in homes for n in ('backboardd.plist', '.GlobalPreferences.plist')]:
             directory = mount / home / 'Library/Preferences'
             directory.mkdir(parents=True, exist_ok=True)
             file = directory / name

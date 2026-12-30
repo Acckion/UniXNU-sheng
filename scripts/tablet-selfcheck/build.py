@@ -52,11 +52,25 @@ def verify_image(path):
         off += length
     require(target and off == 32 + size and {b'__TEXT', b'__LINKEDIT'} <= segments, 'Missing image metadata')
     imports = set(subprocess.check_output(['xcrun', 'nm', '-u', str(path)], text=True).splitlines())
-    require({'_IOServiceGetMatchingService', '_statfs', '_sysctlbyname', '_read'} <= imports,
+    require({'_IOServiceGetMatchingService', '_statfs', '_sysctlbyname', '_read', '_access', '_lstat',
+             '_getuid', '_geteuid', '_getgid', '_getegid'} <= imports,
             'Missing read-only check imports')
     forbidden = {'_write', '_pwrite', '_fopen', '_creat', '_mkdir', '_system', '_posix_spawn', '_execve',
                  '_setuid', '_setgid', '_proc_listpids', '_getifaddrs', '_socket', '_connect'}
+    forbidden.update({'_mkdirat', '_rmdir', '_unlink', '_unlinkat', '_rename', '_renameat',
+                      '_openat', '_chmod', '_chown', '_fchmod', '_fchown', '_symlink', '_fprintf'})
     require(not imports.intersection(forbidden), 'Unexpected write, process or networking API')
+    require({'_OBJC_CLASS_$_ACAccountStore', '_dispatch_semaphore_wait'} <= imports and
+            b'accountTypeWithAccountTypeIdentifier:\0' in raw and
+            b'types-v1 round=' in raw, 'Missing account type lookup')
+    # No account enumeration, access prompt, sign-in, keychain or update.
+    for name in (b'accounts', b'accountsWithAccountType:', b'accountWithIdentifier:',
+                 b'requestAccessToAccountsWithType:options:completion:', b'saveAccount:withCompletionHandler:',
+                 b'removeAccount:withCompletionHandler:', b'renewCredentialsForAccount:completion:',
+                 b'credential', b'username', b'password'):
+        require(b'\0' + name + b'\0' not in raw, 'Unexpected account selector')
+    require(not any(s.startswith(('_SecItem', '_CFNetwork', '_OBJC_CLASS_$_NSURLSession')) for s in imports),
+            'Unexpected credential or network import')
 
 
 def run_replay():
@@ -87,7 +101,8 @@ def main():
     subprocess.run(compiler + ['clang', '-target', 'arm64e-apple-ios27.0', '-isysroot', sdk,
                                '-Os', '-std=gnu11', '-fobjc-arc', '-Wall', '-Wextra', '-Werror',
                                '-framework', 'Foundation', '-framework', 'IOKit', '-framework', 'CoreFoundation',
-                               '-framework', 'Metal', '-Wl,-segalign,0x4000', NAME + '.m', '-o', str(tool)],
+                               '-framework', 'Metal', '-framework', 'Accounts', '-Wl,-segalign,0x4000',
+                               NAME + '.m', '-o', str(tool)],
                    cwd=HERE, check=True)
     verify_image(tool)
     for item in (PLIST, 'LICENSE.txt'):

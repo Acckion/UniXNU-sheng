@@ -356,8 +356,9 @@ lba_bytes = 4096
 ["os_overrides"."ipados-27.0.1-24A446"."payload"."runtime"]
 tool = "device:scripts/build-sheng-runtime.py"
 appsync = false
-# Keep the system's own account and Store daemons. No companion credential service.
+# Preserve the OS account daemons. One isolated consumer queries native service availability.
 apple_auth_compat = false
+apple_auth_store = "sheng-native-v1"
 
 ["os_overrides"."ipados-27.0.1-24A446"."kernel"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/ipados27-dual/series"]

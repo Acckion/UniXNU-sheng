@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import tablet_wallpaper as wall
+import sheng_store
 
 HERE = Path(__file__).resolve().parent
 CHECK = "sheng-selfcheck"
@@ -30,6 +31,49 @@ def digest(path):
 def check(ok, why):
     if not ok:
         raise ValueError(why)
+
+
+def layout_version(image):
+    """Distinguish an archived probe from the six-parent check in new builds."""
+    check(b"layout-v1 visible=" in image, "missing original OS path probe")
+    tag = b"parents-v2 visible=" in image
+    fixed = b"/private/var/containers/Data/InternalDaemon\0" in image
+    check(tag == fixed, "incomplete parent directory probe")
+    return 2 if tag else 1
+
+
+def temp_observer(image):
+    """Keep the six-parent v2 mask stable. Verify the extra record independently."""
+    tag = b"temp-v1 mobile=" in image
+    markers = (b"/private/var/mobile/tmp\0", b"/private/var/tmp\0",
+               b"/private/var/containers/Temp\0", b"/private/var/containers/Data\0",
+               b"/private/var/mobile/Containers\0", b"/private/var/mobile/Library/Caches\0")
+    check(all((s in image) == tag for s in markers), "partial temporary directory observer")
+    if tag:
+        check(layout_version(image) == 2 and b"/private/var/mobile/Containers/Temp\0" in image
+              and b"/private/var/mobile/Containers/Data/InternalDaemon\0" in image,
+              "unexpected temporary directory topology")
+    return tag
+
+
+TYPE_PLUGINS = {
+    'AMSAccountAuthenticationPlugin': ('iTunesStore',),
+    'AppleIDAuthentication': ('AppleID', 'AppleAccount'),
+    'AppleIDSSOAuthenticationPlugin': ('AppleIDAuthentication',),
+    'CloudKitAuthenticationPlugin': ('CloudKit',),
+}
+
+
+def type_observer(image):
+    tag = b'types-v1 round=%u match=' in image
+    markers = [b'types-v1 skipped\0', b'types-v1 round=%u timeout\0',
+               b'accountTypeWithAccountTypeIdentifier:\0',
+               *[b'com.apple.account.' + name.encode('ascii') + b'\0'
+                 for kinds in TYPE_PLUGINS.values() for name in kinds]]
+    check(all((s in image) == tag for s in markers), 'partial type observer')
+    if tag:
+        check(temp_observer(image), 'type observer requires layout context')
+    return tag
 
 
 def sign_owner_program(path, identifier):
@@ -61,6 +105,7 @@ def display(root, endpoint, out):
 
 
 def validate(settings):
+    sheng_store.selected(settings)
     check(settings.get("target") == "ios27" and settings.get("build") == "24A446"
           and settings.get("page_size") == 16384 and settings.get("gpu_backend") == "native",
           "require 24A446, 16 KiB and NativeMetal")
@@ -84,8 +129,13 @@ def install(core, tree, settings, work, plugin, os_root=None):
     subprocess.run([sys.executable, "-B", HERE / "tablet-selfcheck/build.py", "--out", checkdir],
                    check=True)
     sign_owner_program(checkdir / CHECK, LABEL)
+    check(type_observer((checkdir / CHECK).read_bytes()), "old self-check in new build")
     report = dict(wallpapers={}, selfcheck_sha256=digest(checkdir / CHECK),
+                  service_layout=2, temp_observer=True, type_observer=True,
                   build=settings["build"], account_services="stock", installer="stock")
+    store_root = None
+    if sheng_store.selected(settings):
+        store_root, report["apple_auth_store"] = sheng_store.build_apple_auth_store(work)
     mounted, overlays = [], []
     extra = work / "extra"
     extra.mkdir()
@@ -127,7 +177,12 @@ def install(core, tree, settings, work, plugin, os_root=None):
     def merge_jobs(source, directory, destination, *args, **kwargs):
         check(not (directory / JOB).exists(), "duplicate self-check")
         shutil.copyfile(checkdir / JOB, directory / JOB)
-        original = merge(source, directory, destination, *args, **kwargs)
+        before = destination if store_root is None else work / "pre-store.plist"
+        original = merge(source, directory, before, *args, **kwargs)
+        if store_root is not None:
+            extra_jobs = sheng_store.owner_merge(before, store_root, destination)
+            original.update(output_sha256=extra_jobs["output_sha256"],
+                            added_jobs=original["added_jobs"] + extra_jobs["added_jobs"])
         report["jobs"] = original["added_jobs"]
         return original
 
@@ -155,6 +210,8 @@ def install(core, tree, settings, work, plugin, os_root=None):
                 check(not (parent / source).exists(), "file collision")
                 shutil.copyfile(checkdir / source, parent / source)
             (paths["wifi-bin"] / CHECK).chmod(0o755)
+            if store_root is not None:
+                sheng_store.copy_files(store_root, paths)
             args = (*args, "sheng-b1", display_dir, *overlays)
             report["staged"] = True
         return script(name, *args, **kwargs)
@@ -169,6 +226,8 @@ def sets_ready(paths):
 
 
 def receipt(report, output):
+    if "apple_auth_store" in report:
+        check(report["jobs"].count(sheng_store.CACHE_PATH) == 1, "missing Store job")
     check(report.get("staged") and len(report["wallpapers"]) == 4
           and "/System/Library/LaunchDaemons/" + JOB in report["jobs"],
           "partial tablet runtime")

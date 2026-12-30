@@ -11,6 +11,8 @@ import struct
 import subprocess
 import sys
 import sheng_data_volume
+import sheng_store
+from sheng_addon import read as read_addon
 import sheng_ui_policy
 import sheng_refresh as refresh
 import sheng_display_mount as mount
@@ -304,6 +306,22 @@ def log_options(enabled, early=False):
             "log-gpu=1", "storage-probe=1" if early else "log-audio=1"]
 
 
+def check_service_profile(records, addon, integrated):
+    """Require the RF02L owner-only runtime and paired self-check on RF kernels."""
+    service = records.get("apple_auth_store")
+    check((service is not None) == integrated, "unpaired R26E RF kernel and runtime")
+    counts = records["files"], records["verified_executables"], records["matching_owner_entries"]
+    check(counts == ((71, 10, 11) if integrated else (68, 8, 9)), "unexpected runtime inventory")
+    if integrated:
+        check(records.get("service_layout") == 2 and
+              all(records.get(k) is True for k in ("temp_observer", "type_observer", "edge_probe",
+                                                   "portrait_probe", "interaction_probe")),
+              "missing integrated self-check or R26E graphics")
+    entries = read_addon(addon)
+    check(len(entries) == counts[0], "runtime report count mismatch")
+    sheng_store.check_entries(entries, service)
+
+
 def build(args):
     sys.path.insert(0, str(args.unixnu / "scripts"))
     from unixnu import cli, payload, devicetree
@@ -314,8 +332,7 @@ def build(args):
     seed, trust, addon = (generated[k] for k in ("data_ramdisk", "trust_cache", "gpu_addon"))
     check(addon.parent == trust.parent == args.runtime and records["build"] == "24A446" and
           records["seed_bytes"] == 215 << 30 and records["exact_apple_modules"] == 3 and
-          records["verified_executables"] == 8 and records["matching_owner_entries"] == 9 and
-          records["files"] == 68 and records["firmware_files"] == 7 and
+          records["firmware_files"] == 7 and
           records["wallpaper_files"] == 42 and records["wallpaper_references"] == 612 and
           records["cache_entries"] == 384 and
           records["driver"] == "19d7e705ad716b3659908a7bc2eb7536de0b65e0", "unverified runtime")
@@ -379,6 +396,7 @@ def build(args):
     sheng_ui_policy.state_tag(kernel.read_bytes())  # no R23S/D forced cluster or bandwidth vote
     tag = refresh.profile(expected)
     integrated = b"ShengMotionDisplay" in kernel.read_bytes()
+    check_service_profile(records, addon.read_bytes(), integrated)
     check(integrated == bool(args.stock_tree), "supply --stock-tree only for the integrated kernel")
     if integrated:
         check(tag == refresh.BALANCED, "the tablet profile requires --ui-review balanced")

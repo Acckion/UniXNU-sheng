@@ -10,7 +10,7 @@ README.md	2707167a921ca64517f698ce8e4c526d94e19317	metadata	docs/fuxi-port.md
 board.toml	8f04b327e74dc99889f8d251295bdda93558f20c	tablet	board.toml
 configs/fuxi_defconfig	285afeb1acd02ac878b8dd0240bcc6f18dee7cac	tablet	board.toml
 drivers/Adreno740	f24b2ab38acba6ba0bfbde88f94f1d4bed8ffd31	later-pin	Adreno740@9bf9160945029173f2c64a688f8caed8d74927c5
-drivers/AppleAuthStore	6721554e9f47249c95f2895f1f7b8e636168aee5	stock-services	docs/apple-services.md
+drivers/AppleAuthStore	6721554e9f47249c95f2895f1f7b8e636168aee5	partial	docs/rf02l-store.md
 drivers/AppleKeyStoreState	2051df32d057e101848fee7ed94020df1ddce129	same-pin	AppleKeyStoreState@2051df32d057e101848fee7ed94020df1ddce129
 drivers/ArmCpu	3c8744fc103254033712706f8c45d31d4e386a72	same-pin	ArmCpu@3c8744fc103254033712706f8c45d31d4e386a72
 drivers/Ath12kWifi	aa9a1b024ffb5ca782fda6a4f43c23e32f5383af	same-pin	Ath12kWifi@aa9a1b024ffb5ca782fda6a4f43c23e32f5383af
@@ -26,7 +26,7 @@ drivers/QcomDwc3	7a21e1b48442ff8db3d055eef04764955649837f	same-pin	QcomDwc3@7a21
 drivers/QcomIris	3944d594347d39c4723e6fb41ac37018483e13e5	same-pin	QcomIris@3944d594347d39c4723e6fb41ac37018483e13e5
 drivers/QcomPmicFlash	f57003d75081c72d5af291984521f4717a27fb4a	unavailable	docs/fuxi-port.md
 drivers/QcomPmicHaptics	f215329ee66f7d9df9983adf8101a4b8335ae921	unavailable	docs/fuxi-port.md
-drivers/QcomQshSensors	6fd6328913a59247ad386d10496faa49011738b8	partial	package/ShengAls.c
+drivers/QcomQshSensors	6fd6328913a59247ad386d10496faa49011738b8	same-pin	QcomQshSensors@6fd6328913a59247ad386d10496faa49011738b8
 drivers/QcomSdx70Baseband	2aeb17b93d1c49c1b42f7a1ff962a55d457f639e	phone-only	dts/sheng.dts
 drivers/ShengHidInput	57ad33add7ec79c129c0c657307e009c2f09ff3a	same-pin	ShengHidInput@57ad33add7ec79c129c0c657307e009c2f09ff3a
 drivers/ShengUfs	d9cdb02ce0f9a601224612cbbc791dc71c101801	same-pin	ShengUfs@d9cdb02ce0f9a601224612cbbc791dc71c101801
@@ -270,7 +270,7 @@ scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/trusted-key.bin	07ce8a48051ad3
 scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/verification.json	8d3ff9ceb37f4e9d9bd1433d8b0d3e9542e71775	phone-only	board.toml
 scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json	8d68edf2c3238e6e3e7e6fc8b80b76f4727a2311	phone-only	board.toml
 scripts/pre-push-check.py	c713f28ee93280f74e5e115b484744925def8587	tablet	board.toml
-scripts/prepare-fuxi-data-seed.py	184256f185cfeaff4c453a71671258a9d2d4c67d	tablet	scripts/pack-sheng-dual.py
+scripts/prepare-fuxi-data-seed.py	184256f185cfeaff4c453a71671258a9d2d4c67d	partial	scripts/fuxi/store_seed.py
 scripts/prepare-fuxi-gmu-votes.py	4cc9a051bc3ab1bead78bf9f4741c2ce50936377	tablet	scripts/check-tablet-gpu.py
 scripts/prepare-fuxi-gmu.py	9ae30020d688b6f7434b35d418ee0d82f87171a3	tablet	scripts/check-tablet-gpu.py
 scripts/prepare-fuxi-gpu-smmu.py	4224fe434404085f66f07883b39b4655c8b5d21f	tablet	scripts/check-tablet-gpu.py

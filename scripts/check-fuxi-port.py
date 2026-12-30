@@ -23,15 +23,17 @@ XNU = 'patches/xnu-12377/'
 EXACT = set('ArmCpu AppleKeyStoreState NativeIOA2Audio Ath12kWifi QcaBluetooth QcomDwc3 '
             'QcomIris ShengHidInput ShengUfs'.split())
 LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': METAL}
+# RF01 links portable QSH clients from the device submodule through the
+# display/HID build. It must not also enable the phone's full DSP component.
+EMBEDDED = {'QcomQshSensors'}
 SUBSTITUTES = {
-    'AppleAuthStore': ('stock-services', 'docs/apple-services.md'),
+    'AppleAuthStore': ('partial', 'docs/rf02l-store.md'),
     'FuxiCamera': ('unavailable', 'package/CameraProbe.cpp'),
     'FuxiFtsTouch': ('tablet', 'drivers/ShengNovatekTouch'),
     'QcomCs35l41Audio': ('tablet', 'package/AudioProbe.cpp'),
     'QcomDsiDcsDisplay': ('tablet', 'package/LegacyDisplayProbe.cpp'),
     'QcomPmicFlash': ('unavailable', 'docs/fuxi-port.md'),
     'QcomPmicHaptics': ('unavailable', 'docs/fuxi-port.md'),
-    'QcomQshSensors': ('partial', 'package/ShengAls.c'),
     'QcomSdx70Baseband': ('phone-only', 'dts/sheng.dts'),
 }
 # The reference's 30 XNU diffs. Source equivalence and reverse-applicability
@@ -152,6 +154,8 @@ def target(path, sha):
     if path.startswith('scripts/'):
         if p.name == 'build-fuxi-runtime.py':
             return 'partial', 'scripts/fuxi/metal.py'
+        if p.name == 'prepare-fuxi-data-seed.py':
+            return 'partial', 'scripts/fuxi/store_seed.py'
         if 'v57' in path or 'camera' in path or '/policies/' in path:
             return 'phone-only', 'board.toml'
         if 'firmware' in path:
@@ -198,9 +202,11 @@ def main():
          'wrong device or OS')
     selected = {e['id'] for e in report['components']}
     used = EXACT | set(LATER) | {'ShengNovatekTouch', 'DarwinBoot', 'ArmDTPlatform'}
-    need(used <= selected and selected.isdisjoint(SUBSTITUTES), 'device selections differ')
+    need(used <= selected and selected.isdisjoint(set(SUBSTITUTES) | EMBEDDED), 'device selections differ')
     need('install' not in board['payload'] and not board['payload']['runtime']['appsync']
-         and not board['payload']['runtime']['apple_auth_compat'], 'unexpected install or account override')
+         and not board['payload']['runtime']['apple_auth_compat']
+         and board['payload']['runtime'].get('apple_auth_store') == 'sheng-native-v1',
+         'unexpected install or account override')
     order = [Path(p).name for p in report['patch_order']]
     rules = [Path(s).name for s in (HERE/DUAL/'series').read_text().splitlines()
              if s.strip() and not s.startswith('#')]
@@ -216,7 +222,15 @@ def main():
         if kind == 'commit':
             name = Path(src).name
             drivers.add(name)
-            if name in SUBSTITUTES:
+            if name in EMBEDDED:
+                where = HERE / src
+                need(device_pins.get(src) == sha and (where / 'SensorsSsc.c').is_file(),
+                     'wrong embedded client ' + name)
+                need(git(where, 'rev-parse', 'HEAD') == sha and not
+                     git(where, 'status', '--porcelain', '--untracked-files=no'),
+                     'modified embedded client ' + name)
+                how, dst = 'same-pin', name + '@' + sha
+            elif name in SUBSTITUTES:
                 how, dst = SUBSTITUTES[name]
             else:
                 item = modules[name]
@@ -255,7 +269,7 @@ def main():
             need((HERE/dst).exists(), 'missing local anchor ' + dst)
         totals[how] += 1
         rows.append('\t'.join([src, sha, how, dst]))
-    need(drivers == EXACT | LATER.keys() | SUBSTITUTES.keys() and patches == PATCH.keys()
+    need(drivers == EXACT | LATER.keys() | SUBSTITUTES.keys() | EMBEDDED and patches == PATCH.keys()
          and len(rows) == 291, 'review scope changed')
     expected = 'source\tgit_object\tresolution\tlocal_reference\n' + '\n'.join(rows) + '\n'
     if opts.write:

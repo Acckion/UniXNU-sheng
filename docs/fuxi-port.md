@@ -1,5 +1,9 @@
 # Xiaomi 13 to Xiaomi Pad 6S Pro 12.4
 
+The original all-device index below remains tied to its original revision.
+[RF02L](rf02l-store.md) separately compares the later 46ca35c phone tree
+with the 24A446 tablet release. Both phone revisions pin AppleAuthStore 6721554.
+
 This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing separate darwin partition.
 
 The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the separate account, catalogue, synchronization and push acceptance gates.
@@ -32,10 +36,10 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 | NativeMetal | Core at 6e484f52, isolated runtime at 19d7e705 | [GPU policy](tablet-gpu.md) and [texture and compiler checks](tablet-graphics.md). No measured FPS, temperature or battery gain on R1. |
 | FuxiFtsTouch, QcomDsiDcsDisplay | ShengNovatekTouch and the sheng dual DSI path | K2 short taps and B1 fade restore retained. The tablet has a keyboard cover and two backlight channels. Do not use the phone canvas, touch map or OLED voltage commands. |
 | QcomCs35l41Audio | Tablet AudioReach path, audio=4 | Board-specific speaker and microphone routing. Host tests cover DMA timing and control. Verify speaker output, microphone permission and Bluetooth audio separately. |
-| QcomQshSensors | Tablet QRTR and light sensor observer | Optional diagnostics only. No compass, rotation, automatic brightness or raise-to-wake claim. |
+| QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [System account and media services](apple-services.md) | Fuxi pins 6721554e. R1 does not package the companion authorization stack, its credential transport or a second account agent. |
+| AppleAuthStore | [RF02L native subset](rf02l-store.md) | The owner program links the new library. Stock account services remain responsible for authentication. The metadata client is a separate build. |
 
 ## Kernel, clocks and memory
 
@@ -85,7 +89,9 @@ path. Inspect the [power trace](tablet-input.md#r9-power-activity) separately.
 
 ## Sensors, wake and display
 
-The QSH observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.
+RF01 builds the shared sensor clients into the HID path and uses the existing tablet QRTR, sensor registry and DSP. The separate phone transport stays off. The [test matrix](rf01-motion.md#device-acceptance) distinguishes sensor discovery, iPadOS delivery and app readings. This integration keeps driver brightness control off.
+
+The read-only light observer is off by default. A diagnostic profile can set `qsh-ro=1` with `als` absent or zero. It waits for the existing DSP to advertise service 400, then requests ambient_light through QRTR using APSS and NO_WAKEUP. It does not start the DSP, TFTP or FastRPC, register a phone HID service, inject events or write the backlight. A subscription request alone is inconclusive. Confirm state 6 and a rising sample count under changed light. Host tests check target guards, lookup, loss and reconnection. No released gesture or sensor behavior depends on this observer.
 
 The [K2 power key](tablet-input.md) and paired B1 control must survive repeated 6-second sleep intervals. Check brightness before and after wake. Keep power-key handling distinct from the optional phone passcode and gesture controls. The physical-key replay covers holds, combinations and randomized press/release races. The foreground switcher and Stage Manager remain independent device checks.
 

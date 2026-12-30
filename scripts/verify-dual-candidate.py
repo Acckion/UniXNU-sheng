@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 import sheng_data_volume
+import sheng_store
 import sheng_refresh as refresh
 import sheng_ui_policy as ui
 import tempfile
@@ -243,13 +244,25 @@ def compare_graphics(before, after, previous, target):
                       payload.KERNEL + '.trustcache'}, 'unexpected graphics file changes')
 
 
-def compare_metal(left, right):
+def compare_metal(left, right, *, service=None):
     """Identify the changed binary and require the same shader pack, ABI and non-GPU bytes."""
     base = 'addons/NativeAdrenoMetal.bundle/'
     manifest = base + 'gpu-build.json'
     program = base + 'NativeAdrenoMetal'
     changed = {program, manifest, base + '_CodeSignature/CodeResources'}
-    require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
+    extra = set()
+    if service is not None:
+        extra = set(sheng_store.FILES)
+        sheng_store.check_entries(right, service)
+        require(extra.isdisjoint(left), 'RF service already in graphics reference')
+        changed.update(('wifi-bin/sheng-selfcheck', 'xpc/launchd.plist', 'xpc/launchd.plist.sig'))
+        cache = 'xpc/launchd.plist'
+        prior = plistlib.loads(left[cache][1])
+        jobs = prior['LaunchDaemons']
+        require(sheng_store.CACHE_PATH not in jobs and
+                plistlib.loads(right[cache][1]) == dict(prior, LaunchDaemons={
+                    **jobs, sheng_store.CACHE_PATH: sheng_store.CONFIG}), 'RF launch jobs drift')
+    require(len(left) == 68 and left.keys() | extra == right.keys(), 'Metal runtime inventory')
     require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
     require({k for k in left if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
     before, after = (json.loads(entries[manifest][1]) for entries in (left, right))
@@ -260,7 +273,7 @@ def compare_metal(left, right):
         value = info[key]
         require(isinstance(value, str) and len(value) == 64 and
                 all(c in '0123456789abcdef' for c in value), 'invalid Metal digest')
-    return dict(runtime_changed=sorted(changed), unchanged_files=len(left)-len(changed),
+    return dict(runtime_changed=sorted(changed | extra), unchanged_files=len(left)-len(changed),
                 plugin_sha256=hashlib.sha256(right[program][1]).hexdigest(), shader_pack_equal=True)
 
 
@@ -458,7 +471,7 @@ def compare_interaction(before, after):
             'unexpected R26 EFI changes')
 
 
-def verify_r25t(a, meta, work, new, actual, receipt):
+def verify_r25t(a, meta, work, new, actual, receipt, *, service=None):
     """Re-extract both images, anchoring the check at the per-unit R25T archive."""
     import sheng_display_mount as mount
 
@@ -486,9 +499,15 @@ def verify_r25t(a, meta, work, new, actual, receipt):
                 int.from_bytes(chosen[mount.BOOT_KEY], 'little') == mount.BOOT and
                 int.from_bytes(tree[mount.PANEL][mount.ROTATION], 'little') == mount.NATIVE,
                 'unexpected R26 mounted orientation')
+    integrated = service is not None
+    if integrated:
+        require(pack["PRODUCT"] in old and "product-id" not in old[pack["PRODUCT"]], 'unexpected baseline class')
+        pack["public_class"](new)
     def normalized(tree):
-        return {p: {k: v for k, v in obj.items() if p != ('device-tree', 'chosen') or k != 'random-seed'}
-                for p, obj in tree.items()}
+        skip = {(("device-tree", "chosen"), "random-seed")}
+        if integrated:
+            skip.add((pack["PRODUCT"], "product-id"))
+        return {p: {k: v for k, v in obj.items() if (p, k) not in skip} for p, obj in tree.items()}
     require(normalized(old) == normalized(new) and pack['chosen'](old)['random-seed'] !=
             pack['chosen'](new)['random-seed'], 'R26 device tree drift or reused seed')
     def entry(name):
@@ -497,7 +516,7 @@ def verify_r25t(a, meta, work, new, actual, receipt):
         return data
     addon = payload.KERNEL + '.gpuaddon'
     before, after = read_addon(entry(addon)), read_addon(actual[addon])
-    metal = compare_metal(before, after)
+    metal = compare_metal(before, after, service=service)
     path = 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal'
     left, right = before[path][1], after[path][1]
     require(hashlib.sha256(left).hexdigest() == prior['reference_r24']['plugin_sha256'], 'R25T Metal')
@@ -525,7 +544,8 @@ def verify_r25t(a, meta, work, new, actual, receipt):
                 portrait_probe=portrait_probe,
                 **({"edge_probe": True} if edge_probe else {}),
                 display_degrees=[mount.NATIVE, mount.BOOT], supports_apt=True, vsync_hz=120,
-                gpu_input_ms=200, common_tree_except_seed=True, window_gib=10,
+                gpu_input_ms=200, common_tree_except_seed=not integrated, window_gib=10,
+                **({"verified_tablet_class": True} if integrated else {}),
                 performance='needs-device', portrait='needs-device', temperature='needs-device')
 
 
@@ -1013,6 +1033,8 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R7 against the installed two-layer R6')
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--store-stage', type=lambda v: Path(v).resolve(strict=True),
+                   help='independent RF02L build to compare with the embedded runtime')
     trials = p.add_mutually_exclusive_group()
     trials.add_argument('--policy-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
                         type=lambda v: Path(v).resolve(strict=True),
@@ -1154,7 +1176,15 @@ def main():
         old = pack['read_adt']((a.previous / 'kernel.macho.adt').read_bytes())
         new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
         require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
+        service = sheng_store.describe(a.store_stage) if a.store_stage else None
+        integrated = 'motion_class_sha256' in meta
+        require(integrated == (service is not None), 'paired motion class and Store build required')
+        if integrated:
+            require(a.reference_r25t and meta['motion_class_sha256'] == pack['CLASS_HASH'] and
+                    pack['check_integrated_payload'](actual[payload.KERNEL], new,
+                        refresh.profile(meta['kernel_args'].split())), 'invalid integrated payload')
         comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=16, memory=True,
+                                     motion=integrated,
                                      apt=bool(a.reference_r24 or a.reference_r25t),
                                      mounted=bool(a.reference_r24 or a.reference_r25t) and
                                      refresh.profile(meta['kernel_args'].split()) in refresh.MOUNTED)
@@ -1188,7 +1218,7 @@ def main():
             require({'_sheng_interaction_stamp', '_sheng_gpu_level_resyncs', '_sheng_ui_policy_read',
                      '_sheng_ui_policy_stamp'} <= names, 'missing R26 scheduling telemetry')
             with tempfile.TemporaryDirectory(dir=w) as ref:
-                control25 = verify_r25t(a, meta, Path(ref) / 'control25', new, actual, receipt)
+                control25 = verify_r25t(a, meta, Path(ref) / 'control25', new, actual, receipt, service=service)
         else:
             r23_meta, r23_tree, files23 = meta, new, actual
             if a.policy_trial:
@@ -1302,20 +1332,26 @@ def main():
                     'R26D evidence differs between runtime and payload')
             require(bool(runtime.get('edge_probe')) == bool(control25.get('edge_probe')),
                     'R26E evidence differs between runtime and payload')
+        require(runtime.get('apple_auth_store') == service, 'independent Store stage mismatch')
+        if integrated:
+            pack['check_service_profile'](runtime, actual[payload.KERNEL + '.gpuaddon'], True)
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
                 and (runtime['files'], runtime['firmware_files'], runtime['cache_entries'],
-                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (68, 7, 384, 42, 612),
+                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (71 if integrated else 68, 7, 384, 42, 612),
                 'wrong runtime revision or incomplete archive')
         saved = w / 'services.json'
         subprocess.run([sys.executable, '-B', HERE / 'check-apple-services.py',
                         '--os-root', a.os_root, '--payload-report', a.report,
                         '--kernel', unpacked / payload.KERNEL, '--addon', unpacked / (payload.KERNEL + '.gpuaddon'),
+                        *(['--store-stage', a.store_stage] if integrated else []),
                         '--out', saved], check=True)
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
-        require(len(indexed) == 72 and len(services['checked']['nearby']) == 8 and services['final_jobs'] == 717
+        require(len(indexed) == 75 and len(services['checked']['nearby']) == 8
+                and services['final_jobs'] == (718 if integrated else 717)
+                and services.get('apple_auth_store') == service
                 and len(services['checked']['tablet_ui']) == 14 and len(services['preference_panes']) == 8
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')
