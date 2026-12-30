@@ -2,6 +2,23 @@
 
 [English](README.md)
 
+`ipados27-dual` 配置适用于已有独立 `darwin` 分区的小米平板 6S Pro 12.4。B 槽无背景菜单倒计时 5 秒后自动进入 iPadOS 27.0.1。要进 HyperOS，请在倒计时内按音量加选中 **Android**，再短按电源键确认。[R3 系列旧构建](docs/r3-handoff.md)的数据卷绑定错误，请勿安装。
+
+- [目录与开发入口](docs/project-layout.md)列出各模块、补丁顺序和离线检查。运行 `python3 -B scripts/check-tablet-suite.py --list` 可以查看测试列表。
+- [图形配置](patches/tablet-gpu/series.toml)按功能分六级。R26E 全部图形功能选择 `SHENG_GRAPHICS_PROFILE=transitions`，已有连续版本开关仍可用。
+- [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
+- [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
+- [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
+- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
+
+**保护双系统分区。** 使用上面的双系统构建流程。不要执行上游 macOS 的单系统安装或格式化命令，也不要向 Android 的 `userdata` 写入 iPadOS。
+
+## 版本记录
+
+[R26E 竖屏转场](docs/r26e-transitions.md) · [R26D 竖屏合成](docs/r26d-portrait.md) · [R26 交互](docs/r26-interaction.md) · [R25 合成](docs/r25-compositor.md) · [R24](docs/r24-device.md) · [R23](docs/r23-device.md) · [R22](docs/r22-on-device.md) · [R21](docs/r21-query.md) · [R20](docs/r20-performance.md)
+
+<details>
+<summary>R5 至 R19 版本记录</summary>
 
 **R19** 是 16 GiB 机型的[图形优化与监控候选版](docs/r19-monitoring.md)。补全内屏直出查询，复用图层资源分配方案，减少显存描述表和 Metal 资源回收时的临时分配。保留 10 GiB 内核窗口。已完成离线构建，启动、锁屏稳定性和实际帧时间待测。
 
@@ -31,14 +48,10 @@
 
 [R5 对照构建](docs/r1-build.md#compare-with-installed-r4)保留 R4 的运行文件、信任缓存、根策略和 Data 种子。编译和封包必须使用同一份本机种子。最终菜单中的 197 个虚函数槽位和 46 个音频调用已核验，实机 B 槽 192 MiB 完整读回一致。R5 已到锁屏且能触控。声音、USB 和熄屏唤醒需要分别验收。
 
-本分支 `ipados27-dual` 适用于已有独立 `darwin` 分区的小米平板 6S Pro 12.4。B 槽无背景菜单倒计时 5 秒后自动进入 iPadOS 27.0.1。要进 HyperOS，请在倒计时内按音量加选中 **Android**，再短按电源键确认。[R3 系列旧构建](docs/r3-handoff.md)的数据卷绑定错误，请勿安装。
+</details>
 
-- [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
-- [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
-- [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
-- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
-
-**本分支只使用上面的双系统构建流程。** 下方保留上游 macOS 说明供对照。不要对该双系统布局执行下方单系统安装或格式化操作，也不要向 Android 的 userdata 写入 iPadOS。
+<details>
+<summary>上游 macOS 27.3 单系统资料，仅供对照</summary>
 
 ## 上游 macOS 资料
 
@@ -117,6 +130,8 @@ fastboot boot boot-8gb.img
 # 或刷入当前槽位 (boot_a / boot_b)
 fastboot flash boot_a boot-8gb.img
 ```
+
+</details>
 
 ## 开发记录与许可证
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Userspace root CLI for Xiaomi Pad 6S Pro (sheng, SM8550) FPC1020 QSEE fpcsheng TA via org.unixnu.fingerprint.
  * Build on macOS (host or target):
- *   clang -Wall -Wextra -Werror -O2 -Ipackage scripts/sheng-fp-cli.c -o /tmp/sheng-fp-cli
+ *   clang -Wall -Wextra -Werror -O2 -Ipackage scripts/lab/sheng-fp-cli.c -o "$OUT/sheng-fp-cli"
  * Run as root on the tablet:
  *   sudo ./sheng-fp-cli status
  *   sudo ./sheng-fp-cli version

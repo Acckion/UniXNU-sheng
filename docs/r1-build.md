@@ -2,6 +2,8 @@
 
 The branch is for an existing Wi-Fi Xiaomi Pad 6S Pro 12.4 with 16 GiB RAM, 1 TB UFS, a matching HyperOS 4.0.4.0.XNXCNXM boot image and a separate 256 GiB darwin partition. The reference uses logical blocks 190636800 through 257745663 at 4096 bytes each. The legacy configuration key `userdata` supplies sizing to the core. Android userdata is **never** the iPadOS root or a destination for this branch. Stop if the device or layout differs. This is not a first-install procedure.
 
+See [project layout and host checks](project-layout.md) for the current script locations and the six graphics profiles. For the R26E graphics selection, export `SHENG_GRAPHICS_PROFILE=transitions` before running the kernel, runtime and packaging steps. Keep version-specific commands below with their matching source revisions.
+
 ## Inputs
 
 Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, arm64 cross tools, Python 3.12 or newer, Pillow, lz4, Git, mtools, dtc, CMake, Ninja, a compatible Rust toolchain and the [UniXNU prerequisites](https://unixnu.com/building). Set the following to absolute paths. Keep the output, build caches, local system volumes and all owner-specific files outside the Git checkout. Use a fresh output directory for every run. No step here flashes a device.
