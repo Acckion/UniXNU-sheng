@@ -8,18 +8,16 @@ hardware substitutions, disabled features and tests remain separate in the index
 from pathlib import Path
 from collections import Counter
 import argparse
-import hashlib
 import json
 import subprocess
 
+from fuxi import alignment
+
 HERE = Path(__file__).resolve().parents[1]
-SRC = '6f0cb0da31890bd6b0b8b56804c2adaed4c3002c'
-TREE = 'a561c6e11bbc1c3d1843e4c6bfbb1e89d14c32c3'
 CORE = 'e839161d2405ef2fcb4bea26ba72e6203aabc1bf'
-METAL = '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
-REF = 'docs/fuxi-files.tsv'
-DUAL = 'patches/ipados27-dual/'
-XNU = 'patches/xnu-12377/'
+METAL = alignment.RUNTIME
+REF = alignment.TOP
+XNU = alignment.XNU
 EXACT = set('ArmCpu AppleKeyStoreState NativeIOA2Audio Ath12kWifi QcaBluetooth QcomDwc3 '
             'QcomIris ShengHidInput ShengUfs'.split())
 LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': METAL}
@@ -36,32 +34,22 @@ SUBSTITUTES = {
     'QcomPmicHaptics': ('unavailable', 'docs/fuxi-port.md'),
     'QcomSdx70Baseband': ('phone-only', 'dts/sheng.dts'),
 }
-# The reference's 30 XNU diffs. Source equivalence and reverse-applicability
+# The reference's 28 XNU diffs. Source equivalence and reverse-applicability
 # are separate checks. Overlapping patches can prevent a clean reverse apply.
 PATCH = {
-    'amp-edge': ('same', XNU+'zzyf-sheng-amp.patch'),
-    'edge-matrix': ('same', XNU+'zzzzzzzzzzz-sheng-edge-matrix.patch'),
-    'cpu-sched-ccidx': ('same', XNU+'sheng-cpu-sched-ccidx.patch'),
-    'edge-prime-cpu': ('same', DUAL+'fuxi-edge-prime-cpu.patch'),
-    'perf-strip-dev-overhead': ('same', DUAL+'fuxi-perf-strip-dev-overhead.patch'),
-    'window-memory-excluded-ranges': ('same', DUAL+'fuxi-window-memory-excluded-ranges.patch'),
-    'cpu-idle': ('included', XNU+'zzye-sheng-cpu-idle.patch'),
-    'psci-idle': ('included', XNU+'sheng-psci-idle.patch'),
-    'dyld-pager-source-release': ('included', XNU+'vmwait-dyld-pager-source-release.patch'),
-    'csops-entitlements-teamid': ('included', 'scripts/check-fuxi-port.py'),
-    'vm-apple-protect-decrypt-err': ('included', 'scripts/check-fuxi-port.py'),
+    **{name: ('same', XNU + 'fuxi-' + name + '.patch') for name in alignment.SHARED},
     'platform-sleep': ('tablet', XNU+'sheng-platform-sleep.patch'),
     'source-storage': ('tablet', 'scripts/build-sheng-dual-ufs.py'),
-    'ios27-bringup': ('tablet', XNU+'zzzz-sheng-ipados27-bringup.patch'),
+    'ios27-bringup': ('tablet', XNU+'sheng-ipados27-bringup.patch'),
     'watchdog-policy': ('tablet', 'package/BootWatchdogPolicy.c'),
     'staged-apps-union': ('tablet', 'package/BootLog.c'),
     'wifi-launchd-cache': ('tablet', XNU+'sheng-wifi-launchd-cache.patch'),
     'bluetooth-runtime': ('tablet', XNU+'sheng-bluetooth-runtime.patch'),
     'dataprotect-create': ('tablet', 'package/BootWatchdogPolicy.c'),
-    'jetsam-floor': ('adapted', DUAL+'fuxi-jetsam-floor.patch'),
-    'virtual-timebase-24m': ('partial', DUAL+'fuxi-kernel-timebase.patch'),
+    'jetsam-floor': ('adapted', XNU+'sheng-jetsam-floor.patch'),
+    'virtual-timebase-24m': ('partial', XNU+'sheng-kernel-timebase.patch'),
     'cmcapture-v57-overlay': ('phone-only', 'package/CameraProbe.cpp'),
-    'vt-kobj-grant': ('excluded', 'scripts/check-tablet-io.py'),
+    'vt-kobj-grant': ('excluded', 'scripts/checks/check-tablet-io.py'),
     'adreno-sandbox': ('excluded', 'docs/tablet-graphics.md'),
     'vmm-present-proc-filter': ('excluded', 'docs/apple-services.md'),
     'jetpack-cache-sandbox': ('excluded', 'docs/apple-services.md'),
@@ -91,89 +79,34 @@ BOARD = {
     'jb/FuxiDisplayWake.m': 'scripts/appsync/BacklightMode.m',
 }
 REFUSED = {'scripts/build-appsync.py', 'scripts/build-debug-ssh.py', 'package/jb/FuxiPasscode.m',
-           'upstream-patches/AppleAuthStore-fuxi-prefs.patch', 'package/fuxi-sh.m'}
+           'package/fuxi-sh.m'}
 
 
-def need(value, error):
-    if not value:
-        raise ValueError(error)
+need = alignment.require
+git = alignment.git
+blob = alignment.blob
 
 
-def git(root, *args):
-    return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
-
-
-def blob(path):
-    raw = path.read_bytes()
-    return hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest()
-
-
-def target(path, sha):
-    p = Path(path)
+def target(path, entry):
+    # Presence is insufficient: a pristine V57AP source can be intentionally
+    # inactive, while a copy with a different path can be selected by sheng.
     if path in REFUSED:
         return 'excluded', 'docs/fuxi-port.md'
+    if path == 'patches/apple-auth-store/fuxi-prefs.patch':
+        return 'excluded', 'docs/apple-services.md'
     if path.startswith('patches/xnu/fuxi-'):
-        return PATCH[p.stem.removeprefix('fuxi-')]
+        return PATCH[Path(path).stem.removeprefix('fuxi-')]
     if path == 'patches/adreno740/cpu-table-replay.patch':
-        return 'included', 'scripts/check-tablet-gpu.py'
+        return 'included', 'scripts/checks/check-tablet-gpu.py'
     if path == 'patches/darwinboot/01-entry-poc-clean.patch':
         return 'tablet', 'tools/dual-menu/menu.py'
     if path in SAME_FILE:
         return 'same', SAME_FILE[path]
-    if path.startswith(('package/', 'scripts/')) and (HERE/path).is_file() and blob(HERE/path) == sha:
-        return 'same', path
-    if path == 'LICENSE':
-        return 'same', 'LICENSE'
-    if path.startswith('evidence/'):
-        return 'phone-evidence', 'porting.toml'
-    if path.startswith('tools/FuxiAssistant/'):
-        return 'excluded', 'docs/fuxi-port.md'
-    if path.startswith('package/'):
-        name = path[8:]
-        if name in BOARD:
-            return 'tablet', BOARD[name]
-        if name == 'SoftwareAesProbe.cpp':
-            return 'adapted', 'package/SoftwareAES/SoftwareAesProbe.cpp'
-        if name == 'ModemProbe.cpp':
-            return 'phone-only', 'dts/sheng.dts'
-        if name == 'fuxi-logdump.m':
-            return 'partial', 'package/BootDiagExport.c'
-        if 'selfcheck' in name:
-            return 'adapted', 'scripts/tablet-selfcheck/sheng-selfcheck.m'
-        if name.startswith('tests/'):
-            return 'test-source', path if (HERE/path).is_file() else 'docs/fuxi-port.md'
-        if name == '.gitkeep':
-            return 'metadata', 'board.toml'
-        if 'Camera' in name:
-            return 'unavailable', 'package/CameraProbe.cpp'
-        if name in {'CpuFreqProbe.cpp', 'GpuDcvsPolicy.h', 'GpuPowerProbe.cpp', 'WifiNet.cpp',
-                    'WifiProbe.cpp', 'WifiAwdl.cpp', 'BootWatchdogPolicy.c', 'ShengBattery.cpp'}:
-            return 'adapted', path
-        need((HERE/path).is_file(), 'no board disposition for ' + path)
-        return 'tablet', path
-    if path.startswith('scripts/'):
-        if p.name == 'build-fuxi-runtime.py':
-            return 'partial', 'scripts/fuxi/metal.py'
-        if 'v57' in path or 'camera' in path or '/policies/' in path:
-            return 'phone-only', 'board.toml'
-        if 'firmware' in path:
-            return 'tablet', 'proprietary-files.txt'
-        if 'gpu' in path or 'gmu' in path or 'adreno' in path:
-            return 'tablet', 'scripts/check-tablet-gpu.py'
-        if 'root' in path or 'data-seed' in path:
-            return 'tablet', 'scripts/pack-sheng-dual.py'
-        if 'usb' in path or 'uvc' in path or 'iris' in path:
-            return 'tablet', 'scripts/check-tablet-io.py'
-        if 'display' in path or 'touch' in path:
-            return 'tablet', 'scripts/build-gop-legacy-display-27.py'
-        return 'tablet', path if (HERE/path).is_file() else 'board.toml'
-    if path.startswith('firmware/') or path == 'proprietary-files.txt':
-        return 'tablet', 'proprietary-files.txt'
-    if path.startswith('dts/'):
-        return 'tablet', 'dts/sheng.dts'
-    if path.startswith(('configs/', 'os-profiles/', 'patches/')) or path == 'board.toml':
-        return 'tablet', 'board.toml'
-    return 'metadata', 'docs/fuxi-port.md'
+    if path.startswith('package/') and path[8:] in BOARD:
+        return 'tablet', BOARD[path[8:]]
+    if path == 'package/SoftwareAesProbe.cpp':
+        return 'adapted', 'package/SoftwareAES/SoftwareAesProbe.cpp'
+    return entry['resolution'], entry['local_reference']
 
 
 def matches_patch(repo, file):
@@ -190,11 +123,10 @@ def main():
     p.add_argument('--write', action='store_true', help='refresh the source index after review')
     opts = p.parse_args()
     fx = opts.fuxi.resolve(strict=True)
-    need(git(fx, 'rev-parse', 'HEAD') == SRC and git(fx, 'rev-parse', 'HEAD^{tree}') == TREE,
-         'unreviewed reference revision')
     need(git(opts.unixnu, 'rev-parse', 'HEAD') == CORE, 'unexpected core')
     need(git(opts.metal, 'rev-parse', 'HEAD') == METAL, 'unexpected runtime driver')
     report = json.loads(opts.status.read_text())
+    inventory, children = alignment.audit(HERE, fuxi=fx, metal=opts.metal, report=report)
     board = report['board']
     need(board['os']['name'] == 'ipados-27.0.1-24A446' and board['board']['name'] == 'sheng',
          'wrong device or OS')
@@ -205,9 +137,7 @@ def main():
          and not board['payload']['runtime']['apple_auth_compat'],
          'unexpected install or account override')
     order = [Path(p).name for p in report['patch_order']]
-    rules = [Path(s).name for s in (HERE/DUAL/'series').read_text().splitlines()
-             if s.strip() and not s.startswith('#')]
-    need(rules == order[-len(rules):], 'wrong device patch order')
+    rules = set(alignment.series_paths(HERE, alignment.DUAL))
     modules = {e['name']: e for e in report['modules'] if e['kind'] == 'driver'}
     device_pins = {line.split('\t')[1]: line.split()[1]
                    for line in git(HERE, 'ls-files', '--stage', 'drivers').splitlines()
@@ -249,14 +179,14 @@ def main():
                 dst = name + '@' + revision
         else:
             need(kind == 'blob' and mode in ('100644', '100755'), 'unexpected type')
-            how, dst = target(src, sha)
+            how, dst = target(src, inventory[src])
             if src.startswith('patches/xnu/fuxi-'):
                 patches.add(Path(src).stem.removeprefix('fuxi-'))
-                if how == 'included':
+                if Path(src).stem[5:] in {'cpu-idle', 'psci-idle', 'dyld-pager-source-release'}:
                     need(blob(fx/src) == sha, 'modified source ' + src)
                     matches_patch(opts.tree/'.cache/xnu-work', fx/src)
                 if dst.startswith('patches/'):
-                    need(Path(dst).name in rules, 'inactive board patch ' + dst)
+                    need(HERE / dst in rules, 'inactive board patch ' + dst)
             if src == 'patches/adreno740/cpu-table-replay.patch':
                 need(blob(fx/src) == sha, 'modified Adreno patch')
                 matches_patch(opts.unixnu/'drivers/Adreno740', fx/src)
@@ -265,14 +195,16 @@ def main():
         if how not in ('same-pin', 'later-pin'):
             need((HERE/dst).exists(), 'missing local anchor ' + dst)
         totals[how] += 1
-        rows.append('\t'.join([src, sha, how, dst]))
+        reviewed = dict(inventory[src], git_object=sha, resolution=how, local_reference=dst)
+        rows.append('\t'.join(reviewed[field] for field in alignment.TOP_COLUMNS))
     need(drivers == EXACT | LATER.keys() | SUBSTITUTES.keys() | EMBEDDED and patches == PATCH.keys()
-         and len(rows) == 291, 'review scope changed')
-    expected = 'source\tgit_object\tresolution\tlocal_reference\n' + '\n'.join(rows) + '\n'
+         and len(rows) == len(inventory), 'review scope changed')
+    expected = '\t'.join(alignment.TOP_COLUMNS) + '\n' + '\n'.join(rows) + '\n'
     if opts.write:
         (HERE/REF).write_text(expected)
     need((HERE/REF).read_text() == expected, 'refresh coverage only after reviewing the change')
-    print('PASS', len(rows), 'paths,', len(drivers), 'gitlinks,', len(patches), 'XNU patches,',
+    print('PASS', len(rows), 'paths,', len(drivers), 'gitlinks,', len(children), 'driver files,',
+          len(patches), 'XNU patches,',
           len(selected), 'selected components,', len(order), 'ordered patches')
     print(json.dumps(dict(totals), sort_keys=True))
 

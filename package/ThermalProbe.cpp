@@ -336,3 +336,6 @@ extern "C" unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) 
     for (unsigned s = 0; s < THERMAL_SENSORS; ++s) mc[s] = native_thermal_mc[c][s];
     return thermal_row_raw(row, size, c, native_thermal_info[3 + c], native_thermal_info[6 + c], native_thermal_over[c], mc);
 }
+
+// sheng vs fuxi: Serialize tablet sampling and keep board sensors separate from the phone XO and
+// virtual-skin inputs.

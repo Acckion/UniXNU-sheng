@@ -96,7 +96,7 @@ def classify(ep):
 
 async def inspect(duration):
     from pymobiledevice3.services.diagnostics import DiagnosticsService
-    from sheng_perf import connect
+    from sheng.sheng_perf import connect
     client = await asyncio.wait_for(connect(), 8)
     try:
         async with DiagnosticsService(client) as diag:

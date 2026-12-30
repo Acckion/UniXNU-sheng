@@ -600,3 +600,6 @@ static inline void sheng_gpu_ifpc_evaluate_restart(
 }
 
 #endif /* SHENG_GPU_IFPC_H */
+
+// sheng vs fuxi: Keep the sheng 58-register power-collapse sequence. The longer phone register list
+// and polling rules target another handoff.

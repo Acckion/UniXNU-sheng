@@ -1851,3 +1851,6 @@ extern "C" void sheng_charger_pmic_sample(void)
     }
 }
 
+
+// sheng vs fuxi: Preserve the larger tablet Wi-Fi trace buffer so connection and scan transitions
+// survive the same diagnostic window.

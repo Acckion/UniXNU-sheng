@@ -25,7 +25,7 @@ Interior counters span complete logger intervals between the two edge slots. Fra
 
 ## Rendering
 
-The 24A446 plugin applies four pinned patches under `patches/tablet-gpu`. The baseline is [NativeMetal 19d7e70](https://github.com/UniXNU/NativeMetal/commit/19d7e705ad716b3659908a7bc2eb7536de0b65e0) with the earlier sheng changes. It is licensed under BSD-2-Clause-Patent.
+The [interaction patch](../patches/tablet-gpu/runtime/a740-interaction.patch) combines four operations. The following list retains their historical source names. The baseline is [NativeMetal 19d7e70](https://github.com/UniXNU/NativeMetal/commit/19d7e705ad716b3659908a7bc2eb7536de0b65e0) with the earlier sheng changes. It is licensed under BSD-2-Clause-Patent.
 
 1. `sheng-fs-uv-paired.patch` prepares a second fragment pipeline for a restricted A740 class. The compiler rewrites eligible normalized samples to `(1-v, u)`. The device checks the actual draw, slot, sampler, resource generation and source and destination geometry. The 2032 × 3048 RGBA16F source must have a 16,256-byte logical stride, a proven reverse load and one matching nonzero fragment texture slot. Surface targets, feedback, writes, unknown inputs and incompatible pipelines retain the normal path. The compiler does not add a full-screen pass. The extra pipeline has compilation, register and memory costs. Track these costs on hardware.
 2. `a740-barriers.patch` ports [pipeline handling](https://github.com/UniXNU/NativeMetal/commit/3975925c25864b4ae24f88286d524406b0dd4bb5), [serial compute dependencies](https://github.com/UniXNU/NativeMetal/commit/e162c42b09488876d561613ec1917f41334bc88a), [texture visibility](https://github.com/UniXNU/NativeMetal/commit/ec29141aa4221f12fce0b773e467255e7a266d92) and [clear synchronization](https://github.com/UniXNU/NativeMetal/commit/9cb2f089fa59112ed365e947c16dce049f1a1a4b). The [depth/stencil guard](https://github.com/UniXNU/NativeMetal/commit/044b9cec85a499807ca2f9ea72fa6aacdbaef709) was already present. The stronger synchronization can cost time. The replay records 39 changed command streams out of 843. Restoring the previous barrier options reproduces all 843.
@@ -48,11 +48,11 @@ Build the existing mounted 24A446 profile with `SHENG_R25_UI=1`, `SHENG_R25_TEXT
 
 ```sh
 python3 -B -m unittest discover -s tests/dual -p 'test_*.py'
-python3 -B scripts/check-cpufreq-snapshot-host.py --interaction
+python3 -B scripts/host/check-cpufreq-snapshot-host.py --interaction
 python3 -B tests/tablet-gpu/r26_gate.py "$NATIVE_METAL" "$PACKAGES"
-python3 -B scripts/sheng_r26_review.py R26 runs "$PERF"
-python3 -B scripts/sheng_r26_review.py R26 portrait "$BACKBOARDD"
-python3 -B scripts/sheng_r26_load.py R26 "$PERF"
+python3 -B scripts/sheng/sheng_r26_review.py R26 runs "$PERF"
+python3 -B scripts/sheng/sheng_r26_review.py R26 portrait "$BACKBOARDD"
+python3 -B scripts/sheng/sheng_r26_load.py R26 "$PERF"
 ```
 
 Use one fixed orientation per graphics clip or give explicit submission endpoints. The `runs` report retains bounded touch sequences of at least eight seconds and flags incomplete ones. It cannot identify the app. The UV report needs matching boundaries across every counter family. A nonzero active count only means the alternate shader was selected. Compare the actual foreground, corners, glass background and text. A missing record stays unknown.

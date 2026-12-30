@@ -18,7 +18,7 @@ import zlib
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import sheng_addon
-import sheng_data_volume as volume
+from sheng import sheng_data_volume as volume
 
 service = runpy.run_path(str(SCRIPTS / 'check-apple-services.py'))
 pack = runpy.run_path(str(SCRIPTS / 'pack-sheng-dual.py'))
@@ -522,7 +522,7 @@ class ControlImage(unittest.TestCase):
                 check(old, new | dict(kernel_args=args))
 
     def test_r20_encoder_reader_contract(self):
-        import sheng_ui_policy as ui
+        from sheng import sheng_ui_policy as ui
         check = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['verify_perf_schema']
         source = (SCRIPTS.parent / 'package/ShengPerf.inc').read_text()
         fmt = source.split('static const char fmt[]', 1)[1].split(';', 1)[0]
@@ -588,7 +588,7 @@ class ControlImage(unittest.TestCase):
             compare(new, original)
 
     def test_usb_role_source_guard(self):
-        adapt = runpy.run_path(str(SCRIPTS / 'sheng_usb_ready.py'))['adapt']
+        adapt = runpy.run_path(str(SCRIPTS / 'sheng/sheng_usb_ready.py'))['adapt']
         mock = ('#include "OriginalUsbXdciABI.h"\nvoid roleThread(void *, wait_result_t) {\n'
                 '        enterRole(role);\n'
                 '            if (gRoleApplied != kRoleHost) IOLockSleep(gRoleLock, &gRoleWanted, THREAD_UNINT);')

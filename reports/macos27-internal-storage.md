@@ -15,4 +15,4 @@ Capture `s2d373-68f68e191`, boot session `B7CEEB79-EB24-4DAF-AC5F-15DED7926D4E`,
 
 The preceding captures `s9ed3b-71c50dadf` and `sf86a5-6bfdc0b33` also mount the App cryptex after reboot with the same storage source.
 
-Command: `SERIAL=b714917c READER=sheng-linux-log.img OUT=capture scripts/run-sheng-unattended.sh sheng-macos27-pass-snapshot.img 540`.
+Command: `SERIAL=b714917c READER=sheng-linux-log.img OUT=capture scripts/lab/run-sheng-unattended.sh sheng-macos27-pass-snapshot.img 540`.

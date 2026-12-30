@@ -1,7 +1,7 @@
 # Native DAP development, 2026-11-30
 
 Current av3/av4 status:
-- **av3 (DAP stability)**: Stock `Forte.acdb` default CKV enabled Dolby DAP (`0x4615`, `MID 0x100108db`) Volume Leveler (`0x1073c`/`0x1073d`), Media Intelligence dynamic steering (`0x108e5`..`0x108e8`), and Dialogue Enhancer (`0x10738`), causing automatic volume pumping when HAL applied pre-DAP attenuation. `scripts/sheng_stock_audio.py` now overrides those 7 four-byte PIDs from `1` to `0` while keeping DAP enable (`0x10904=1`), static speaker tuning, 4-channel 24-bit TDM, and 6-amplifier CS35L43 Halo Protection. Deployed on `boot_b` (`macOS 27.3 / 26C5035r`, UUID `37775E54-22B2-40B4-AA3B-65D13E0443B3`); user confirmed automatic volume pumping is resolved.
+- **av3 (DAP stability)**: Stock `Forte.acdb` default CKV enabled Dolby DAP (`0x4615`, `MID 0x100108db`) Volume Leveler (`0x1073c`/`0x1073d`), Media Intelligence dynamic steering (`0x108e5`..`0x108e8`), and Dialogue Enhancer (`0x10738`), causing automatic volume pumping when HAL applied pre-DAP attenuation. `scripts/sheng/sheng_stock_audio.py` now overrides those 7 four-byte PIDs from `1` to `0` while keeping DAP enable (`0x10904=1`), static speaker tuning, 4-channel 24-bit TDM, and 6-amplifier CS35L43 Halo Protection. Deployed on `boot_b` (`macOS 27.3 / 26C5035r`, UUID `37775E54-22B2-40B4-AA3B-65D13E0443B3`); user confirmed automatic volume pumping is resolved.
 - **av4 (volume curve)**: Preserves all 7 DAP stability overrides and starts coarse step 1 at `-51.0 dB` (previous step 5), rising smoothly to `0.0 dB` (`-51, -48.5, -46, -43.5, -40.5, -37.5, -34.5, -31, -27.5, -24, -20, -16, -12, -8, -4, 0 dB`, with exact mute at step 0 and `-72..-51 dB` fine range below step 1). Deployed on `boot_b` (UUID `CD7B79CB-18B8-436B-A8AB-C5E1B048A0AC`); live HAL binary hash matches the new build and desktop/audio services are running. Subjective listening across steps 1..16 remains pending user confirmation.
 
 ## Source and packaging boundary
@@ -96,11 +96,11 @@ Do not add a polling restart or bypass the pause, health or recovery gates.
 
 Validation performed without opening an audio device:
 
-- scripts/check-audio-client-host.py: the production provider and user-client
+- scripts/host/check-audio-client-host.py: the production provider and user-client
   close/request methods with ASan/UBSan, observer and multi-owner behavior,
   independent directions, rejected/duplicate/invalid requests, owner close,
   overflow and 3000 concurrent connection lifetimes.
-- scripts/check-audio-enhancement-host.py: actual HAL setters/getters and both
+- scripts/host/check-audio-enhancement-host.py: actual HAL setters/getters and both
   conversions at all 65 quarter-step positions; 10001 curve/inverse and
   previous-gain ceiling samples; existing quantization and effects fixtures.
 - ShengAudioService.cpp passes arm64e syntax-only checking with the existing
@@ -305,7 +305,7 @@ hardware watchdog/brownout controls remain in place. Digital limiting is not
 speaker protection. Positive low-bass boost waits for driver measurements.
 Independent driver tuning also requires a validated multi-slot route.
 
-Run `scripts/check-audio-enhancement-host.py` and the existing
+Run `scripts/host/check-audio-enhancement-host.py` and the existing
 `check-audioreach-host.py`. Tests cover curve inversion, quiet-level dither,
 actual custom-property marshalling and validation, bypass, spectral response,
 stereo linking, bounded peaks, history reset and transitions. Host DSP results

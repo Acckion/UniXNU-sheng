@@ -1348,3 +1348,6 @@ void native_exit_trace(int pid,const char *name,int status) {
  printf("exit-trace: pid %d more %llx %llx %llx %llx %llx %llx %llx %llx %llx\n",pid,frames[9],frames[10],frames[11],frames[12],frames[13],
   frames[14],frames[15],frames[16],frames[17]);
 }
+
+// sheng vs fuxi: Keep the sheng UI wait and scheduling probes for diagnosing stalled frames. The
+// phone file does not implement this collector.

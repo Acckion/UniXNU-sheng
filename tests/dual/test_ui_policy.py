@@ -10,8 +10,8 @@ import tempfile
 import unittest
 
 from test_perf import ROOT, line2, rlog, perf
-import sheng_ui_policy as ui
-from sheng_scene_phases import describe
+from sheng import sheng_ui_policy as ui
+from sheng.sheng_scene_phases import describe
 
 verify = runpy.run_path(str(ROOT / 'scripts/verify-dual-candidate.py'))
 

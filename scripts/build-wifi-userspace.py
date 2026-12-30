@@ -16,6 +16,7 @@ import sys
 import tempfile
 import urllib.request
 
+# sheng vs fuxi: Keep the J820AP and macOS add-on interface. The phone image staging layout would write to a different root.
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
@@ -30,6 +31,7 @@ component = root / "drivers/Ath12kWifi"
 firmware_prefix = re.search(r'^#define SHENG_WIFI_FIRMWARE_PREFIX "([^"]+)"$',
     (root / "package/WifiFirmware.h").read_text(), re.M).group(1)
 firmware_source = args.firmware
+# sheng vs fuxi: Use the sheng board-file manifest. Phone WCN7850 calibration data must not replace the tablet BDF.
 firmware_identity = json.loads((root / "firmware/wcn7850/manifest.json").read_text())
 firmware_manifest = firmware_identity["files"]
 if not {'amss.bin', 'm3.bin', 'board-2.bin'} <= firmware_manifest.keys():
@@ -37,7 +39,7 @@ if not {'amss.bin', 'm3.bin', 'board-2.bin'} <= firmware_manifest.keys():
 shutil.rmtree(out / 'firmware', ignore_errors=True)
 (out / 'firmware').mkdir()
 # Derived BDFs must be reproducible on a clean checkout, not fetched under an upstream filename.
-from sheng_wifi_bdf import derive
+from sheng.sheng_wifi_bdf import derive
 if firmware_identity.get('bdf_derivation'):
     names = ('board-2.bin', 'board.bin')
     if any(not (firmware_source / n).is_file() or hashlib.sha256((firmware_source / n).read_bytes()).hexdigest() != firmware_manifest[n]['sha256'] for n in names):
@@ -87,6 +89,7 @@ if join:
     (out / 'firmware' / 'join.txt').write_bytes(Path(join).read_bytes())
 macos = args.target == "macos27"
 supplicant_target = "macos" if macos else "ios"
+# sheng vs fuxi: Use the tablet supplicant packaging contract and local service configuration instead of the V57AP overlay.
 subprocess.run([sys.executable, component / "tools/build-supplicant.py", "--target", supplicant_target], check=True)
 for name in ("bin", "etc/wifi", "daemons"):
     (out / name).mkdir(parents=True, exist_ok=True)

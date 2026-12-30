@@ -173,3 +173,5 @@ int ar_amdb_version_result(const ArAnswer *a, uint32_t expected_mid, ArModuleVer
 }
 #endif
 #endif
+
+// sheng vs fuxi: Expose the matching GPR commands and responses required by the tablet audio graph.

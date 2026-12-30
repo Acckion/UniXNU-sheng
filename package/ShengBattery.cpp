@@ -1310,3 +1310,6 @@ extern "C" void sheng_battery_pan_reenable(void) {
     IOInterruptEventSource *event = __atomic_load_n(&gKeyboardInbox, __ATOMIC_ACQUIRE);
     if (event) event->interruptOccurred(nullptr, nullptr, 0);
 }
+
+// sheng vs fuxi: Use tablet gauge and ADC inputs for battery reporting. The phone charging hardware
+// and sensor wiring differ.

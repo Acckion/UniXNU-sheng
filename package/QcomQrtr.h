@@ -89,3 +89,6 @@ uint32_t qcom_servloc_answer(const QcomPdDomain *domains, unsigned count, const 
 }
 #endif
 #endif
+
+// sheng vs fuxi: Expose tablet service and data callbacks so the sensor clients can observe the DSP
+// router without a phone modem.

@@ -83,10 +83,10 @@ def main():
     sys.path.insert(0, str(kit))
     from kc_image import Image
     reference = Path(args[args.index("--fileset-reference") + 1])
-    import sheng_ioa2
+    from sheng import sheng_ioa2
     donor = Image(cache.read_bytes())
     sheng_ioa2.check_donor(donor, Image)
-    import sheng_software_aes
+    from sheng import sheng_software_aes
     sheng_software_aes.check_donor(donor, Image)
     panic_hook.check_reference(donor, Image(reference.read_bytes()), Image)
     del donor

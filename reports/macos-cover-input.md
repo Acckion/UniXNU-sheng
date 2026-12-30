@@ -18,7 +18,7 @@ The cover publishes `ShengTouchpadTiming` when its HID device starts and at most
 ## Kernel preparation
 
 ```sh
-python3 scripts/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
+python3 scripts/prepare/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
   --core /path/to/UniXNU --plugin /path/to/plugin-build --tools /path/to/tools \
   --kernel /path/to/kernel.macho --root-policies /path/to/root-policies.bin \
   --kernel-tree /path/to/resolved-tree --uefi /path/to/uefi-sheng \

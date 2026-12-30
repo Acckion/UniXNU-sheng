@@ -18,7 +18,8 @@ INPUTS = {
     "drivers/ShengUfs/RootLayout.h": "a188e7886917d5b8e02f6e7dbab648f5b6ca798584557f1216f5abfcdde67ea9",
     "drivers/ShengUfs/RootCommands.h": "67f4f42f342c0c91bfc51f97ec03fba6bb38b5e812564578c64e1da06dcb5601",
     "drivers/ShengUfs/NativeUfs.cpp": "7fba7f220eae323f86a79d7a7a452db062250efcd621872f458974eedb6a18d3",
-    "package/SourceStorage.cpp": "1e511e465830b835ae8d8bced0e1a64480fb97943f5b1616a159b9e6cdafb61d",
+    # Pin the entire tablet source, including the fuxi comparison note after the last function.
+    "package/SourceStorage.cpp": "d4ef71e05ce56c058a5eb55619de8bcdbd377921103693bce317e344f58c2f6a",
 }
 # This entrypoint must select both NativeUfs.cpp and SourceStorage.cpp from --device.
 CORE_BUILDER = "ba566a8614adb95449ad116ce18cc170e73d19f25b0dbec7fe2d8df1c5e7300a"
@@ -55,7 +56,7 @@ def stage(device, target):
     shutil.copyfile(device / "package/BootTime.h", target / "package/BootTime.h")
     # An enclosing Git repository can silently skip paths for an out-of-index
     # apply in a subdirectory. Bound repository discovery to the scratch tree.
-    patch = device / "patches/ipados27-dual/ufs.patch"
+    patch = device / "patches/tablet-ufs/dual-root.patch"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(target.resolve().parent)
     subprocess.run(["git", "apply", "--no-index", "--whitespace=error", str(patch.resolve())],

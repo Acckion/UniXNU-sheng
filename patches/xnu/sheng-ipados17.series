@@ -1,0 +1,5 @@
+# sheng: iPadOS 17 uses earlier kernel interfaces. Its CPU and AMP diffs differ
+# from the newer kernels even where the old filenames matched.
+sheng-ipados17-audio-addon-mount.patch
+sheng-ipados17-cpu-idle.patch
+sheng-ipados17-amp-edge.patch

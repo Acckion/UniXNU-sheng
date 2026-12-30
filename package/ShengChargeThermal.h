@@ -463,3 +463,6 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
 }
 #endif
 #endif
+
+// sheng vs fuxi: Retain the sheng charger limits and thermal steps. The phone current table assumes
+// a different battery pack.

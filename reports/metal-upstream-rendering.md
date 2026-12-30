@@ -33,7 +33,7 @@ The local arm64e release build and signing passed. The [complete macOS CI build]
 ## Capture
 
 ```sh
-python3 scripts/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
+python3 scripts/prepare/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
   --core /path/to/UniXNU --plugin /path/to/plugin-build --tools /path/to/tools \
   --icon-path settings --icon-dump-cb 4:1 --preserve-data --autoreset 180
 
@@ -41,7 +41,7 @@ SERIAL=b714917c READER=/path/to/sheng-linux-log.img \
 CORE=/path/to/UniXNU AUTORESET_SECONDS=180 \
 ADDON=/path/to/automatic-login-addon.bin \
 CAMERA_FRAME=/path/to/observations/latest.jpg CAMERA_KEEP_SECONDS="60 90 120 150 175" \
-OUT=/path/to/capture scripts/run-sheng-unattended.sh OUTPUT.img 420
+OUT=/path/to/capture scripts/lab/run-sheng-unattended.sh OUTPUT.img 420
 ```
 
 Compare the retained Settings photos, the decoded atlas pixels and the matching command-buffer attachments.

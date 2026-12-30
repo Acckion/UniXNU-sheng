@@ -69,3 +69,6 @@ int gpr_spf_timeout(GprSpfProbe *s);
 }
 #endif
 #endif
+
+// sheng vs fuxi: Expose the tablet GPR request descriptor for AudioReach token, domain and reply
+// tracking.

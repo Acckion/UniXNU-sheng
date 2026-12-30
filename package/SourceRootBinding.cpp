@@ -119,3 +119,6 @@ extern "C" int native_verified_block_volume_device(const char *uuid, dev_t *devi
     strlcpy(path, candidatePath, size);
     return 1;
 }
+
+// sheng vs fuxi: Document the tablet volume and media identity checks for the separate darwin
+// partition. The executable code matches fuxi.

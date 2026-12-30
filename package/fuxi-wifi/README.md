@@ -14,6 +14,6 @@ ShengWifiControl.inc connects the fuxi state transitions to the tablet's existin
 
 The tablet keeps its driver ABI, explicit channel lists, regulatory path, power-save policy, MTU checks, display sleep policy and 548-byte association event. The fuxi 32-channel fallback applies to requests without a frequency list. The tablet's existing MTU test selects the same OS versions as this adapter. Other targets use the previous scan policy.
 
-Run `python3 scripts/check-tablet-network.py` and `python3 scripts/check-wifi-association.py` from the device repository. Host tests replay callbacks and synthetic scan records without using a radio. Cached scan timers carry their own generation. The radio ABI has no scan request ID, so the adapter waits for an aborted hardware scan to drain or time out before issuing a replacement. Late callbacks after a hardware timeout still need device testing.
+Run `python3 scripts/checks/check-tablet-network.py` and `python3 scripts/checks/check-wifi-association.py` from the device repository. Host tests replay callbacks and synthetic scan records without using a radio. Cached scan timers carry their own generation. The radio ABI has no scan request ID, so the adapter waits for an aborted hardware scan to drain or time out before issuing a replacement. Late callbacks after a hardware timeout still need device testing.
 
 For device acceptance, check initial scan, network switching, sleep and wake, then idle connectivity beyond 60 seconds. Verify a normal page load before testing store browsing, background sync and push separately.

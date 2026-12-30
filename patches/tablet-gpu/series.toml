@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Immutable NativeMetal archive. Each stage extends the previous stage.
+# tree is the digest of all expanded files after the corresponding step.
+revision = "19d7e705ad716b3659908a7bc2eb7536de0b65e0"
+upstream = "573a472e9f188f2c796a7817237cd3eb038ff60c167a8e1d14ae1368d9ab3f2e"
+
+[[stage]]
+name = "base"
+
+[[stage.input]]
+file = "air-compat.patch"
+sha256 = "9f50e915d6a05c62c21fcefa0f88d39ec6fbfb87ba4b5bb3f9dd72c9c2214206"
+tree = "0514fe64b75c16978d0d3ab597725ad8ee1d24d245aba408730f0e9bda7c4df8"
+
+[[stage.input]]
+file = "native-metal-msl.patch"
+method = "msl"
+sha256 = "0cd0bb6597b870d107b0ee553a098a5332a30d8f742569116dda2af14ec829eb"
+tree = "7cd808045f6700868d4c094ee7830546673ab2bf266df0768c8feeca2ec384f3"
+
+[[stage.input]]
+file = "optional-a740-single-tile.patch"
+sha256 = "42cfd54c876a762774899d1897574d8ed304bc8149351a28857cc9f1ee56974f"
+tree = "056586bcd3f4d4108d681d729ecbe0b337cf9ea36b67d535f85c253c43be4d5a"
+
+[[stage.input]]
+file = "a740-private-sampling.patch"
+sha256 = "a95a2d373555c06287a849a4f67faa1d71586d98181b87c4cff32f772a173e31"
+tree = "80b82689271c4a16bfcd648e68220129830b987a3dab331351fe77b5f23861f2"
+
+[[stage.input]]
+file = "ShengRetireScratch.h"
+target = "objc/NativeAdrenoMetalV2/ShengRetireScratch.h"
+sha256 = "0aa20f0ab34867c1a9b6f73fb1644f8fab7e66517152211200ae4ee2cfaeaa76"
+tree = "4167b36d05281aead82d4631932aba925f94fa6ab72c343fd4ab6560e6573131"
+
+[[stage.input]]
+file = "a740-retire-scratch.patch"
+sha256 = "5e9f89eaf81da563f6ec2755eec8a1311948c64ce1e92c6b71658bbd194c2dbd"
+tree = "8e24ba106a72fe77d6562304c1566a5019f51879eaa61d33934d43070b9b0e01"
+
+[[stage.input]]
+file = "fuxi-first-slot.patch"
+sha256 = "7d30523b8004622577bcb562d04d514d9fccaeb4adcec7f20c7a5ddc3161f72d"
+tree = "944c7421000bea9c418b78c419fb593b430d7fdf04197d01106fd5ef359dcac0"
+
+[[stage.input]]
+file = "sheng-pass-index.patch"
+sha256 = "3eca5179fd8a46d0adc871dc58f8abeaa79a066085a2b812b13cae0527aade60"
+tree = "a6b35c0d795c072bcbb8e4188b72465d906618742438e1d025c7006eade10361"
+
+[[stage.input]]
+file = "ShengFetchRegions.h"
+target = "objc/NativeAdrenoMetalV2/ShengFetchRegions.h"
+sha256 = "8caf78cd5416eb248be197ffcf9082a5c2765a62d328be22e93b6eca275f2abe"
+tree = "25688221b41f11f34f36075388cb09e126d1845591196fc35dd8e8e5a466b0d0"
+
+[[stage.input]]
+file = "sheng-compositor-coverage.patch"
+sha256 = "01a3ab7882c7eeb08481a63d200c74fa385e2c683ee4931a7b76aca34699f13f"
+tree = "8b8180268d6e2e42fa64905d99af96cdead6bdf27bf3ef6c55382c88d4f9adc8"
+
+[[stage.input]]
+file = "ShengAirCache.h"
+target = "objc/NativeAdrenoMetalV2/ShengAirCache.h"
+sha256 = "23b66c77b0836108ce504827f8f94fe834cdf3c64c0e6196d70a0777d11a338e"
+tree = "6259459a2560ab471e207859dc1f1a3aeb89d8c6685eba3ad7f032f6b0d1a6ca"
+
+[[stage.input]]
+file = "fuxi-air-cache.patch"
+sha256 = "5c6c3906ec41d8948e43ce60b3f7b194102d9cf61647cafe5ba7c8452e4876af"
+tree = "c4ffdf8a7cf11ff542a8dc2f0d47fafc07324f344aaeadde7a85872536d91c70"
+
+[[stage.input]]
+file = "ShengPassStats.h"
+target = "cpp/pm4-a740/include/pm4_a740/ShengPassStats.h"
+sha256 = "8f3647eedbe80191c80103762d7d51a5f7ad5e832681337c60523b90e2a745e1"
+tree = "8416d700497e02b5a9c83fdacdce513ce7f872a5bb9326eb70e2ee9ac231d5de"
+
+[[stage.input]]
+file = "a740-compositor.patch"
+sha256 = "9c2888fd76afc3c1ea1a213194a7f868b4b15713fc2e6f22787ad06249b1e5e5"
+tree = "a8caa0ef1d8eda63dc1a33446bfd0c02b4bf1dc83b509bffeeda6f846a682a9c"
+
+[[stage]]
+name = "ui"
+
+[[stage.input]]
+file = "sheng-ui-geometry.patch"
+sha256 = "ac6cfd88913039c8afe8950cfcaff0b6e34458e3bfc64d732d9fd0561d1b7270"
+tree = "e10f6ef483ab190289935ce586f7a8ceb066a06869c49d98bbc30859be97ae8b"
+
+[[stage]]
+name = "textures"
+
+[[stage.input]]
+file = "sheng-rotation-g3.patch"
+sha256 = "e2ea65c0a437dd6e237447d801104225be2f8c4192740b51d9f0d1914f17acb4"
+tree = "640d66eec8f088e0975e5eeba6db6955d93b6d41d1ab83e3c45a3821ff2d34dc"
+
+[[stage]]
+name = "interaction"
+
+[[stage.input]]
+file = "a740-interaction.patch"
+sha256 = "b50a3a647882de4ae6f98c1b7d8da916e420f758e2e066ecea46b2230a8e7215"
+tree = "c7e5ed970892fdfa13c6901b31179a3e34e897cc873e9da98ff3a1ea61ab994a"
+
+[[stage]]
+name = "portrait"
+
+[[stage.input]]
+file = "portrait-sampling.patch"
+sha256 = "4904ec5ebedf5d7e79781826d4d9ae96746728aeb6dbe6d56affd5c8b48619d4"
+tree = "09e33c5fa9dd19aa7eb7be55953ccedf002281d615f9ee2655190df5c5bec8ac"
+
+[[stage]]
+name = "transitions"
+
+[[stage.input]]
+file = "sheng-fs-uv-r26edge.patch"
+sha256 = "e6734a14ab8d0c0913cbb6b0c6731ee8a7a7550b80a370eccc7e109f2662e891"
+tree = "1e9e3b3699e2543980862bd59a158f72579caf8ff64d4fa5948e3af321f15a44"

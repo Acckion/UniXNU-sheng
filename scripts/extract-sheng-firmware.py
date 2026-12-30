@@ -143,7 +143,7 @@ if not any(entry['file'].lower().startswith('xbl') for entry in selected):
 if 'keymint.mbn' not in fingerprint_inputs or 'NON-HLOS.bin' not in fingerprint_inputs:
     raise SystemExit('Firmware archive is missing keymint.mbn or NON-HLOS.bin; cannot extract fingerprint TAs')
 non_hlos_temp = directory / '.fingerprint-NON-HLOS.bin.part'
-extractor_path = ROOT / 'scripts/extract-fpcsheng.py'
+extractor_path = ROOT / 'scripts/prepare/extract-fpcsheng.py'
 if not extractor_path.is_file():
     raise SystemExit(f'Fingerprint extractor missing: {extractor_path}')
 spec = importlib.util.spec_from_file_location('extract_fpcsheng', extractor_path)

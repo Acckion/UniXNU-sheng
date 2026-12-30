@@ -466,3 +466,6 @@ int sheng_cpufreq_panel_off_park_control(int set, int value);
 }
 #endif
 #endif
+
+// sheng vs fuxi: Leave turbo and frame floors under tablet policy control. A phone snapshot must
+// not force a full input boost.

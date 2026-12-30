@@ -60,3 +60,6 @@ extern "C" void sheng_software_aes_probe(void)
     if (kernel_thread_start(worker, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else sheng_software_aes_state = -7;
 }
+
+// sheng vs fuxi: Keep this root probe for the tablet macOS path. iPadOS selects the separate
+// package/SoftwareAES implementation for its ABI.

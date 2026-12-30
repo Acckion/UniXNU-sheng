@@ -14,7 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sheng_perf as perf
+from sheng import sheng_perf as perf
 
 pack = runpy.run_path(str(ROOT / "scripts/pack-sheng-dual.py"))
 rlog = runpy.run_path(str(ROOT / "scripts/read-sheng-log.py"))
@@ -325,7 +325,7 @@ class Frames(unittest.TestCase):
 
     def test_platform_refusal(self):
         """Execute only the checked-in error branch, with no system or security service."""
-        patch = (ROOT / "patches/ipados27-dual/sheng-unsupported-proposal.patch").read_text()
+        patch = (ROOT / "patches/xnu/sheng-unsupported-proposal.patch").read_text()
         lines = [s[1:] for s in patch.splitlines() if s.startswith("+") and not s.startswith("+++")]
         guard = "\n".join(lines[lines.index(next(s for s in lines if "if (oid->oid_name" in s)):])
         harness = r"""

@@ -286,3 +286,6 @@ int boot_reset_bootloader(char *text, unsigned cap) {
   psci(PsciSystemReset, 0);
   return 99;   // SYSTEM_RESET returned
 }
+
+// sheng vs fuxi: Keep the tablet power and reset sequence. The phone reboot-reason handling does
+// not own the dual-boot menu.

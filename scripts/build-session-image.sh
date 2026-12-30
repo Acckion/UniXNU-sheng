@@ -50,8 +50,8 @@ python3 -c "import json,subprocess;subprocess.check_call(json.load(open('build/s
 K="build/xnu-prelink/native-owner-ufs-cpu-desktop-$tag-candidate.macho"
 python3 scripts/check-panic-entry-coverage.py --kernel "$K"
 python3 -c "import json,subprocess;subprocess.check_call(json.load(open('build/session-image/payload-$tag.json')))"
-python3 scripts/package-sheng-boot.py --skip-qemu
-python3 scripts/package-sheng-xnu-boot.py
+python3 scripts/packaging/package-sheng-boot.py --skip-qemu
+python3 scripts/packaging/package-sheng-xnu-boot.py
 IMG="build/sheng/boot/sheng-uefi-xnu-$tag.img"
 cp build/sheng/boot/sheng-uefi-xnu.img "$IMG"
 size=$(stat -f %z "$IMG"); [[ $size == 202502144 ]] || { echo "unexpected image size $size" >&2; exit 1; }

@@ -58,15 +58,15 @@ a physical panel refresh transition are separate observations.
 
 Run the dual tests and the GPU policy checker in the board checkout.
 The standalone A740 comparison lives in `tests/tablet-gpu/compose.py`.
-For the host observer use `scripts/sheng_ui_session.py` with a new private
+For the host observer use `scripts/sheng/sheng_ui_session.py` with a new private
 folder. Set `--probe-only` for scalar checks. Unavailable or deprecated
 services leave unknown fields. The numeric relay filters by process,
 stream name, schema and valid ranges.
 
-Use `scripts/sheng_cadence.py` on a single uninterrupted touch run.
+Use `scripts/sheng/sheng_cadence.py` on a single uninterrupted touch run.
 The contact interval excludes the inertial tail. The recent-touch interval
 retains it. Match orientation, app state and background load. Use
-`scripts/sheng_state_windows.py --compose` for an aligned range of
+`scripts/sheng/sheng_state_windows.py --compose` for an aligned range of
 submission counters from one compositor instance. The clocks are distinct.
 
 On the host, 843 cases agreed across optimized and sanitizer runs.
@@ -126,7 +126,7 @@ replaced the log header and six slots. Its boot image remained intact.
 Only a single boot of R25G was requested. The exact test image SHA-256 is
 `ae4ad1651c526c33c09cc09333750c07a2ef6c19f9fbd622ba26ac83ab780200`.
 
-Run `python3 scripts/sheng_ui_tail.py R25G USB.jsonl WINDOW.gz` on saved
+Run `python3 scripts/sheng/sheng_ui_tail.py R25G USB.jsonl WINDOW.gz` on saved
 files. The reader requires two consecutive exact USB matches and a
 continuous event timeline. It only reports numeric observations. Here
 235 overlapping records matched. Slots 238 and 241 fill the two USB gaps.

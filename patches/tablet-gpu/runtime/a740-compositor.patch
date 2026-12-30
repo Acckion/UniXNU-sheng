@@ -1,0 +1,819 @@
+Combined from the following sheng inputs at 7f6bdc6:
+  sheng-viewport.patch
+  sheng-state.patch
+  a740-overlap-1a15702.patch
+  sheng-compose.patch
+
+diff --git a/cpp/pm4-a740/include/pm4_a740/ShengPassStats.h b/cpp/pm4-a740/include/pm4_a740/ShengPassStats.h
+index d4abfaed110f4d4b7ec0ad6f7b6d9e708bbf370e..d6861f7b4f000b7a69f941a9142ed7f834e743f6 100644
+--- a/cpp/pm4-a740/include/pm4_a740/ShengPassStats.h
++++ b/cpp/pm4-a740/include/pm4_a740/ShengPassStats.h
+@@ -8,8 +8,12 @@ struct ShengPassStats {
+     uint64_t sys, small, medium, large, panel, pixels;
+     uint64_t single, clear, load, store, tiled, ubwc, fp16;
+     uint64_t one_draw, feedback, explicit_vp, elided, dropped;
++    uint64_t replayed, direct, large_fp, big_clear, big_load, big_ubwc, big_feedback, big_one;
++    uint64_t linear, fetch, raster, planned, bounded, reads, barriers;
++    uint64_t offered, kept, tiles, saved, clipped, scissors;
++    uint64_t timed_batches, elapsed_ns, over_250us, over_1ms, over_3ms;
+ };
+ 
+ // Called by the process-local Metal logger only after compositor detection.
+ extern "C" __attribute__((visibility("hidden"))) bool
+-sheng_pm4_compositor_snapshot(ShengPassStats *out, bool allow_elision);
++sheng_pm4_compositor_snapshot(ShengPassStats *out, bool allow_elision, bool allow_composition = false);
+diff --git a/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp b/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
+index dfbd50413e16b1b579ddeded4575efd2256fda70..0d82275be42584ca31801c6bfdce47ed5ce88e48 100644
+--- a/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
++++ b/cpp/pm4-a740/include/pm4_a740/ib_writer.hpp
+@@ -352,6 +352,10 @@ public:
+         }
+     }
+ 
++    // Board-only replay of size-invariant A740 1x compositor defaults.
++    NmEmitStatus emit_sheng_defaults(uint32_t w, uint32_t h, bool explicit_viewport,
++                                     bool *replayed);
++
+     // Safe packet emission helpers (all bounds-checked against current segment budget).
+     static inline bool exact_dirty_domains_disabled() {
+         static const bool sDisabled = []() {
+@@ -893,7 +897,9 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
+                                                uint32_t resolve_mask,
+                                                bool raster_order_feedback = false,
+                                                const NmRenderPassAttachmentDesc *sep_stencil = nullptr,
+-                                               bool pass_has_draws = true);
++                                               bool pass_has_draws = true,
++                                               bool explicit_viewport = false,
++                                               bool *sheng_replayed = nullptr);
+ NmEmitStatus emit_sysmem_render_pass_end(IbWriter &writer);
+ NmEmitStatus emit_sysmem_msaa_resolve(IbWriter &writer,
+                                       const NmRenderPassAttachmentDesc &src_msaa,
+@@ -1030,7 +1036,8 @@ NmEmitStatus emit_render_pipeline_state_binning_dynamic(
+     const NmRenderPipelineExt2Payload *ext2 = nullptr);
+ NmEmitStatus emit_viewport_scissor_state(IbWriter &writer, const NmViewportScissorPayload &pl);
+ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportScissorPayload *pls,
+-                                           uint32_t count, uint32_t max_rt_w = 0, uint32_t max_rt_h = 0);
++                                           uint32_t count, uint32_t max_rt_w = 0, uint32_t max_rt_h = 0,
++                                           bool sheng_scissor_only = false);
+ NmEmitStatus emit_vertex_input_state(IbWriter &writer, const NmVertexInputPayload &pl);
+ NmEmitStatus emit_vertex_input_buffers_only(IbWriter &writer, const NmVertexInputPayload &pl);
+ NmEmitStatus emit_depth_stencil_state(IbWriter &writer, const NmDepthStencilPayload &pl);
+@@ -1039,7 +1046,8 @@ NmEmitStatus emit_depth_bias_state(IbWriter &writer, float depth_bias, float slo
+                                    uint32_t fallback_cull_mode, bool fallback_front_cw);
+ NmEmitStatus emit_blend_color_state(IbWriter &writer, float r, float g, float b, float a);
+ NmEmitStatus emit_metal_default_dynamic_state(IbWriter &writer, uint32_t render_w, uint32_t render_h,
+-                                              uint32_t reset_mask = NM_DYN_RESET_ALL);
++                                              uint32_t reset_mask = NM_DYN_RESET_ALL,
++                                              bool explicit_viewport = false);
+ // Shared-exponent RGB9E5 packing of a float clear colour (Mesa util/format_rgb9e5.h
+ // float3_to_rgb9e5): used for GMEM BLIT_EVENT_CLEAR and SYSMEM R32_UINT A2D clears.
+ uint32_t pack_rgb9e5(float r, float g, float b);
+diff --git a/cpp/pm4-a740/src/emitter.cpp b/cpp/pm4-a740/src/emitter.cpp
+index 8d3e21cc51cce470e125d72d1e4e3bd7f01eaee9..7e2ef923122162c4a509cc9ff4cd8f4c2137c199 100644
+--- a/cpp/pm4-a740/src/emitter.cpp
++++ b/cpp/pm4-a740/src/emitter.cpp
+@@ -4,8 +4,10 @@
+ #include "pm4_a740/ib_writer.hpp"
+ #include "pm4_a740/pm4_a740_cabi.h"
+ #include "pm4_a740/ubwc_a740.h"
++#include "pm4_a740/ShengPassStats.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <atomic>
+ #if defined(__APPLE__)
+ #include <TargetConditionals.h>
+@@ -19,6 +21,79 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++namespace {
++// 0 until the existing logger identifies the compositor, 1 stats only,
++// 2 stats plus viewport elision. No extra process or per-draw queries.
++std::atomic<unsigned> sheng_compositor_mode{0};
++std::atomic_flag sheng_pass_writer = ATOMIC_FLAG_INIT;
++std::atomic<uint64_t> sheng_pass_dropped{0};
++ShengPassStats sheng_pass_totals{};
++
++void sheng_publish_passes(const ShengPassStats &batch) {
++    // Telemetry must never wait for a different command queue.
++    if (sheng_pass_writer.test_and_set(std::memory_order_acquire)) {
++        sheng_pass_dropped.fetch_add(1u, std::memory_order_relaxed);
++        return;
++    }
++    sheng_pass_totals.linear += batch.linear;
++    sheng_pass_totals.fetch += batch.fetch;
++    sheng_pass_totals.raster += batch.raster;
++    sheng_pass_totals.planned += batch.planned;
++    sheng_pass_totals.bounded += batch.bounded;
++    sheng_pass_totals.reads += batch.reads;
++    sheng_pass_totals.barriers += batch.barriers;
++    sheng_pass_totals.offered += batch.offered;
++    sheng_pass_totals.kept += batch.kept;
++    sheng_pass_totals.tiles += batch.tiles;
++    sheng_pass_totals.saved += batch.saved;
++    sheng_pass_totals.clipped += batch.clipped;
++    sheng_pass_totals.scissors += batch.scissors;
++    sheng_pass_totals.sys += batch.sys;
++    sheng_pass_totals.small += batch.small;
++    sheng_pass_totals.medium += batch.medium;
++    sheng_pass_totals.large += batch.large;
++    sheng_pass_totals.panel += batch.panel;
++    sheng_pass_totals.pixels += batch.pixels;
++    sheng_pass_totals.single += batch.single;
++    sheng_pass_totals.clear += batch.clear;
++    sheng_pass_totals.load += batch.load;
++    sheng_pass_totals.store += batch.store;
++    sheng_pass_totals.tiled += batch.tiled;
++    sheng_pass_totals.ubwc += batch.ubwc;
++    sheng_pass_totals.fp16 += batch.fp16;
++    sheng_pass_totals.one_draw += batch.one_draw;
++    sheng_pass_totals.feedback += batch.feedback;
++    sheng_pass_totals.explicit_vp += batch.explicit_vp;
++    sheng_pass_totals.elided += batch.elided;
++    sheng_pass_totals.replayed += batch.replayed;
++    sheng_pass_totals.direct += batch.direct;
++    sheng_pass_totals.large_fp += batch.large_fp;
++    sheng_pass_totals.big_clear += batch.big_clear;
++    sheng_pass_totals.big_load += batch.big_load;
++    sheng_pass_totals.big_ubwc += batch.big_ubwc;
++    sheng_pass_totals.big_feedback += batch.big_feedback;
++    sheng_pass_totals.big_one += batch.big_one;
++    sheng_pass_totals.timed_batches += batch.timed_batches;
++    sheng_pass_totals.elapsed_ns += batch.elapsed_ns;
++    sheng_pass_totals.over_250us += batch.over_250us;
++    sheng_pass_totals.over_1ms += batch.over_1ms;
++    sheng_pass_totals.over_3ms += batch.over_3ms;
++    sheng_pass_writer.clear(std::memory_order_release);
++}
++} // namespace
++
++extern "C" bool sheng_pm4_compositor_snapshot(ShengPassStats *out, bool allow_elision,
++                                              bool allow_composition) {
++    if (!out) return false;
++    sheng_compositor_mode.store(allow_elision ? (allow_composition ? 3u : 2u) : 1u,
++                                std::memory_order_relaxed);
++    if (sheng_pass_writer.test_and_set(std::memory_order_acquire)) return false;
++    *out = sheng_pass_totals;
++    out->dropped = sheng_pass_dropped.load(std::memory_order_relaxed);
++    sheng_pass_writer.clear(std::memory_order_release);
++    return true;
++}
++
+ namespace {
+ thread_local char g_pm4_err_detail[256] = "";
+ thread_local uint32_t g_pm4_last_ci = 0u;
+@@ -1664,6 +1739,7 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+         uint64_t last_sds_va = 0ULL;
+         uint32_t last_sds_dwords = 0u;
+         bool last_vp_valid = false;
++        bool sheng_scissor = false;
+         uint32_t last_vp_off = 0u;
+         uint32_t last_vp_len = 0u;
+         bool last_ds_valid = false;
+@@ -2089,6 +2165,20 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+     bool gmem_ccu_active = false;
+     uint64_t batch_gmem_emitted = 0ULL;
+     uint64_t batch_sysmem_emitted = 0ULL;
++    const unsigned sheng_mode = limits.chip_id == NM_ADRENO740_CHIP_ID
++        ? sheng_compositor_mode.load(std::memory_order_relaxed) : 0u;
++    ShengPassStats sheng_batch{};
++    const bool sheng_compose = sheng_mode == 3u;
++    static const bool sheng_tile_trial = []() {
++        const char *v = std::getenv("NATIVE_METAL_SHENG_TILE_TRIAL");
++        return v && v[0] == '1' && v[1] == 0;
++    }();
++    using EmitClock = std::chrono::steady_clock;
++    const auto sheng_start = sheng_mode ? EmitClock::now() : EmitClock::time_point{};
++    static const bool sheng_state_enabled = []() {
++        const char *v = std::getenv("NATIVE_METAL_DISABLE_SHENG_STATE");
++        return !v || !*v || *v == '0';
++    }();
+     uint64_t batch_a740_high_tile_demoted = 0ULL;
+     uint64_t batch_msaa_gmem_emitted = 0ULL;
+     auto ds_lrz_key = [](const NmRenderPassAttachmentDesc &ds) -> uint64_t {
+@@ -2260,20 +2350,51 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+         return stack_n + static_cast<uint32_t>(heap_added.size());
+     };
+ 
++    // An inter-draw fetch barrier cannot order two primitives from one draw.
++    // Skip the extra ordering for draws known to generate at most one primitive,
++    // including the common single-instance full-screen triangle.
++    auto may_overlap = [](const NmCommandRecord &draw) {
++        uint32_t prim, count, instances;
++        if (draw.opcode == NM_CMD_DRAW_PRIMITIVES) {
++            prim = static_cast<uint32_t>(draw.inline_args[0]);
++            count = static_cast<uint32_t>(draw.inline_args[1] >> 32);
++            instances = static_cast<uint32_t>(draw.inline_args[2]);
++        } else if (draw.opcode == NM_CMD_DRAW_INDEXED_PRIMITIVES) {
++            prim = static_cast<uint32_t>(draw.inline_args[1]);
++            count = static_cast<uint32_t>(draw.inline_args[2]);
++            instances = static_cast<uint32_t>(draw.inline_args[2] >> 32);
++        } else {
++            return true; // indirect counts are GPU data
++        }
++        if (!instances || !count) return false;
++        if (instances > 1u) return true;
++        switch (prim) {
++            case NM_PRIM_POINT_LIST: return count > 1u;
++            case NM_PRIM_LINE_LIST: return count >= 4u;
++            case NM_PRIM_LINE_STRIP: return count > 2u;
++            case NM_PRIM_TRIANGLE_LIST: return count >= 6u;
++            case NM_PRIM_TRIANGLE_STRIP:
++            case NM_PRIM_TRIANGLE_FAN: return count > 3u;
++            default: return true;
++        }
++    };
++
+     // Scan one validated pass once, including the budget needed on a
+     // GMEM -> SYSMEM demotion, tile_reset_mask, multitile GMEM safety,
+     // scissor clip union, empty-pass elision check, and first FS VAs.
+     // Fused passes re-evaluate across the removed seams in one single pass.
+     struct PassFacts {
+         uint32_t end, first_work, last_work, draws, fb_mask, fb_barriers;
++        uint32_t fb_reads, ordered_reads, last_read_epoch;
++        bool fence_or_query;
+         uint64_t sys_words;
+         uint32_t tile_reset_mask;
+         uint32_t sc_ux0, sc_uy0, sc_ux1, sc_uy1;
+         uint64_t first_fs_va, first_fb_fs_va;
+-        bool indirect, scissor, general_barrier, fb_before_barrier, has_pipe_bind;
++        bool indirect, scissor, general_barrier, fb_before_barrier, has_pipe_bind, fb_overlap;
+         bool unsafe_multitile_gmem;
+         bool empty_pass_has_other_cmd;
+-        bool sc_clip_ok;
++        bool sc_clip_ok, explicit_vp0;
+     };
+     auto inspect_pass = [&](uint32_t begin, uint32_t limit, bool fused,
+                             uint32_t rt_w, uint32_t rt_h) -> PassFacts {
+@@ -2366,6 +2487,9 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                         std::memcpy(&vp, payload_base + c.payload_offset, sizeof(vp));
+                         if (in_first_span && !seen_first_draw && vp.viewport_index == 0u) {
+                             vp0_before_first_draw = true;
++                            f.explicit_vp0 = vp.viewport_count == 1u &&
++                                vp.width > 0.0f && vp.height > 0.0f &&
++                                vp.scissor_w > 0u && vp.scissor_h > 0u;
+                         }
+                         if (f.sc_clip_ok) {
+                             if (vp.viewport_index != 0u || vp.viewport_count > 1u) {
+@@ -2432,11 +2556,13 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                     f.tile_reset_mask |= NM_DYN_RESET_FS_PREFETCH;
+                     continue;
+                 case NM_CMD_SET_VISIBILITY_RESULT:
++                    f.fence_or_query = true;
+                     if (!fused) f.sys_words += 16u;
+                     f.empty_pass_has_other_cmd = true;
+                     continue;
+                 case NM_CMD_WAIT_FENCE:
+                 case NM_CMD_SIGNAL_FENCE:
++                    f.fence_or_query = true;
+                     if (!fused) f.sys_words += 32u;
+                     f.empty_pass_has_other_cmd = true;
+                     if (c.inline_args[0] != 0ULL) f.unsafe_multitile_gmem = true;
+@@ -2464,6 +2590,13 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                     seen_first_draw = true;
+                     f.empty_pass_has_other_cmd = true;
+                     if (pipe_fb && !f.fb_barriers) f.fb_before_barrier = true;
++                    if (pipe_fb && !f.fb_overlap && may_overlap(c)) f.fb_overlap = true;
++                    if (pipe_fb && sheng_mode) {
++                        ++f.fb_reads;
++                        // Count reads separated by at least one distinct FB barrier.
++                        if (f.draws && f.fb_barriers > f.last_read_epoch) ++f.ordered_reads;
++                        f.last_read_epoch = f.fb_barriers;
++                    }
+                     ++f.draws;
+                     if (f.sc_clip_ok) {
+                         if (!sc_valid) {
+@@ -3045,7 +3178,27 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                     rs = dst_writer.ensure_budget(28u * count + 16u, 0, 0, NM_IB_SEG_CONTAINS_RENDER_PASS);
+                     if (rs != NM_EMIT_OK) return rs;
+                 }
+-                rs = emit_viewports_scissors_state(dst_writer, vps, count, pstate.rt_w, pstate.rt_h);
++                // Use the existing validated per-pass viewport history. Permit
++                // just the four scissor fields (x, y, width, height)
++                // to differ. Revalidate the entire new payload as usual.
++                bool scissor_only = false;
++                if (!record_only && pstate.sheng_scissor && pstate.last_vp_valid &&
++                    pstate.last_vp_len == c.payload_bytes && count == 1u &&
++                    vps[0].viewport_index == 0u && vps[0].viewport_count == 1u &&
++                    vps[0].scissor_w && vps[0].scissor_h) {
++                    NmViewportScissorPayload prev;
++                    std::memcpy(&prev, payload_base + pstate.last_vp_off, sizeof(prev));
++                    if (prev.scissor_w && prev.scissor_h) {
++                        prev.scissor_x = vps[0].scissor_x;
++                        prev.scissor_y = vps[0].scissor_y;
++                        prev.scissor_w = vps[0].scissor_w;
++                        prev.scissor_h = vps[0].scissor_h;
++                        scissor_only = std::memcmp(&prev, cur_vp_ptr, sizeof(prev)) == 0;
++                    }
++                }
++                rs = emit_viewports_scissors_state(dst_writer, vps, count, pstate.rt_w, pstate.rt_h,
++                                                   scissor_only);
++                if (rs == NM_EMIT_OK && scissor_only) ++sheng_batch.scissors;
+                 if (rs == NM_EMIT_OK) {
+                     if (prof_is_armed()) pstate.dstat.vp_emitted++;
+                     pstate.last_vp_valid = true;
+@@ -4445,6 +4598,37 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                     const bool preferGmem1x = limits.prefer_gmem_1x || envPreferGmemTiled1x;
+                     const PassFacts facts = inspect_pass(ci, hdr.command_count, false, rp.render_width, rp.render_height);
+                     const uint32_t gmem_end_ci = facts.end;
++                // Count large linear load-and-store passes at entry, before either
++                // routing heuristic. Attachment area is not fragment coverage.
++                const uint64_t sheng_area = uint64_t(rp.render_width) * rp.render_height;
++                const bool sheng_linear = sheng_mode && sheng_area > 1048576u &&
++                    rp.render_width <= 16384u && rp.render_height <= 16384u &&
++                    rp.color_count == 1u && rp.sample_count == 1u && rp.reserved <= 1u &&
++                    !rp.has_depth_stencil && !sep_stencil_ptr && resolve_mask == 0u &&
++                    rp.colors[0].pixel_format == NM_FMT_RGBA16_FLOAT &&
++                    rp.colors[0].layout == NM_LAYOUT_LINEAR && rp.colors[0].va != 0 &&
++                    rp.colors[0].load_action == NM_LOAD_ACTION_LOAD &&
++                    rp.colors[0].store_action == NM_STORE_ACTION_STORE;
++                const bool sheng_bounded = sheng_linear && facts.sc_clip_ok &&
++                    facts.sc_ux0 < facts.sc_ux1 && facts.sc_uy0 < facts.sc_uy1;
++                if (sheng_linear) {
++                    ++sheng_batch.linear;
++                    sheng_batch.fetch += facts.fb_mask != 0;
++                    sheng_batch.raster += raster_order_feedback;
++                    sheng_batch.reads += facts.fb_reads;
++                    sheng_batch.barriers += facts.fb_barriers;
++                    sheng_batch.planned += rp.render_mode == NM_RENDER_MODE_GMEM;
++                    if (sheng_bounded) {
++                        ++sheng_batch.bounded;
++                        sheng_batch.clipped += uint64_t(facts.sc_ux1 - facts.sc_ux0) *
++                            (facts.sc_uy1 - facts.sc_uy0);
++                    }
++                }
++                const bool sheng_direct = sheng_compose && sheng_bounded && facts.explicit_vp0 &&
++                    !facts.indirect && !facts.unsafe_multitile_gmem && !facts.fence_or_query &&
++                    !facts.general_barrier && !pass_has_uav_writes && !oq_vis_va &&
++                    cur_pass_oq.slots.empty() && unsplittable;
++                bool sheng_keep = false;
+                     uint64_t pending_fb_probe_sig = 0ULL;
+                     if (rp.render_mode == NM_RENDER_MODE_GMEM) {
+                         // Phase 3 Layer 2/5/7: A740 GMEM Binning & Resolve multi-tile pass (1..8 MRTs,
+@@ -6067,7 +6251,30 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                                 !rp.has_depth_stencil &&
+                                 fb_has_loaded_color &&
+                                 (gmem_active_tiles >= 2u || fb_rp_pixels >= 500000ULL);
+-                            if (!pre_vsc_fb_guard_disabled() &&
++                            // The Rust planner and the native tile check must both have
++                            // accepted this pass already. Do not promote a SYSMEM request.
++                            // Only reconsider the A740 persistent-1x cost preference,
++                            // never a semantic or memory guard. Keep small overlays and
++                            // expensive tile replay on the conventional path.
++                            if (sheng_direct && fb_persistent_1x_ok && cur_end_ci == end_ci &&
++                                !raster_order_feedback && merged.fb_mask == 1u &&
++                                pass_draw_count >= 5u && merged.ordered_reads >= 2u * gmem_active_tiles &&
++                                pass_draw_count <= 12u && fb_fetch_barrier_count < pass_draw_count &&
++                                scissor_clip.active && gmem_active_tiles >= 2u &&
++                                gmem_active_tiles <= 3u && !pre_vsc_fb_guard_disabled()) {
++                                const auto &c = scissor_clip.rect;
++                                const uint64_t box = uint64_t(c.x1 - c.x0) * (c.y1 - c.y0);
++                                const auto &rt = rp.colors[0];
++                                // Require the full aligned blit footprint in the backing BO.
++                                sheng_keep = box >= 65536u && box * 4u <= sheng_area &&
++                                    c.x1 <= rp.render_width && c.y1 <= rp.render_height &&
++                                    (rt.va & 63u) == 0u && (rt.stride_bytes & 63u) == 0u &&
++                                    rt.stride_bytes >= uint64_t(plan.resolve_w_aligned) * 8u &&
++                                    rt.size_bytes >= uint64_t(rt.stride_bytes) * plan.resolve_h_aligned;
++                                sheng_batch.offered += sheng_keep;
++                                sheng_keep = sheng_keep && sheng_tile_trial;
++                            }
++                            if (!sheng_keep && !pre_vsc_fb_guard_disabled() &&
+                                 !a750_linear_heavy_fb_keep_gmem &&
+                                 !a750_vsc_fb_keep_gmem &&
+                                 (fb_persistent_1x_ok ||
+@@ -6859,12 +7066,11 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                                 st = writer.emit_a750_bv_wait_for_br(false);
+                                 if (st != NM_EMIT_OK) return st;
+                             }
+-                            // Mesa Turnip tu_pipeline.cc:3823-3835: FLUSH_PER_OVERLAP_AND_OVERWRITE is
+-                            // only needed in GMEM for explicit raster-order feedback (raster_order_group),
+-                            // NOT for subpass FB-fetch separated by explicit emit_a740_gmem_fb_fetch_barrier()!
+-                            // Setting it globally on GMEM FB-fetch passes serializes overlapping triangles
+-                            // across every tile (+138 ms on WLE 6-MRT G-buffer, +12 ms on transparents).
+-                            const bool gmem_fb_order = raster_order_feedback;
++                            // On A740 a framebuffer read can depend on an earlier primitive
++                            // in this draw even without a declared raster-order group.
++                            // Leave ordinary geometry and single-primitive fetch passes alone.
++                            const bool gmem_fb_order = raster_order_feedback ||
++                                (writer.chip_id() == NM_ADRENO740_CHIP_ID && merged.fb_overlap);
+                             st = emit_gmem_pass_preamble(writer, rp, plan, gmem_fb_order, gmem_ccu_active,
+                                                          sep_stencil_ptr, cb_pass);
+                             if (st != NM_EMIT_OK) return st;
+@@ -7614,6 +7820,10 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                                 t_prof.cur_barriers = 0u;
+                                 t_prof.entries.push_back(pe);
+                             }
++                            if (sheng_keep) {
++                                ++sheng_batch.kept;
++                                sheng_batch.tiles += gmem_active_tiles;
++                            }
+                             batch_gmem_emitted += 1ULL;
+                             if (rp.sample_count > 1u) {
+                                 batch_msaa_gmem_emitted += 1ULL;
+@@ -7825,9 +8035,32 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                             }
+                         }
+                     }
++                    // A new PassInnerState has no cached viewport. The existing inspector
++                    // rejects an unscissored draw, multi-viewport, indexed viewport
++                    // output or unknown command. An explicit VP0 replaces all 15
++                    // default registers before the first direct draw. Emit that
++                    // command unchanged, including validation, even on the fast chain.
++                    const bool sheng_single = sheng_mode && rp.color_count == 1u &&
++                        rp.colors[0].pixel_format != NM_FMT_NONE && rp.sample_count == 1u &&
++                        rp.reserved <= 1u && !rp.has_depth_stencil && !sep_stencil_ptr;
++                    // A fetch barrier orders memory. It does not consume viewport
++                    // registers. A real viewport-zero command dominates the first
++                    // draw on this path. Keep pre-fetch, every explicit barrier,
++                    // raster order and all later viewport changes intact.
++                    const bool sheng_fetch_vp = sheng_direct && sys_has_draws && sheng_single &&
++                        facts.fb_mask == 1u && sys_fb_raster_order && !need_msaa_gmem_clear_prepass;
++                    const bool sheng_elide = sheng_fetch_vp || (sheng_mode >= 2u && sheng_single &&
++                        sys_has_draws && facts.explicit_vp0 && facts.sc_clip_ok &&
++                        !facts.indirect && !facts.fb_mask && !sys_fb_raster_order &&
++                        !sys_has_any_barrier && !pass_has_uav_writes && !oq_vis_va &&
++                        cur_pass_oq.slots.empty() && !resolve_mask && !need_msaa_gmem_clear_prepass &&
++                        unsplittable && rp.render_width <= 16384u && rp.render_height <= 16384u);
++                    bool sheng_replayed = false;
+                     st = emit_sysmem_render_pass_begin_mrt(writer, rp, resolve_colors, resolve_mask,
+                                                            raster_order_feedback, sep_stencil_ptr,
+-                                                           sys_has_draws);
++                                                           sys_has_draws, sheng_elide,
++                                                           sheng_single && sheng_state_enabled
++                                                               ? &sheng_replayed : nullptr);
+                     if (st != NM_EMIT_OK) return st;
+                     if (prof_is_armed() && prof_sys_start != UINT32_MAX && t_prof.entries.size() < 512u) {
+                         NmPm4PassProfileEntry pe{};
+@@ -7861,6 +8094,40 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                         cur_pass_state.oq_slots = &cur_pass_oq.slots;
+                     }
+                     batch_sysmem_emitted += 1ULL;
++                    if (sheng_mode) {
++                        const uint64_t pixels = uint64_t(rp.render_width) * rp.render_height;
++                        ++sheng_batch.sys;
++                        sheng_batch.saved += sheng_fetch_vp;
++                        sheng_batch.pixels += pixels;
++                        if (pixels <= 65536u) ++sheng_batch.small;
++                        else if (pixels <= 262144u) ++sheng_batch.medium;
++                        else if (pixels <= 1048576u) ++sheng_batch.large;
++                        else ++sheng_batch.panel;
++                        sheng_batch.one_draw += facts.draws == 1u;
++                        sheng_batch.feedback += sys_fb_raster_order;
++                        sheng_batch.explicit_vp += facts.explicit_vp0;
++                        sheng_batch.elided += sheng_elide;
++                        if (sheng_single) {
++                            const auto &color = rp.colors[0];
++                            ++sheng_batch.single;
++                            sheng_batch.clear += color.load_action == NM_LOAD_ACTION_CLEAR;
++                            sheng_batch.load += color.load_action == NM_LOAD_ACTION_LOAD;
++                            sheng_batch.store += color.store_action == NM_STORE_ACTION_STORE;
++                            sheng_batch.tiled += color.layout == NM_LAYOUT_TILED_6_3;
++                            sheng_batch.ubwc += color.layout == NM_LAYOUT_UBWC_4;
++                            sheng_batch.fp16 += color.pixel_format == NM_FMT_RGBA16_FLOAT;
++                            if (pixels > 1048576u && color.pixel_format == NM_FMT_RGBA16_FLOAT) {
++                                ++sheng_batch.large_fp;
++                                sheng_batch.big_clear += color.load_action == NM_LOAD_ACTION_CLEAR;
++                                sheng_batch.big_load += color.load_action == NM_LOAD_ACTION_LOAD;
++                                sheng_batch.big_ubwc += color.layout == NM_LAYOUT_UBWC_4;
++                                sheng_batch.big_feedback += sys_fb_raster_order;
++                                sheng_batch.big_one += facts.draws == 1u;
++                            }
++                            sheng_batch.replayed += sheng_replayed;
++                            sheng_batch.direct += sheng_replayed && sheng_elide;
++                        }
++                    }
+                     // Adreno 750/A7XX Sysmem Hardware LRZ (intra-pass CLEAR + cross-pass LOAD persistence
+                     // across Depth Pre-Pass -> G-Buffer Pass, with instant A/B kill-switches).
+                     static const bool sDisableLrz = []() {
+@@ -8028,6 +8295,7 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+                             break;
+                         }
+                     }
++                    cur_pass_state.sheng_scissor = sheng_direct && !need_msaa_gmem_clear_prepass;
+                     cur_pass_state.pass_has_ubwc_color = pass_has_ubwc_color;
+                     cur_pass_state.pass_raster_order_feedback = raster_order_feedback;
+                     cur_pass_state.single_prim_flush_active = raster_order_feedback;
+@@ -11125,6 +11393,21 @@ static NmEmitStatus emit_command_batch_core(const NmCommandBatchHeader &hdr,
+         if (batch_gmem_emitted > 0ULL) {
+             g_pm4_gmem_emitted.fetch_add(batch_gmem_emitted, std::memory_order_relaxed);
+         }
++        if (sheng_batch.sys) {
++            // Only elapsed CPU-side encoding time, including preemption.
++            // This does not time GPU execution or individual passes.
++            const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                EmitClock::now() - sheng_start).count();
++            const auto ns = dt > 0 ? static_cast<uint64_t>(dt) : 0u;
++            sheng_batch.timed_batches = 1u;
++            sheng_batch.elapsed_ns = ns;
++            sheng_batch.over_250us = (ns >= 250000u);
++            sheng_batch.over_1ms = (ns >= 1000000u);
++            sheng_batch.over_3ms = (ns >= 3000000u);
++            sheng_publish_passes(sheng_batch);
++        } else if (sheng_batch.linear) {
++            sheng_publish_passes(sheng_batch);
++        }
+         if (batch_sysmem_emitted > 0ULL) {
+             g_pm4_sysmem_emitted.fetch_add(batch_sysmem_emitted, std::memory_order_relaxed);
+         }
+diff --git a/cpp/pm4-a740/src/sysmem_3d.cpp b/cpp/pm4-a740/src/sysmem_3d.cpp
+index 846f9185c480c60fa6f5c670f0a93790f6446f1d..e8f97905d0c7fe7b2b6bf0f115e19d5660cde866 100644
+--- a/cpp/pm4-a740/src/sysmem_3d.cpp
++++ b/cpp/pm4-a740/src/sysmem_3d.cpp
+@@ -749,7 +749,9 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
+                                                uint32_t resolve_mask,
+                                                bool raster_order_feedback,
+                                                const NmRenderPassAttachmentDesc *sep_stencil,
+-                                               bool pass_has_draws) {
++                                               bool pass_has_draws,
++                                               bool explicit_viewport,
++                                               bool *sheng_replayed) {
+     // Phase 3 Layer 1/5/7: Sysmem direct rendering (Multi-MRT 1..8, MSAA 2x/4x + post-pass A2D resolve).
+     if (pl.render_mode != NM_RENDER_MODE_SYSMEM || pl.color_count > 8u) {
+         return NM_EMIT_FAIL(NM_EMIT_ERR_UNSUPPORTED_FEATURE);
+@@ -1465,7 +1467,8 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
+         };
+         NmEmitStatus fst = writer.emit_context_reg_bunch(fc_bunch, sizeof(fc_bunch) / sizeof(fc_bunch[0]));
+         if (fst != NM_EMIT_OK) return fst;
+-        return emit_metal_default_dynamic_state(writer, pl.render_width, pl.render_height);
++        return writer.emit_sheng_defaults(pl.render_width, pl.render_height,
++                                       explicit_viewport, sheng_replayed);
+     }
+     writer.invalidate_sysmem_fast_chain();
+ 
+@@ -2055,7 +2058,8 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
+     // Reset full Metal default dynamic render-encoder state at every Sysmem pass begin
+     // so zero depth/stencil/blend-color/depth-bias/cull/winding/clip/viewport/prefetch/restart
+     // state can ever leak from a preceding pass in the same command buffer.
+-    return emit_metal_default_dynamic_state(writer, pl.render_width, pl.render_height);
++    return writer.emit_sheng_defaults(pl.render_width, pl.render_height,
++                                       explicit_viewport, sheng_replayed);
+ }
+ 
+ NmEmitStatus emit_sysmem_render_pass_end(IbWriter &writer) {
+@@ -3713,7 +3717,8 @@ uint32_t calc_guardband_a740(float offset, float scale) {
+ //      + GRAS_CL_VIEWPORT_ZCLAMP[idx] + RB_VIEWPORT_ZCLAMP_{MIN,MAX} + GRAS_CL_GUARDBAND_CLIP_ADJ
+ //   2. Contiguous PKT4 (or per-slot PKT4): GRAS_SC_SCREEN_SCISSOR[idx].{TL,BR}
+ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportScissorPayload *pls,
+-                                           uint32_t count, uint32_t max_rt_w, uint32_t max_rt_h) {
++                                           uint32_t count, uint32_t max_rt_w, uint32_t max_rt_h,
++                                           bool sheng_scissor_only) {
+     if (!pls || count == 0u || count > 16u) {
+         return NM_EMIT_ERR_INVALID_ARGUMENT;
+     }
+@@ -3870,7 +3875,10 @@ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportSci
+     bunch[bunch_n++] = {rbzmax.reg, static_cast<uint32_t>(rbzmax.value)};
+     bunch[bunch_n++] = {gb.reg, static_cast<uint32_t>(gb.value)};
+ 
+-    NmEmitStatus st = writer.emit_context_reg_bunch(bunch, bunch_n);
++    // Only omit the identical 13-register projection for a validated
++    // single viewport. The actual screen scissor is always encoded below.
++    const bool retained = sheng_scissor_only && count == 1u && contiguous_from_zero && bunch_n == 13u;
++    NmEmitStatus st = retained ? NM_EMIT_OK : writer.emit_context_reg_bunch(bunch, bunch_n);
+     if (st != NM_EMIT_OK) return st;
+ 
+     // 4. GRAS_SC_SCREEN_SCISSOR[idx].{TL,BR} via PKT4 (matching golden sub3.txt:3511 and
+@@ -4194,7 +4202,7 @@ NmEmitStatus emit_blend_color_state(IbWriter &writer, float r, float g, float b,
+ // late-pass stencil/depth/blend-color/depth-bias/cull/winding/viewport/scissor/prefetch state
+ // NEVER leaks into Draw #1 of subsequent tiles while adding 0 dwords/tile for untouched categories.
+ NmEmitStatus emit_metal_default_dynamic_state(IbWriter &writer, uint32_t render_w, uint32_t render_h,
+-                                              uint32_t reset_mask) {
++                                              uint32_t reset_mask, bool explicit_viewport) {
+     NmEmitStatus st = NM_EMIT_OK;
+     if ((reset_mask & NM_DYN_RESET_DEPTH_STENCIL) != 0u) {
+         NmDepthStencilPayload def_ds{};
+@@ -4214,7 +4222,9 @@ NmEmitStatus emit_metal_default_dynamic_state(IbWriter &writer, uint32_t render_
+             NM_CULL_NONE, true);
+         if (st != NM_EMIT_OK) return st;
+     }
+-    if ((reset_mask & NM_DYN_RESET_VIEWPORT) != 0u && render_w > 0u && render_h > 0u) {
++    // Keep RESET_ALL intact. The LRZ disable below must still run.
++    if (!explicit_viewport && (reset_mask & NM_DYN_RESET_VIEWPORT) != 0u &&
++        render_w > 0u && render_h > 0u) {
+         NmViewportScissorPayload def_vp{};
+         def_vp.width = static_cast<float>(render_w);
+         def_vp.height = static_cast<float>(render_h);
+@@ -4249,6 +4259,84 @@ NmEmitStatus emit_metal_default_dynamic_state(IbWriter &writer, uint32_t render_
+     return NM_EMIT_OK;
+ }
+ 
++// Retain the stock generated register values and packet order. This is private
++// to an A740 compositor process. No GPU VA, view dimensions or surface state is
++// stored. Packet counts are checked at initialization against the pinned code.
++namespace {
++struct ShengDefaultState {
++    static constexpr uint32_t head = 27u; // depth/stencil, blend and bias
++    static constexpr uint32_t tail = 12u; // prefetch, restart and LRZ
++    static constexpr uint32_t words = head + tail;
++    uint32_t image[words]{};
++    bool ready = false;
++};
++
++ShengDefaultState sheng_build_defaults() {
++    ShengDefaultState out{};
++    IbLimits limits{};
++    limits.max_dwords_per_ib = 512u;
++    limits.skip_reloc_tables = true;
++    IbWriter src(limits);
++    auto encode = [&](uint32_t mask) {
++        src.reset_scratch(NM_ADRENO740_CHIP_ID);
++        return src.ensure_budget(96u, 0u, 0u, NM_IB_SEG_CONTAINS_RENDER_PASS) == NM_EMIT_OK &&
++               src.begin_pass(1u, true) == NM_EMIT_OK && src.word_count() == 0u &&
++               emit_metal_default_dynamic_state(src, 1u, 1u, mask, true) == NM_EMIT_OK &&
++               src.end_pass(1u) == NM_EMIT_OK;
++    };
++    if (!encode(NM_DYN_RESET_ALL) || src.word_count() != out.words) return out;
++    std::memcpy(out.image, src.scratch_words().data(), sizeof(out.image));
++    if (!encode(NM_DYN_RESET_DEPTH_STENCIL | NM_DYN_RESET_BLEND_COLOR | NM_DYN_RESET_DEPTH_BIAS) ||
++        src.word_count() != out.head ||
++        std::memcmp(out.image, src.scratch_words().data(), out.head * sizeof(uint32_t))) return out;
++    // Both spans consist solely of register writes. Never replay raw commands.
++    for (uint32_t pos = 0; pos < out.words;) {
++        const uint32_t packet = out.image[pos];
++        const uint32_t count = packet & 0x7fu;
++        const uint32_t reg = (packet >> 8u) & 0xffffu;
++        if (!reg || !count || count >= 0x7fu || pos + 1u + count > out.words ||
++            packet != pm4_pkt4_hdr(static_cast<uint16_t>(reg), static_cast<uint16_t>(count))) return out;
++        pos += 1u + count;
++    }
++    out.ready = true;
++    return out;
++}
++} // namespace
++
++NmEmitStatus IbWriter::emit_sheng_defaults(uint32_t w, uint32_t h, bool explicit_viewport,
++                                          bool *replayed) {
++    auto original = [&]() {
++        return emit_metal_default_dynamic_state(*this, w, h, NM_DYN_RESET_ALL, explicit_viewport);
++    };
++    if (!replayed) return original();
++    *replayed = false;
++    if (chip_id() != NM_ADRENO740_CHIP_ID || !w || !h || w > 16384u || h > 16384u ||
++        !segment_open_ || batch_.segments.empty()) return original();
++    static const ShengDefaultState regs = sheng_build_defaults();
++    // Reserve no slots and do not touch state on a miss. Even a partial write
++    // on an undersized IB must return the same error and prefix as the control.
++    constexpr uint32_t viewport_words = 30u;
++    const uint64_t required = uint64_t(batch_.segments.back().word_count) +
++                              regs.words + (explicit_viewport ? 0u : viewport_words);
++    if (!regs.ready || segment_bo_dwords(required, current_segment_ib2_dwords_) >
++                       limits_.max_dwords_per_ib) return original();
++    auto emit_regs = [&](const uint32_t *p, uint32_t n) {
++        // Same side effects as emit_pkt4. emit_raw_words would invalidate the
++        // MRT fast chain and change cache barriers in subsequent passes.
++        break_sds_coalesce();
++        NmEmitStatus st = claim_ib1_words(n);
++        if (st == NM_EMIT_OK) append_claimed_words(p, n);
++        return st;
++    };
++    NmEmitStatus st = emit_regs(regs.image, explicit_viewport ? regs.words : regs.head);
++    if (st == NM_EMIT_OK && !explicit_viewport) {
++        st = emit_metal_default_dynamic_state(*this, w, h, NM_DYN_RESET_VIEWPORT, false);
++        if (st == NM_EMIT_OK) st = emit_regs(regs.image + regs.head, regs.tail);
++    }
++    *replayed = (st == NM_EMIT_OK);
++    return st;
++}
++
+ NmEmitStatus emit_sysmem_lrz_clear_event_only(IbWriter &writer) {
+     NmEmitStatus st = writer.emit_reg32(GRAS_LRZ_CNTL(A7XX, .enable = true));
+     if (st != NM_EMIT_OK) return st;
+diff --git a/cpp/pm4-a740/tests/pm4_a740_test.cpp b/cpp/pm4-a740/tests/pm4_a740_test.cpp
+index c95db17be35a96d72d31bc02949f9e268f0a2bcd..af012b2507ce019c3236660245379451e67f7506 100644
+--- a/cpp/pm4-a740/tests/pm4_a740_test.cpp
++++ b/cpp/pm4-a740/tests/pm4_a740_test.cpp
+@@ -8719,6 +8719,61 @@ void test_nm02_gmem_ib2_outlining_and_guardrails() {
+         nm::pm4::SegmentedBatch batch{};
+         assert(nm::pm4::emit_command_batch(bytes.data(), bytes.size(), as_gen, lim, batch) == NM_EMIT_OK);
+         assert(batch.segments.size() == 1u);
++        // An inter-draw framebuffer barrier cannot order overlapping primitives
++        // within a draw. Keep the fast path for one full-screen triangle.
++        auto fetch_order = [&](uint32_t chip, uint32_t prim, uint32_t count, uint32_t instances,
++                               uint32_t opcode = NM_CMD_DRAW_PRIMITIVES, bool fetch = true) {
++            auto variant = cmds;
++            auto resources = ress;
++            auto payload = pl;
++            if (!fetch) {
++                auto ordinary = pso;
++                ordinary.fs_flags = 0;
++                // Only the *second* pipeline reads the attachment. It draws one triangle.
++                memcpy(payload.data() + variant[1].payload_offset, &ordinary, sizeof(ordinary));
++            }
++            auto &draw = variant.at(3);
++            assert(draw.opcode == NM_CMD_DRAW_PRIMITIVES);
++            if (opcode == NM_CMD_DRAW_PRIMITIVES) {
++                draw.inline_args[0] = prim;
++                draw.inline_args[1] = static_cast<uint64_t>(count) << 32;
++                draw.inline_args[2] = instances;
++            } else {
++                resources.push_back(make_res(13, NM_RES_BUFFER, 0x0000000180000000ULL, 4096, as_gen));
++                draw.opcode = opcode;
++                draw.resource_start = 3u;
++                draw.resource_count = 1u;
++                draw.inline_args[0] = resources[3].gpu_addr.va;
++                if (opcode == NM_CMD_DRAW_INDEXED_PRIMITIVES) {
++                    draw.inline_args[1] = prim | (static_cast<uint64_t>(NM_INDEX_TYPE_UINT16) << 32);
++                    draw.inline_args[2] = count | (static_cast<uint64_t>(instances) << 32);
++                    draw.inline_args[4] = 4096ULL;
++                } else {
++                    assert(opcode == NM_CMD_DRAW_PRIMITIVES_INDIRECT);
++                    draw.inline_args[1] = prim | (1ULL << 32);
++                    draw.inline_args[2] = 16ULL;
++                }
++            }
++            auto stream = build_batch(as_gen, variant, resources, rels, {}, payload);
++            auto gpu = lim;
++            gpu.chip_id = chip;
++            nm::pm4::SegmentedBatch result{};
++            assert(nm::pm4::emit_command_batch(stream.data(), stream.size(), as_gen, gpu, result) == NM_EMIT_OK);
++            uint32_t sc = 0;
++            assert(last_reg_value(result.words, 0x80a0u /* GRAS_SC_CNTL */, &sc));
++            return (sc >> 3u) & 3u;
++        };
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 3, 1) == 0u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 768, 1) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 3, 2) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_STRIP, 4, 1) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_LINE_LIST, 2, 1) == 0u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_POINT_LIST, 2, 1) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 3, 1, NM_CMD_DRAW_INDEXED_PRIMITIVES) == 0u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 6, 1, NM_CMD_DRAW_INDEXED_PRIMITIVES) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 0, 0, NM_CMD_DRAW_PRIMITIVES_INDIRECT) == 3u);
++        assert(fetch_order(NM_ADRENO740_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 768, 1, NM_CMD_DRAW_PRIMITIVES, false) == 0u);
++        assert(fetch_order(NM_ADRENO750_CHIP_ID, NM_PRIM_TRIANGLE_LIST, 768, 1) == 0u);
+         // Must STAY in GMEM + IB2. With zero-split inline IB2 FB-load (default), the SB6_FS_TEX
+         // load is spliced once into the single body IB2 (1 CP_INDIRECT_BUFFER patch per tile +
+         // 2 IB2-in-IB2 patches for CP_LOAD_STATE6_FRAG and SP_PS_TEXMEMOBJ_BASE). With
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index c533f5d03a051b5490855d9100b655b96966f11d..ae1c8da9fb77363700f5b1ff0d2bb884a2e8b35c 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -155,6 +155,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include <vector>
+ #include "ShengRetireScratch.h"
+ #include "ShengFetchRegions.h"
++#include "../../cpp/pm4-a740/include/pm4_a740/ShengPassStats.h"
+ 
+ #define NM_V2_INLINE_FORMAT_HELPERS 1
+ #include "NativeMetalV2FFI.h"
+@@ -10566,6 +10567,59 @@ nmv2_ios_root_unlocked:
+                        (unsigned long long)shengFetchStats.disjoint.load(std::memory_order_relaxed),
+                        (unsigned long long)shengFetchStats.later.load(std::memory_order_relaxed),
+                        (unsigned long long)shengFetchStats.saturated.load(std::memory_order_relaxed));
++                static const bool allow = []() {
++                    const char *v = getenv("NATIVE_METAL_DISABLE_SHENG_VP");
++                    return !v || !*v || *v == '0';
++                }();
++                ShengPassStats p{};
++                // Keep the first two minutes and the first 1024 submissions
++                // on the ordinary path. No timer, extra thread or forced redraw.
++                static const uint64_t first = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++                static const bool compose = []() {
++                    const char *v = getenv("NATIVE_METAL_DISABLE_SHENG_COMPOSE");
++                    return !v || !*v || *v == '0';
++                }();
++                const bool active = compose && n >= 1024u &&
++                    clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - first >= 120000000000ULL;
++                if (sheng_pm4_compositor_snapshot(&p, allow, active)) {
++                    os_log(nm_v2_os_log(),
++                           "nmv2-sheng-size-v1 n=%{public}u sys=%{public}llu small=%{public}llu medium=%{public}llu large=%{public}llu over=%{public}llu pixels=%{public}llu one=%{public}llu fb=%{public}llu vp=%{public}llu elide=%{public}llu lost=%{public}llu",
++                           n, (unsigned long long)p.sys, (unsigned long long)p.small,
++                           (unsigned long long)p.medium, (unsigned long long)p.large,
++                           (unsigned long long)p.panel, (unsigned long long)p.pixels,
++                           (unsigned long long)p.one_draw, (unsigned long long)p.feedback,
++                           (unsigned long long)p.explicit_vp, (unsigned long long)p.elided,
++                           (unsigned long long)p.dropped);
++                    os_log(nm_v2_os_log(),
++                           "nmv2-sheng-rt-v1 n=%{public}u single=%{public}llu clear=%{public}llu load=%{public}llu store=%{public}llu tiled=%{public}llu ubwc=%{public}llu fp16=%{public}llu lost=%{public}llu",
++                           n, (unsigned long long)p.single, (unsigned long long)p.clear,
++                           (unsigned long long)p.load, (unsigned long long)p.store,
++                           (unsigned long long)p.tiled, (unsigned long long)p.ubwc,
++                           (unsigned long long)p.fp16, (unsigned long long)p.dropped);
++                    os_log(nm_v2_os_log(),
++                           "nmv2-sheng-state-v1 n=%{public}u single=%{public}llu hit=%{public}llu direct=%{public}llu big=%{public}llu clear=%{public}llu load=%{public}llu ubwc=%{public}llu fb=%{public}llu one=%{public}llu lost=%{public}llu",
++                           n, (unsigned long long)p.single, (unsigned long long)p.replayed,
++                           (unsigned long long)p.direct, (unsigned long long)p.large_fp,
++                           (unsigned long long)p.big_clear, (unsigned long long)p.big_load,
++                           (unsigned long long)p.big_ubwc, (unsigned long long)p.big_feedback,
++                           (unsigned long long)p.big_one, (unsigned long long)p.dropped);
++                    os_log(nm_v2_os_log(),
++                           "nmv2-sheng-encode-v1 n=%{public}u batches=%{public}llu ns=%{public}llu us250=%{public}llu ms1=%{public}llu ms3=%{public}llu lost=%{public}llu",
++                           n, (unsigned long long)p.timed_batches, (unsigned long long)p.elapsed_ns,
++                           (unsigned long long)p.over_250us, (unsigned long long)p.over_1ms,
++                           (unsigned long long)p.over_3ms, (unsigned long long)p.dropped);
++                    os_log(nm_v2_os_log(),
++                           "nmv2-sheng-compose-v1 n=%{public}u on=%{public}u linear=%{public}llu fetch=%{public}llu raster=%{public}llu planned=%{public}llu bounded=%{public}llu reads=%{public}llu barriers=%{public}llu offered=%{public}llu kept=%{public}llu tiles=%{public}llu saved=%{public}llu clipped=%{public}llu scissors=%{public}llu lost=%{public}llu",
++                           n, unsigned(allow && active),
++                           (unsigned long long)p.linear, (unsigned long long)p.fetch,
++                           (unsigned long long)p.raster, (unsigned long long)p.planned,
++                           (unsigned long long)p.bounded, (unsigned long long)p.reads,
++                           (unsigned long long)p.barriers, (unsigned long long)p.offered,
++                           (unsigned long long)p.kept, (unsigned long long)p.tiles,
++                           (unsigned long long)p.saved, (unsigned long long)p.clipped,
++                           (unsigned long long)p.scissors,
++                           (unsigned long long)p.dropped);
++                }
+             }
+             NmPm4PassEmitStats ps{};
+             NmPm4FbGuardStats fb{};

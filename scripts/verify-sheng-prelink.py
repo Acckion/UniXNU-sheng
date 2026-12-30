@@ -88,9 +88,9 @@ def verify(ctx, kernel, directory):
     image = Image((first / "kernel.macho").read_bytes())
     layout = inspect(image, a["statistics"], Image)
     reviewed_data = verify_bindings(image, Image, compiled)
-    import sheng_ioa2
+    from sheng import sheng_ioa2
     audio = sheng_ioa2.check_image(image, Image)
-    import sheng_software_aes
+    from sheng import sheng_software_aes
     service = sheng_software_aes.check_image(image, Image)
     return dict(independent_prelink=True, service=service, audio=audio, layout=layout, candidate_sha256=a["candidate_sha256"],
                 candidate_bytes=a["candidate_bytes"], map_sha256=sha(first / "kernel.map.json"),

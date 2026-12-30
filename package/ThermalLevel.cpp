@@ -348,3 +348,6 @@ extern "C" unsigned sheng_thermal_level_row(char *row, unsigned size) {
     if (!native_thermal_level_state || !row || size < 2) return 0;
     return thermal_level_row(row, size, native_thermal_level_state, &gLevel, &gUse);
 }
+
+// sheng vs fuxi: Read available sheng sensor channels and tolerate optional telemetry. Phone-only
+// thermal inputs are not wired on the tablet.

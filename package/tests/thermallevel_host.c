@@ -199,3 +199,6 @@ int main(void) {
   printf("thermallevel_host: ok\n");
   return 0;
 }
+
+// sheng vs fuxi: Use tablet sensor inputs and matching trip points. Phone-specific charger and skin
+// tests depend on other sensors.

@@ -24,3 +24,6 @@ extern "C" void sheng_battery_probe(void) {
     if (OSMetaClass::postModLoad(handle)) {native_battery_stats[0] = -11; return;}
     sheng_battery_start();
 }
+
+// sheng vs fuxi: Require an explicit battery or adsp=2 request so an unconfigured tablet never
+// starts the battery client by default.

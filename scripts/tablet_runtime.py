@@ -3,39 +3,134 @@
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
 
-import appinst_policy
-import tablet_appinst
-import tablet_validation as validation
-import tablet_wallpaper as wall
-
-# Keep the existing import surface for mounted builds and verification tools.
-from tablet_display import display, sign_owner_program
-from tablet_validation import DISPLAY_ABI, ENDPOINT, ORIGINAL, check, digest, validate
+from sheng import tablet_wallpaper as wall
 
 HERE = Path(__file__).resolve().parent
 CHECK = "sheng-selfcheck"
 LABEL = "org.unixnu." + CHECK
 JOB = LABEL + ".plist"
+# Compatibility ABI of the existing sheng B1 display endpoint. Only this one file
+# from the earlier tablet image is an input. Never take its old shared library.
+ENDPOINT = "e23b63bf05c68204ad0b14ab93a6be7b390411ae748e1f831abda9d2c3c21b1d"
+DISPLAY_ABI = "UniXNUAppSync.dylib"
+ORIGINAL = "fbba7fd2925990dd859b24629ecab5cdbf6f2fac8c1c357ec0f9e412ded75559"
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def layout_version(image):
+    """Distinguish an archived probe from the six-parent check in new builds."""
+    check(b"layout-v1 visible=" in image, "missing original OS path probe")
+    tag = b"parents-v2 visible=" in image
+    fixed = b"/private/var/containers/Data/InternalDaemon\0" in image
+    check(tag == fixed, "incomplete parent directory probe")
+    return 2 if tag else 1
+
+
+def temp_observer(image):
+    """Keep the six-parent v2 mask stable. Verify the extra record independently."""
+    tag = b"temp-v1 mobile=" in image
+    markers = (b"/private/var/mobile/tmp\0", b"/private/var/tmp\0",
+               b"/private/var/containers/Temp\0", b"/private/var/containers/Data\0",
+               b"/private/var/mobile/Containers\0", b"/private/var/mobile/Library/Caches\0")
+    check(all((s in image) == tag for s in markers), "partial temporary directory observer")
+    if tag:
+        check(layout_version(image) == 2 and b"/private/var/mobile/Containers/Temp\0" in image
+              and b"/private/var/mobile/Containers/Data/InternalDaemon\0" in image,
+              "unexpected temporary directory topology")
+    return tag
+
+
+TYPE_PLUGINS = {
+    'AMSAccountAuthenticationPlugin': ('iTunesStore',),
+    'AppleIDAuthentication': ('AppleID', 'AppleAccount'),
+    'AppleIDSSOAuthenticationPlugin': ('AppleIDAuthentication',),
+    'CloudKitAuthenticationPlugin': ('CloudKit',),
+}
+
+
+def type_observer(image):
+    tag = b'types-v1 round=%u match=' in image
+    markers = [b'types-v1 skipped\0', b'types-v1 round=%u timeout\0',
+               b'accountTypeWithAccountTypeIdentifier:\0',
+               *[b'com.apple.account.' + name.encode('ascii') + b'\0'
+                 for kinds in TYPE_PLUGINS.values() for name in kinds]]
+    check(all((s in image) == tag for s in markers), 'partial type observer')
+    if tag:
+        check(temp_observer(image), 'type observer requires layout context')
+    return tag
+
+
+def sign_owner_program(path, identifier):
+    subprocess.run(["codesign", "--force", "--sign", "-", "--pagesize", "16384",
+                    "--digest-algorithm", "sha256", "--identifier", identifier, path], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", path], check=True)
+
+
+def display(root, endpoint, out):
+    check(digest(root / "usr/libexec/backboardd") == ORIGINAL, "different OS display ABI")
+    check(endpoint.is_file() and digest(endpoint) == ENDPOINT, "expected the 24A446 B1 display endpoint")
+    lib = out / "lib" / DISPLAY_ABI
+    tool = out / "libexec/backboardd"
+    for file in (tool, lib):
+        file.parent.mkdir(parents=True)
+    tool.write_bytes(endpoint.read_bytes())
+    check(digest(tool) == ENDPOINT, "display endpoint changed")
+    tool.chmod(0o755)
+    subprocess.run(["codesign", "--verify", "--strict", tool], check=True)
+    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+    subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64e-apple-ios27.0",
+                    "-isysroot", sdk, "-fobjc-arc", "-Os", "-Wall", "-Wextra", "-Werror",
+                    "-framework", "Foundation", "-dynamiclib", HERE / "appsync/BacklightMode.m",
+                    "-install_name", "/usr/lib/" + DISPLAY_ABI,
+                    "-Wl,-reexport_framework,Foundation", "-Wl,-compatibility_version,3000",
+                    "-Wl,-current_version,5027.0.69", "-Wl,-segalign,0x4000", "-o", lib], check=True)
+    sign_owner_program(lib, "org.unixnu.sheng.backlight")
+    return {"adapter_sha256": digest(lib), "endpoint_sha256": digest(tool)}
+
+
+def validate(settings):
+    check(settings.get("target") == "ios27" and settings.get("build") == "24A446"
+          and settings.get("page_size") == 16384 and settings.get("gpu_backend") == "native",
+          "require 24A446, 16 KiB and NativeMetal")
+    check(settings.get("apple_auth_compat") is False and settings.get("appsync") is False,
+          "this profile uses stock Apple account and installation services")
+    check(not settings.get("gpu_addon") and not settings.get("trust_cache") and
+          settings.get("gpu_addon_enabled", True), "build the runtime from source and original OS modules")
+    check(not settings.get("init_data") and Path(settings["data_ramdisk"]).is_file(),
+          "only a pre-existing matching Data seed is supported")
+    check(settings.get("wifi_launchd_cache") and settings.get("wifi_bin_prefix") == "wifi-bin"
+          and settings.get("wallpapers") == list(wall.SETS), "unexpected OS layout")
 
 
 def install(core, tree, settings, work, plugin, os_root=None):
     """Extend only the per-call core module. Preserve the upstream signing pass."""
-    appinst_policy.check_request(settings)
     validate(settings)
     mount, script, merge = core.os_mount, core.script, core.merge_launchd_cache
-    endpoint = validation.display_endpoint()
+    endpoint = os.environ.get("SHENG_B1_ENDPOINT")
+    check(endpoint, "supply the existing sheng B1 display endpoint via SHENG_B1_ENDPOINT")
     checkdir = work / CHECK
     subprocess.run([sys.executable, "-B", HERE / "tablet-selfcheck/build.py", "--out", checkdir],
                    check=True)
     sign_owner_program(checkdir / CHECK, LABEL)
+    check(type_observer((checkdir / CHECK).read_bytes()), "old self-check in new build")
     report = dict(wallpapers={}, selfcheck_sha256=digest(checkdir / CHECK),
+                  service_layout=2, temp_observer=True, type_observer=True,
                   build=settings["build"], account_services="stock", installer="stock")
-    client, report["appinst_sha256"] = tablet_appinst.build(tree, work / "native-appinst")
     mounted, overlays = [], []
     extra = work / "extra"
     extra.mkdir()
@@ -44,7 +139,8 @@ def install(core, tree, settings, work, plugin, os_root=None):
     @contextlib.contextmanager
     def scoped_mount(image, staging):
         with (contextlib.nullcontext(os_root) if os_root else mount(image, staging)) as root:
-            validation.validate_system(root)
+            version = plistlib.loads((root / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
+            check(version.get("ProductBuildVersion") == "24A446", "unexpected OS build")
             mounted.append(root)
             try:
                 yield root
@@ -100,10 +196,6 @@ def install(core, tree, settings, work, plugin, os_root=None):
                 program.write_bytes(data)
                 program.chmod(mode)
                 subprocess.run(["codesign", "--verify", "--strict", program], check=True)
-            dest = paths["wifi-bin"] / appinst_policy.NAME
-            check(not dest.exists() and not dest.is_symlink(), "appinst collision")
-            shutil.copyfile(client, dest)
-            dest.chmod(0o755)
             for source, parent in ((CHECK, paths["wifi-bin"]), (JOB, paths["daemons"])):
                 check(not (parent / source).exists(), "file collision")
                 shutil.copyfile(checkdir / source, parent / source)

@@ -1,0 +1,1374 @@
+Combined from the following sheng inputs at 7f6bdc6:
+  sheng-fs-uv-paired.patch
+  a740-barriers.patch
+  sheng-retained-scissor.patch
+  sheng-paired-clone.patch
+
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp b/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
+index dd7b1ecece89540fcd5b42ddfd7d238a77a43adb..003cce4a80f58c548cccbfd5e4d45eb9e3da101a 100644
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
+@@ -67,6 +67,7 @@ struct LoweringOptions {
+     std::unordered_map<std::string, StitchGraphDef> stitched_functions;
+     std::string standalone_stitch_symbol;
+     uint32_t mtlb_function_count = 0; // Functions in the caller's MTLB (diagnostics only)
++    bool sheng_fs_uv = false;
+ };
+ 
+ // Extracts the unmangled identifier from an Itanium C++ mangled symbol name:
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+index 5bea694825075b365d6b964428b9c0cde1d6e74f..b4bda80a65ea4104753111300677873cfbb120a0 100644
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -60,6 +60,7 @@ enum NmAirCompileFlags {
+     NM_AIR_FLAG_RASTER_SAMPLES_4 = 1u << 7, /* Render pipeline rasterSampleCount == 4 (air.get_num_samples) */
+     NM_AIR_FLAG_SINGLE_SAMPLE    = 1u << 8, /* Lower texture2d_ms/MS fb-fetch/sample queries to 1x 2D */
+     NM_AIR_FLAG_TIER2_ARGBUF     = 1u << 9, /* Lower air.indirect_buffer pointers as Tier-2 64-bit GlobalAddr / desc_set 2&3 */
++    NM_AIR_FLAG_SHENG_FS_UV      = 1u << 12, /* scoped FS coordinate variant */
+     NM_AIR_FLAG_BINNING_PASS     = 1u << 10, /* Compile position-only VSC binning VS variant (ir3 v->binning) */
+ };
+ 
+diff --git a/cpp/air-to-nir/src/air_cache.cpp b/cpp/air-to-nir/src/air_cache.cpp
+index dd5eaad4b7c11f865e7395779cbd83955fa72042..6ca11d19cc495462ebad32d653a2991a8f347dab 100644
+--- a/cpp/air-to-nir/src/air_cache.cpp
++++ b/cpp/air-to-nir/src/air_cache.cpp
+@@ -34,7 +34,7 @@ constexpr uint32_t kSemanticCompileFlagsMask =
+     NM_AIR_FLAG_ALLOW_FP16 | NM_AIR_FLAG_BINDLESS | NM_AIR_FLAG_FS_DESC_SET_1 |
+     NM_AIR_FLAG_RASTER_SAMPLES_2 | NM_AIR_FLAG_RASTER_SAMPLES_4 |
+     NM_AIR_FLAG_SINGLE_SAMPLE | NM_AIR_FLAG_TIER2_ARGBUF |
+-    NM_AIR_FLAG_BINNING_PASS;
++    NM_AIR_FLAG_BINNING_PASS | NM_AIR_FLAG_SHENG_FS_UV;
+ 
+ std::atomic<uint64_t> g_tmp_seq{1};
+ 
+diff --git a/cpp/air-to-nir/src/air_to_nir.cpp b/cpp/air-to-nir/src/air_to_nir.cpp
+index 2d2056a3025152ddaf5387f37b936fa39c1dd47d..ea957bf71d4aa25466e83d6c9727fc5b0e7fb0ad 100644
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -488,6 +488,93 @@ static bool collect_ptr_active_bases(const PointerRef &p,
+     return true;
+ }
+ 
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Only a fragment entry compiled in the optional sheng branch may carry a
++// selector. A texture-size check alone must never authorize a coordinate change.
++struct ShengFSUV {
++    bool possible = false;
++    unsigned slot = 0, samplers = 0;
++    std::vector<nir_tex_instr *> samples;
++
++    static bool accepts(AirStage stage, const LoweringOptions &o) {
++        return o.sheng_fs_uv && stage == AirStage::Fragment && o.bindless &&
++            o.fs_desc_set_1 && !o.binning_pass && o.raster_sample_count == 1u;
++    }
++    static bool direct(const PointerRef &p) {
++        return !p.is_null_tex && !p.is_null_or_dead_const && !p.null_tex_cond &&
++            !p.is_resource_array_ptr && !p.is_promoted_tp_argbuf && p.array_length <= 1u;
++    }
++    void observe(const std::string &name, const std::vector<AirVal> &args,
++                 const std::vector<NmAirInlineSamplerInfo> &inlined) {
++        if (!possible) return;
++        if (args.size() < 3u || !args[0].is_ptr || !args[1].is_ptr ||
++            !name.starts_with("air.sample_texture_2d.")) {
++            possible = false;
++            return;
++        }
++        const PointerRef &t = args[0].ptr, &s = args[1].ptr;
++        if (!direct(t) || !direct(s) || t.kind != PtrKind::Texture || t.tex_depth ||
++            t.tex_array || t.tex_dim != 2u || t.metal_index == 0u || t.metal_index >= 128u ||
++            (slot && slot != t.metal_index) || s.metal_index >= 16u) {
++            possible = false;
++            return;
++        }
++        slot = t.metal_index;
++        if (s.kind == PtrKind::Sampler) {
++            samplers |= 1u << s.metal_index;
++        } else if (s.kind != PtrKind::InlineSampler || s.metal_index >= inlined.size() ||
++                   inlined[s.metal_index].desc_slot != s.desc_slot ||
++                   inlined[s.metal_index].desc_set != 1u ||
++                   inlined[s.metal_index].unnormalized_coords) {
++            possible = false;
++        }
++    }
++
++    static bool supported(const nir_tex_instr *t) {
++        if (!t || t->is_array || t->is_shadow || t->sampler_dim != GLSL_SAMPLER_DIM_2D ||
++            t->coord_components != 2u ||
++            !(t->op == nir_texop_tex || t->op == nir_texop_txl || t->op == nir_texop_txb))
++            return false;
++        unsigned coords = 0, tex = 0, smp = 0;
++        for (unsigned i=0; i<t->num_srcs; ++i) {
++            const auto &s = t->src[i];
++            switch (s.src_type) {
++            case nir_tex_src_coord:
++                if (!s.src.ssa || s.src.ssa->bit_size != 32u || s.src.ssa->num_components != 2u)
++                    return false;
++                ++coords;
++                break;
++            case nir_tex_src_texture_handle: ++tex; break;
++            case nir_tex_src_sampler_handle: ++smp; break;
++            case nir_tex_src_lod:
++            case nir_tex_src_min_lod:
++            case nir_tex_src_bias: break;
++            default: return false; // includes offset, projector, gradient and compare
++            }
++        }
++        return coords == 1u && tex == 1u && smp == 1u;
++    }
++
++    // The private shader is never published as an application function.
++    // Its paired public shader always retains the original optimized inputs.
++    unsigned apply(nir_builder &b, bool reject) const {
++        if (reject || !possible || !slot || samples.empty()) return 0u;
++        for (const auto *t : samples) if (!supported(t)) return 0u;
++        const auto cursor = b.cursor;
++        for (auto *t : samples) {
++            const int i = nir_tex_instr_src_index(t, nir_tex_src_coord);
++            auto *src = &t->src[i].src;
++            nir_def *uv = src->ssa;
++            b.cursor = nir_before_instr(&t->instr);
++            nir_def *xy[2] = { nir_fsub(&b, nir_imm_float(&b,1.f), nir_channel(&b,uv,1)),
++                               nir_channel(&b,uv,0) };
++            nir_src_rewrite(src, nir_vec(&b,xy,2));
++        }
++        b.cursor = cursor;
++        return (slot << 16u) | samplers;
++    }
++};
++
+ class AirToNirLowerer {
+ public:
+     AirToNirLowerer(struct ir3_compiler *compiler,
+@@ -670,6 +757,7 @@ public:
+             return out;
+         }
+ 
++        sheng_fs_.possible = ShengFSUV::accepts(entry_.stage, opts_);
+         // Lower entry function body (with return emission -> NIR outputs).
+         AirVal ret_dummy;
+         if (!lower_function(*entry_fn, root_vals, true, ret_dummy) || status_ != NM_AIR_OK) {
+@@ -679,6 +767,19 @@ public:
+             return out;
+         }
+ 
++        if (opts_.sheng_fs_uv) {
++            const unsigned tag = sheng_fs_.apply(b_, imageblock_stride_ || meta_.fb_fetch_mask ||
++                                    meta_.uses_shared_mem || mip_write_tex_index_ >= 0);
++            // Only the private candidate's texture reflection carries the tag.
++            // Unmodified user functions keep their own names and cache bytes.
++            for (auto &binding : meta_.bindings) {
++                if (binding.kind != NM_AIR_BIND_TEXTURE) continue;
++                binding.name[0] = 0;
++                if (tag && binding.metal_index == (tag>>16u) && binding.desc_set == 1u &&
++                    binding.tex_dim == 2u && !binding.tex_array && binding.access == NM_AIR_ACCESS_READ)
++                    std::snprintf(binding.name, sizeof(binding.name), "__nm_r26_uv_%06x", tag);
++            }
++        }
+         eliminate_redundant_u8_txf_casts();
+ 
+         if (!finalize_dynamic_threadgroup_layout()) {
+@@ -729,6 +830,7 @@ private:
+     const AirEntryPointMeta &entry_;
+     const LoweringOptions &opts_;
+     const std::unordered_map<uint32_t, FuncConstBinding> *cur_func_constants_ = nullptr;
++    ShengFSUV sheng_fs_;
+     bool uses_buffer_va_table_ = false;
+     uint32_t imageblock_stride_ = 0;
+     int32_t mip_write_tex_index_ = -1;
+@@ -6826,6 +6928,8 @@ private:
+             return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, name + " missing texture handle operand");
+         }
+ 
++        if (sheng_fs_.possible && args[0].ptr.kind != PtrKind::PredicatedOff)
++            sheng_fs_.observe(name, args, meta_.inline_samplers);
+         // Recursively handle dynamic PtrKind::Selected texture/sampler pointers (from Select or
+         // multi-base pointer PHI) instead of silently collapsing to sel_true!
+         if (args[0].ptr.kind == PtrKind::PredicatedOff) {
+@@ -7810,6 +7914,7 @@ private:
+                 const uint32_t tex_comps = nir_tex_instr_dest_size(tex);
+                 nir_def_init(&tex->instr, &tex->def, tex_comps, dbs);
+                 nir_builder_instr_insert(&b_, &tex->instr);
++                if (sheng_fs_.possible) sheng_fs_.samples.push_back(tex);
+                 return (tex_comps == dnc) ? &tex->def : resize_vec(&tex->def, dnc);
+             };
+ 
+diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+index 6a3b50f3d5f93ce4c62cf27d5f3d3e4b6d69efbd..0403b7ec38edc8d069e8412c191afc0c84089088 100644
+--- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
++++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+@@ -127,7 +127,7 @@ uint32_t last_bit_u32(uint32_t mask) {
+ constexpr uint32_t kHarvestSemanticFlagsMask =
+     NM_AIR_FLAG_ALLOW_FP16 | NM_AIR_FLAG_BINDLESS | NM_AIR_FLAG_FS_DESC_SET_1 |
+     NM_AIR_FLAG_RASTER_SAMPLES_2 | NM_AIR_FLAG_RASTER_SAMPLES_4 |
+-    NM_AIR_FLAG_SINGLE_SAMPLE | NM_AIR_FLAG_TIER2_ARGBUF;
++    NM_AIR_FLAG_SINGLE_SAMPLE | NM_AIR_FLAG_TIER2_ARGBUF | NM_AIR_FLAG_SHENG_FS_UV;
+ 
+ std::mutex g_fc_harvest_mu;
+ std::unordered_set<std::string> g_fc_harvest_seen;
+@@ -2080,6 +2080,7 @@ NmAirStatus nm_air_compile(NmAirCompiler *compiler,
+     lopts.allow_fp16 = (req->flags & NM_AIR_FLAG_ALLOW_FP16) != 0;
+     lopts.bindless = (req->flags & NM_AIR_FLAG_BINDLESS) != 0;
+     lopts.fs_desc_set_1 = (req->flags & NM_AIR_FLAG_FS_DESC_SET_1) != 0;
++    lopts.sheng_fs_uv = (req->flags & NM_AIR_FLAG_SHENG_FS_UV) != 0;
+     lopts.single_sample = (req->flags & NM_AIR_FLAG_SINGLE_SAMPLE) != 0;
+     lopts.tier2_argbuf = (req->flags & NM_AIR_FLAG_TIER2_ARGBUF) != 0;
+     lopts.binning_pass = (req->flags & NM_AIR_FLAG_BINNING_PASS) != 0;
+diff --git a/cpp/pm4-a740/src/ib_writer.cpp b/cpp/pm4-a740/src/ib_writer.cpp
+index 81ea117d2bdade6854788ae318890efaa196459c..0a1643214079fbafd57709e6d328ea948402bb09 100644
+--- a/cpp/pm4-a740/src/ib_writer.cpp
++++ b/cpp/pm4-a740/src/ib_writer.cpp
+@@ -1233,11 +1233,17 @@ NmEmitStatus IbWriter::emit_a740_sysmem_pre_ds_clear_sync() {
+ }
+ 
+ NmEmitStatus IbWriter::emit_a740_sysmem_clear_sync(bool color_cleared, bool ds_cleared) {
+-    static const bool sDisableFastClearSync = []() {
++    // Default fast clear sync off on A740: skipping CCU_RESOLVE_CLEAN / CACHE_CLEAN /
++    // CACHE_INVALIDATE7 while clearing NM_DIRTY_BLIT_CACHE caused Chrome 159 top-bar/text snow on
++    // hardware (opt back in explicitly via NATIVE_METAL_DISABLE_FAST_CLEAR_SYNC=0); keep A750 unchanged.
++    static const int sFastClearSyncOv = []() -> int {
+         const char *e = getenv("NATIVE_METAL_DISABLE_FAST_CLEAR_SYNC");
+-        return e && e[0] != '\0' && e[0] != '0';
++        if (!e || e[0] == '\0') return -1;
++        return (e[0] != '0') ? 1 : 0;
+     }();
+-    if (sDisableFastClearSync || fast_sync_disabled()) {
++    const bool disable_fast_clear_sync =
++        (sFastClearSyncOv >= 0) ? (sFastClearSyncOv != 0) : !is_a750();
++    if (disable_fast_clear_sync || fast_sync_disabled()) {
+         if (ds_cleared) {
+             const auto ev_z = CP_EVENT_WRITE7_0(
+                 .event = CCU_CLEAN_DEPTH, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
+@@ -1520,10 +1526,16 @@ NmEmitStatus IbWriter::emit_a740_barrier_ex(bool flush_writes, bool invalidate_r
+     //   bit 5 (32u):  pure_tex_no_cche (A750 local)
+     //   bit 6 (64u):  INDIRECT_READ (CACHE_CLEAN-only on indirect CS)
+     //   bit 7 (128u): is_explicit_untracked (untracked explicit memoryBarrierWithScope)
+-    static const bool sDisableCsTexUche = []() {
++    // On Adreno 740, skipping CACHE_CLEAN + CACHE_INVALIDATE7 on shader->shader texture barriers
++    // (emitting WFI + CP_CCHE_INVALIDATE only) leaves stale TPL1/UCHE texture lines across
++    // WindowServer BlurStateCompute -> CASDFLayer passes on macOS 27.3. Default disabled on A740
++    // (opt back in explicitly via NATIVE_METAL_DISABLE_CS_TEX_UCHE=0); keep A750 unchanged.
++    static const int sCsTexUcheOv = []() -> int {
+         const char *e = getenv("NATIVE_METAL_DISABLE_CS_TEX_UCHE");
+-        return e && e[0] != '\0' && e[0] != '0';
++        if (!e || e[0] == '\0') return -1;
++        return (e[0] != '0') ? 1 : 0;
+     }();
++    const bool disable_cs_tex_uche = (sCsTexUcheOv >= 0) ? (sCsTexUcheOv != 0) : !is_a750();
+     static const bool sDisableShaderUcheFastSync = []() {
+         const char *e = getenv("NATIVE_METAL_DISABLE_SHADER_UCHE_FAST_SYNC");
+         return e && e[0] != '\0' && e[0] != '0';
+@@ -1576,7 +1588,7 @@ NmEmitStatus IbWriter::emit_a740_barrier_ex(bool flush_writes, bool invalidate_r
+            (((resource_hints & 8u) != 0u) &&
+             heap_ok_for_sp && (!dirty_non_buf || allow_a740_ubwc_uche)) ||
+            (((resource_hints & 16u) != 0u) && !dirty_non_buf))) ||
+-         (!sDisableCsTexUche &&
++         (!disable_cs_tex_uche &&
+           ((((resource_hints & 1u) != 0u) && ((resource_hints & 8u) == 0u) && tex_ccu_ok_for_sp) ||
+            (!is_a750() && heap_ok_for_sp && ((resource_hints & 8u) != 0u)))));
+     if (cs_to_cs_buf) {
+diff --git a/cpp/pm4-a740/src/sysmem_3d.cpp b/cpp/pm4-a740/src/sysmem_3d.cpp
+index e8f97905d0c7fe7b2b6bf0f115e19d5660cde866..ca32657f4999afbad687dd8cef58f08708cee2b1 100644
+--- a/cpp/pm4-a740/src/sysmem_3d.cpp
++++ b/cpp/pm4-a740/src/sysmem_3d.cpp
+@@ -3723,6 +3723,19 @@ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportSci
+         return NM_EMIT_ERR_INVALID_ARGUMENT;
+     }
+ 
++    auto encode_screen_scissor = [](const NmViewportScissorPayload &pl, uint32_t idx,
++                                    uint32_t &out_reg, uint32_t &out_tl, uint32_t &out_br) {
++        const bool empty = (pl.scissor_w == 0u || pl.scissor_h == 0u);
++        const uint32_t sx0 = empty ? 1u : pl.scissor_x;
++        const uint32_t sy0 = empty ? 1u : pl.scissor_y;
++        const uint32_t sx1 = empty ? 0u : (pl.scissor_x + pl.scissor_w - 1u);
++        const uint32_t sy1 = empty ? 0u : (pl.scissor_y + pl.scissor_h - 1u);
++        const auto sc_tl = GRAS_SC_SCREEN_SCISSOR_TL(A7XX, idx, .x = sx0, .y = sy0);
++        const auto sc_br = GRAS_SC_SCREEN_SCISSOR_BR(A7XX, idx, .x = sx1, .y = sy1);
++        out_reg = sc_tl.reg;
++        out_tl = static_cast<uint32_t>(sc_tl.value);
++        out_br = static_cast<uint32_t>(sc_br.value);
++    };
+     uint32_t gbh = 511u;
+     uint32_t gbv = 511u;
+     bool has_zclamp = false;
+@@ -3765,6 +3778,15 @@ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportSci
+                 !std::isfinite(xscale) || !std::isfinite(yscale)) {
+                 return NM_EMIT_ERR_INVALID_ARGUMENT;
+             }
++            // The encoder proved the viewport bytes (including depth and
++            // guardband) identical. The scissor still needs full bounds checks
++            // above. Emit precisely the same PKT4, omitting the dead rebuild
++            // of 13 retained registers. Empty and indexed VPs keep the slow path.
++            if (sheng_scissor_only && count == 1u && pl.viewport_index == 0u) {
++                uint32_t reg = 0, pair[2]{};
++                encode_screen_scissor(pl, 0u, reg, pair[0], pair[1]);
++                return writer.emit_pkt4(reg, pair, 2u);
++            }
+             const uint32_t safe_h = calc_guardband_a740(xoffset, xscale);
+             const uint32_t safe_v = calc_guardband_a740(yoffset, yscale);
+             const uint32_t cur_h =
+@@ -3883,19 +3905,6 @@ NmEmitStatus emit_viewports_scissors_state(IbWriter &writer, const NmViewportSci
+ 
+     // 4. GRAS_SC_SCREEN_SCISSOR[idx].{TL,BR} via PKT4 (matching golden sub3.txt:3511 and
+     //    Mesa tu6_emit_scissor empty scissor encoding TL=(1,1), BR=(0,0)).
+-    auto encode_screen_scissor = [](const NmViewportScissorPayload &pl, uint32_t idx,
+-                                    uint32_t &out_reg, uint32_t &out_tl, uint32_t &out_br) {
+-        const bool empty = (pl.scissor_w == 0u || pl.scissor_h == 0u);
+-        const uint32_t sx0 = empty ? 1u : pl.scissor_x;
+-        const uint32_t sy0 = empty ? 1u : pl.scissor_y;
+-        const uint32_t sx1 = empty ? 0u : (pl.scissor_x + pl.scissor_w - 1u);
+-        const uint32_t sy1 = empty ? 0u : (pl.scissor_y + pl.scissor_h - 1u);
+-        const auto sc_tl = GRAS_SC_SCREEN_SCISSOR_TL(A7XX, idx, .x = sx0, .y = sy0);
+-        const auto sc_br = GRAS_SC_SCREEN_SCISSOR_BR(A7XX, idx, .x = sx1, .y = sy1);
+-        out_reg = sc_tl.reg;
+-        out_tl = static_cast<uint32_t>(sc_tl.value);
+-        out_br = static_cast<uint32_t>(sc_br.value);
+-    };
+     if (contiguous_from_zero) {
+         uint32_t sc_words[32]{};
+         for (uint32_t i = 0; i < count; ++i) {
+diff --git a/cpp/pm4-a740/tests/pm4_a740_test.cpp b/cpp/pm4-a740/tests/pm4_a740_test.cpp
+index af012b2507ce019c3236660245379451e67f7506..5ca804d24063ae9f951edc6b00e96da9520d4893 100644
+--- a/cpp/pm4-a740/tests/pm4_a740_test.cpp
++++ b/cpp/pm4-a740/tests/pm4_a740_test.cpp
+@@ -14100,10 +14100,16 @@ void test_pr71_fastsync_a740_vsc_gate_and_etc2_astc() {
+         lim.emit_ib1_preamble = false;
+         lim.chip_id = NM_ADRENO740_CHIP_ID;
+ 
+-        // 1a. SYSMEM A2D color clear sync: CCU_CLEAN_COLOR + CCU_INVALIDATE_COLOR + WFI, 0 UCHE clean/inv.
++        const char *fcs_env = std::getenv("NATIVE_METAL_DISABLE_FAST_CLEAR_SYNC");
++        const bool fast_clear_disabled = !fcs_env || fcs_env[0] != '0';
++
++        // 1a. A740 SYSMEM A2D color clears use the full barrier unless fast clear sync is opted in.
+         {
+             nm::pm4::IbWriter w(lim);
+             assert(w.ensure_budget(64u, 0u, 0u, NM_IB_SEG_CONTAINS_RENDER_PASS) == NM_EMIT_OK);
++            w.clear_dirty_domains();
++            w.mark_dirty(nm::pm4::IbWriter::NM_DIRTY_CCU_COLOR |
++                         nm::pm4::IbWriter::NM_DIRTY_BLIT_CACHE);
+             assert(w.emit_a740_sysmem_clear_sync(true, false) == NM_EMIT_OK);
+             nm::pm4::SegmentedBatch b{};
+             assert(w.finish(b) == NM_EMIT_OK);
+@@ -14111,7 +14117,8 @@ void test_pr71_fastsync_a740_vsc_gate_and_etc2_astc() {
+             assert(count_events(b.words, static_cast<uint32_t>(CCU_INVALIDATE_COLOR)) == 1u);
+             assert(count_events(b.words, static_cast<uint32_t>(CCU_CLEAN_DEPTH)) == 0u);
+             assert(count_events(b.words, static_cast<uint32_t>(CACHE_FLUSH7)) == 0u);
+-            assert(count_events(b.words, static_cast<uint32_t>(CACHE_INVALIDATE7)) == 0u);
++            assert(count_events(b.words, static_cast<uint32_t>(CCU_RESOLVE_CLEAN)) == (fast_clear_disabled ? 1u : 0u));
++            assert(count_events(b.words, static_cast<uint32_t>(CACHE_INVALIDATE7)) == (fast_clear_disabled ? 1u : 0u));
+             assert(count_pkt7(b.words, CP_WAIT_FOR_IDLE) == 1u);
+         }
+ 
+@@ -14786,9 +14793,8 @@ void test_pr71_fastsync_a740_vsc_gate_and_etc2_astc() {
+             assert(count_pkt7(tail, CP_WAIT_FOR_IDLE) == 1u);
+         }
+ 
+-        // 1q. Clear-only SYSMEM pass -> COLOR_OUTPUT -> FRAGMENT barrier still emits
+-        //     CACHE_INVALIDATE7 (barrier_uche_invalidated_ remains false after sysmem_clear_sync)
+-        //     and keeps 0 CACHE_FLUSH7 (Turnip-compliant per Mesa tu_cmd_buffer.cc:5641-5698).
++        // 1q. The COLOR_OUTPUT -> FRAGMENT barrier only needs to invalidate UCHE and wait
++        //     if the preceding SYSMEM clear skipped those operations.
+         {
+             nm::pm4::IbWriter w(lim);
+             assert(w.ensure_budget(128u, 0u, 0u, NM_IB_SEG_CONTAINS_RENDER_PASS) == NM_EMIT_OK);
+@@ -14802,10 +14808,10 @@ void test_pr71_fastsync_a740_vsc_gate_and_etc2_astc() {
+             nm::pm4::SegmentedBatch b{};
+             assert(w.finish(b) == NM_EMIT_OK);
+             auto tail = slice_words(b.words, start_w);
+-            assert(count_events(tail, static_cast<uint32_t>(CACHE_INVALIDATE7)) == 1u);
++            assert(count_events(tail, static_cast<uint32_t>(CACHE_INVALIDATE7)) == (fast_clear_disabled ? 0u : 1u));
+             assert(count_events(tail, static_cast<uint32_t>(CACHE_FLUSH7)) == 0u);
+             assert(count_events(tail, static_cast<uint32_t>(CCU_CLEAN_COLOR)) == 0u);
+-            assert(count_pkt7(tail, CP_WAIT_FOR_IDLE) == 1u);
++            assert(count_pkt7(tail, CP_WAIT_FOR_IDLE) == (fast_clear_disabled ? 0u : 1u));
+         }
+ 
+         // 1r. End-to-end 2-pass SYSMEM: Pass 1 draw (dirty CCU Color) -> COLOR->COLOR WFI ->
+@@ -17361,7 +17367,7 @@ int main(int argc, char **argv) {
+             assert(br_hits == 2u && sc_hits == 3u);
+         }
+ 
+-        // 3. FastSync shader-to-shader (FRAGMENT -> COMPUTE) UCHE coherency without L2 wipe when CCU clean!
++        // 3. A740 shader-to-shader texture barriers invalidate UCHE unless Fast Path A is opted in.
+         {
+             const uint32_t cs_args[4] = {0u, 1u, 1u, 1u};
+             nm::pm4::IbLimits lim{};
+@@ -17377,7 +17383,10 @@ int main(int argc, char **argv) {
+                                           NM_STAGE_COMPUTE, 1u) == NM_EMIT_OK);
+             nm::pm4::SegmentedBatch out;
+             assert(w.finish(out) == NM_EMIT_OK);
+-            if (!fast_sync_disabled && !shader_uche_disabled) {
++            const char *cs_tex_env = std::getenv("NATIVE_METAL_DISABLE_CS_TEX_UCHE");
++            const bool a740_cs_tex_disabled =
++                (cs_tex_env && cs_tex_env[0] != '\0') ? (cs_tex_env[0] != '0') : true;
++            if (!fast_sync_disabled && !shader_uche_disabled && !a740_cs_tex_disabled) {
+                 assert(count_pkt7_br(out.words, static_cast<uint8_t>(CP_CCHE_INVALIDATE)) == 1u);
+                 assert(count_ev7_br(out.words, CACHE_INVALIDATE7) == 1u);
+                 assert(count_ev7_br(out.words, CACHE_FLUSH7) == 1u);
+@@ -17453,8 +17462,12 @@ int main(int argc, char **argv) {
+         };
+         const uint32_t cs_args[4] = {0u, 1u, 1u, 1u};
+ 
++        const char *cs_tex_env_bs = std::getenv("NATIVE_METAL_DISABLE_CS_TEX_UCHE");
++        const bool a740_cs_tex_disabled_bs =
++            (cs_tex_env_bs && cs_tex_env_bs[0] != '\0') ? (cs_tex_env_bs[0] != '0') : true;
+         // 1. A740 UBWC4 COMPUTE -> COMPUTE (res_hints = 1u | 2u) after pure SP UCHE/image write:
+-        //    takes Fast Path A (WFI + CP_CCHE_INVALIDATE, 0 extra CACHE_FLUSH7 / CACHE_INVALIDATE7).
++        //    defaults to full CACHE_CLEAN/INVALIDATE7 on A740 (CS texture Fast Path A opt-in via
++        //    NATIVE_METAL_DISABLE_CS_TEX_UCHE=0).
+         {
+             nm::pm4::IbLimits lim{};
+             lim.emit_ib1_preamble = false;
+@@ -17471,7 +17484,7 @@ int main(int argc, char **argv) {
+                                           NM_STAGE_COMPUTE, NM_STAGE_COMPUTE, 1u | 2u) == NM_EMIT_OK);
+             nm::pm4::SegmentedBatch out;
+             assert(w.finish(out) == NM_EMIT_OK);
+-            if (!fast_sync_disabled && !ubwc_uche_disabled) {
++            if (!fast_sync_disabled && !ubwc_uche_disabled && !a740_cs_tex_disabled_bs) {
+                 assert(count_pkt7_bs(out.words, static_cast<uint8_t>(CP_CCHE_INVALIDATE)) == 1u);
+                 assert(count_ev7_bs(out.words, CACHE_INVALIDATE7) == 1u);
+                 assert(count_ev7_bs(out.words, CACHE_FLUSH7) == 1u);
+@@ -17480,11 +17493,31 @@ int main(int argc, char **argv) {
+                 assert(count_ev7_bs(out.words, CACHE_INVALIDATE7) == 2u);
+             }
+         }
++        // 1b. A740 COMPUTE -> FRAGMENT texture barrier (res_hints = 1u | 32u) after NM_DIRTY_IMAGE_WRITE
++        //     (WindowServer BlurStateCompute -> CASDFLayer regression): MUST invalidate TPL1/UCHE.
++        {
++            nm::pm4::IbLimits lim{};
++            lim.emit_ib1_preamble = false;
++            lim.chip_id = NM_ADRENO740_CHIP_ID;
++            nm::pm4::IbWriter w(lim);
++            assert(w.ensure_budget(128, 0, 0, 0) == NM_EMIT_OK);
++            assert(w.emit_a740_barrier(true, true, true) == NM_EMIT_OK);
++            assert(w.emit_pkt7(CP_EXEC_CS, cs_args, 4) == NM_EMIT_OK);
++            w.mark_dirty(nm::pm4::IbWriter::NM_DIRTY_IMAGE_WRITE);
++            assert(w.emit_a740_barrier_ex(true, true, true,
++                                          NM_STAGE_COMPUTE, NM_STAGE_FRAGMENT, 1u | 32u) == NM_EMIT_OK);
++            nm::pm4::SegmentedBatch out;
++            assert(w.finish(out) == NM_EMIT_OK);
++            if (!fast_sync_disabled && a740_cs_tex_disabled_bs) {
++                assert(count_pkt7_bs(out.words, static_cast<uint8_t>(CP_CCHE_INVALIDATE)) == 0u);
++                assert(count_ev7_bs(out.words, CACHE_INVALIDATE7) == 2u);
++            }
++        }
+ 
+         // 2. Safety invariant:
+         //    2a. Untracked explicit barrier (bit 7 = 128u) with dirty CCU Color MUST clean CCU + invalidate UCHE
+         //        AND clear NM_DIRTY_CCU_COLOR (no deadlock!).
+-        //    2b. Hazard-tracked SP->SP barrier (bit 7 = 0) with unrelated dirty CCU Color takes Fast Path A
++        //    2b. With texture Fast Path A enabled, a tracked SP->SP barrier can skip unrelated dirty CCU Color
+         //        while preserving NM_DIRTY_CCU_COLOR so a subsequent COLOR_OUTPUT -> FRAGMENT barrier cleans it!
+         {
+             const bool hazard_sp_disabled = env_off("NATIVE_METAL_DISABLE_HAZARD_SP_FAST_SYNC");
+@@ -17517,7 +17550,7 @@ int main(int argc, char **argv) {
+             wh.mark_dirty(nm::pm4::IbWriter::NM_DIRTY_CCU_COLOR | nm::pm4::IbWriter::NM_DIRTY_IMAGE_WRITE);
+             assert(wh.emit_a740_barrier_ex(true, true, true,
+                                            NM_STAGE_COMPUTE, NM_STAGE_COMPUTE, 1u | 2u) == NM_EMIT_OK);
+-            if (!fast_sync_disabled && !ubwc_uche_disabled && !hazard_sp_disabled) {
++            if (!fast_sync_disabled && !ubwc_uche_disabled && !hazard_sp_disabled && !a740_cs_tex_disabled_bs) {
+                 // Fast Path A taken AND NM_DIRTY_CCU_COLOR preserved for unrelated RT!
+                 assert((wh.dirty_domains() & nm::pm4::IbWriter::NM_DIRTY_CCU_COLOR) != 0u);
+                 // Now unrelated RT is read by FRAGMENT (src=COLOR_OUTPUT) -> MUST clean CCU Color!
+@@ -17527,7 +17560,7 @@ int main(int argc, char **argv) {
+             }
+             nm::pm4::SegmentedBatch outh;
+             assert(wh.finish(outh) == NM_EMIT_OK);
+-            if (!fast_sync_disabled && !ubwc_uche_disabled && !hazard_sp_disabled) {
++            if (!fast_sync_disabled && !ubwc_uche_disabled && !hazard_sp_disabled && !a740_cs_tex_disabled_bs) {
+                 assert(count_pkt7_bs(outh.words, static_cast<uint8_t>(CP_CCHE_INVALIDATE)) == 1u);
+                 assert(count_ev7_bs(outh.words, CACHE_INVALIDATE7) == 2u); // 1 init + 1 COLOR_OUTPUT->FRAGMENT
+                 assert(count_ev7_bs(outh.words, CCU_CLEAN_COLOR) == 2u);   // 1 init + 1 COLOR_OUTPUT->FRAGMENT
+@@ -17731,7 +17764,7 @@ int main(int argc, char **argv) {
+ 
+         // 5. Stage-scoped Compute MTLFence (NM_CMD_SIGNAL_FENCE / NM_CMD_WAIT_FENCE with
+         //    inline_args[0]==0, inline_args[1]==COMPUTE|(COMPUTE<<32), inline_args[2]==1|2|128):
+-        //    hits Fast Path A (CP_CCHE_INVALIDATE, 0 CACHE_FLUSH7 / 0 CACHE_INVALIDATE7) on clean CCU!
++        //    emitter.cpp's direct-compute lookahead bypasses the cs_tex_uche decision in ib_writer.cpp.
+         {
+             const uint64_t as_gen = 995;
+             std::vector<NmResourceDescriptor> ress = {
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 6b515ff128771442686b99eea9d10a5c60a268c7..3313c2deabd4b91c0dfc7793e348e6c259230853 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -3356,6 +3356,44 @@ static inline bool shengR3Enabled() {
+     return false;
+ #endif
+ }
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// No labels or run-time resource identifiers leave the process.
++static inline unsigned shengUVMode() {
++#if TARGET_OS_IPHONE
++    static const unsigned mode = []() -> unsigned {
++        if (!shengR3Enabled()) return 0;
++        if (nm_v2_bootarg_set("build-tag=dual-c26") || nm_v2_bootarg_set("build-tag=dual-b26")) return 1;
++        return nm_v2_bootarg_set("build-tag=dual-r26") ? 2u : 0u;
++    }();
++    return mode;
++#else
++    return 0;
++#endif
++}
++struct ShengUVCounters {
++    std::atomic<unsigned long long> programs{0}, skipped{0}, reads{0}, tagged{0},
++        shape{0}, dynamic{0}, embedded{0}, noSampler{0}, badSampler{0}, badPack{0},
++        ready{0}, active{0}, slot1{0}, slot2{0}, slot3{0}, later{0};
++};
++static ShengUVCounters shengUV;
++
++// Only the private PSO writes a binding name to identify the sampler indices actually
++// referenced by the lowered samples. It survives AIR serialization and cloning.
++[[maybe_unused]] static inline unsigned shengUVTag(const char *name, unsigned set, unsigned slot) {
++    constexpr char prefix[] = "__nm_r26_uv_";
++    constexpr size_t off = sizeof(prefix)-1u;
++    if (!name || set != 1u || !slot || slot>=128u ||
++        strncmp(name, prefix, off) || strnlen(name, off+7u) != off+6u) return 0u;
++    unsigned tag = 0u;
++    for (unsigned i=0; i<6u; ++i) {
++        const char c = name[off+i];
++        unsigned digit = c>='0' && c<='9' ? c-'0' : c>='a' && c<='f' ? c-'a'+10u : 16u;
++        if (digit >= 16u) return 0u;
++        tag = (tag<<4u) | digit;
++    }
++    return ((tag >> 16u) == slot) ? tag : 0u;
++}
++
+ struct ShengR3Counts {
+     std::atomic<unsigned long long> target0{0}, target1{0}, target3{0}, tGpu{0}, tShadow{0}, tPlain{0}, tLogical{0}, tPhysical{0}, tCrop{0}, fetch{0}, dirty{0}, barrier{0}, blit{0}, src0{0}, src1{0}, src3{0}, anonymous{0}, cs0{0}, cs1{0}, cs3{0}, csWrite{0}, csCap{0};
+     std::atomic<unsigned long long> vertex{0}, shared{0}, unknown{0}, write{0}, read{0}, view{0}, gpu{0}, shadow{0}, plain{0}, cold{0}, reversed{0}, covered{0}, copied{0}, physVA{0}, checked{0}, badVA{0}, badPitch{0}, badWH{0}, logical{0}, physical{0}, hwWH{0};
+@@ -3381,6 +3419,25 @@ static inline void shengBlurLog(uint32_t n) {
+            shengBlur.sh.load(std::memory_order_relaxed),
+            shengBlur.other.load(std::memory_order_relaxed),
+            shengBlur.match.load(std::memory_order_relaxed));
++    if (shengUVMode()) {
++        os_log(nm_v2_os_log(), "nmv2-sheng-fsuv-v2 n=%{public}u programs=%{public}llu skipped=%{public}llu reads=%{public}llu tagged=%{public}llu shape=%{public}llu dynamic=%{public}llu embedded=%{public}llu noSampler=%{public}llu badSampler=%{public}llu badPack=%{public}llu ready=%{public}llu active=%{public}llu slot1=%{public}llu slot2=%{public}llu slot3=%{public}llu later=%{public}llu",
++               n, shengUV.programs.load(std::memory_order_relaxed),
++               shengUV.skipped.load(std::memory_order_relaxed),
++               shengUV.reads.load(std::memory_order_relaxed),
++               shengUV.tagged.load(std::memory_order_relaxed),
++               shengUV.shape.load(std::memory_order_relaxed),
++               shengUV.dynamic.load(std::memory_order_relaxed),
++               shengUV.embedded.load(std::memory_order_relaxed),
++               shengUV.noSampler.load(std::memory_order_relaxed),
++               shengUV.badSampler.load(std::memory_order_relaxed),
++               shengUV.badPack.load(std::memory_order_relaxed),
++               shengUV.ready.load(std::memory_order_relaxed),
++               shengUV.active.load(std::memory_order_relaxed),
++               shengUV.slot1.load(std::memory_order_relaxed),
++               shengUV.slot2.load(std::memory_order_relaxed),
++               shengUV.slot3.load(std::memory_order_relaxed),
++               shengUV.later.load(std::memory_order_relaxed));
++    }
+     if (shengR3Enabled()) {
+         os_log(nm_v2_os_log(), "nmv2-sheng-rotpath-v1 n=%{public}u target0=%{public}llu target1=%{public}llu target3=%{public}llu tGpu=%{public}llu tShadow=%{public}llu tPlain=%{public}llu tLogical=%{public}llu tPhysical=%{public}llu tCrop=%{public}llu fetch=%{public}llu dirty=%{public}llu barrier=%{public}llu blit=%{public}llu src0=%{public}llu src1=%{public}llu src3=%{public}llu anonymous=%{public}llu cs0=%{public}llu cs1=%{public}llu cs3=%{public}llu csWrite=%{public}llu csCap=%{public}llu",
+                n, r3.target0.load(std::memory_order_relaxed),
+@@ -5372,9 +5429,6 @@ static id nm_v2_publish_pipeline(NMV2DeviceState *st, NSString *key, id pso) {
+     evicted = nil;
+     return pso;
+ }
+-static inline BOOL nm_v2_iosurface_has_external_owner(IOSurfaceRef s) {
+-    return (s != nullptr) && (CFGetRetainCount(s) > 1 || IOSurfaceGetUseCount(s) > 0);
+-}
+ static inline IOSurfaceRef nm_v2_root_owner_surface(NMV2IoSurfaceRoot *r) {
+     if (!r) return nullptr;
+     if (r->_ubwcAnchorSurface) return r->_ubwcAnchorSurface;
+@@ -8372,7 +8426,7 @@ static inline uint64_t nm_v2_air_compiler_idle_teardown_ns(void) {
+     built.ok = YES;
+     nm_air_shader_free(&compiled);
+ 
+-    NMV2ShaderBinarySlab *dupSlab = nil;
++    [[maybe_unused]] NMV2ShaderBinarySlab *dupSlab = nil;
+     NmV2ResourceInfo dupRes{};
+     {
+         std::lock_guard<std::mutex> g(_ycbcrCscPipeMu);
+@@ -13398,6 +13452,8 @@ static constexpr uint32_t kNMV2MaxSamplerSlots = 16;
+     uint32_t _fsSampleIdRegid;
+     uint32_t _fsSampleMaskInRegid;
+     uint32_t _fsCoordXyRegid;
++    uint32_t _shengUVTag;
++    BOOL _shengUVRequested;
+     uint32_t _fsCoordZwRegid;
+     uint32_t _fsStencilrefRegid;
+     uint32_t _fsIjRegid[7];
+@@ -13718,6 +13774,7 @@ static constexpr uint32_t kNMV2MaxVertexAttrs = 16;
+     NMV2Function *_vertexFunction;
+     NMV2Function *_fragmentFunction;
+     uint8_t _shengR3Kind;
++    NMV2RenderPipelineState *_shengUVPeer; // owned by the original only
+     NSArray<NMV2Function *> *_vertexLinkedFunctions;
+     NSArray<NMV2Function *> *_fragmentLinkedFunctions;
+     NmV2ResourceInfo _vsRes;
+@@ -15033,6 +15090,9 @@ struct NMV2CsTexSnap {
+     std::vector<NMV2CmdPhysAccess> _scratchPhysAcc;
+     std::vector<NMV2CsTexSnap> _scratchCsTexSnaps; // Lazily allocated when active textures are bound.
+     NSMutableArray<NMV2DeclaredResourceEntry *> *_declaredResources;
++    // A useResource: declaration lasts beyond the dispatch that first registered
++    // the resource. Argument-buffer pointees are absent from ordinary slot tracking.
++    BOOL _pendingDeclaredBufferWrite;
+     NSMutableArray<NMV2Heap *> *_declaredHeaps;
+     // R13 P0-1: All objects stored in these slot arrays are retained by `_cmdBuf->_retainedObjects`
+     // for the full command-buffer lifetime; `__unsafe_unretained` eliminates 336 ARC retains/releases per dispatch.
+@@ -15087,6 +15147,7 @@ struct NMV2SingleSampleResolveCopy {
+     // operations per render pass (inspired by ios-on-switch-lmao RenderEncoder slimming).
+     __unsafe_unretained NMV2Texture *_colorAttachments[8];
+     bool _shengR3Target;
++    NMV2RenderPipelineState *_shengUVBase; // requested state while a peer exists
+     __unsafe_unretained NMV2Texture *_resolveAttachments[8];
+     __unsafe_unretained NMV2Texture *_depthAttachment;
+     __unsafe_unretained NMV2Texture *_stencilAttachment;
+@@ -15645,6 +15706,14 @@ static inline void shengR3Graphics(__unsafe_unretained NMV2RenderCommandEncoder
+     if (!known) { shengBlurIncrement(r3.unknown); return; }
+     if (wr) { shengBlurIncrement(r3.write); return; }
+     shengBlurIncrement(r3.read);
++    if (shengUVMode()) {
++        shengBlurIncrement(shengUV.reads);
++        if (e->_shengUVBase) shengBlurIncrement(shengUV.tagged);
++        if (slot == 1u) shengBlurIncrement(shengUV.slot1);
++        else if (slot == 2u) shengBlurIncrement(shengUV.slot2);
++        else if (slot == 3u) shengBlurIncrement(shengUV.slot3);
++        else if (slot > 3u) shengBlurIncrement(shengUV.later);
++    }
+     if (t->_parentTexture) shengBlurIncrement(r3.view);
+     if (w == 2032 && h == 3048) shengBlurIncrement(r3.logical);
+     if (w == 3048 && h == 2032) shengBlurIncrement(r3.physical);
+@@ -23455,6 +23524,9 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+         const uint32_t chipId = nm_v2_state_chip_id(st);
+         const BOOL isFrag = (fn->_functionType == MTLFunctionTypeFragment || forceFsDescSet1);
+         req.flags = nm_v2_air_compile_flags(chipId, fn->_device, isFrag, rasterSampleCount);
++        if (fn->_shengUVRequested && isFrag && !binningPass && chipId == NM_ADRENO740_CHIP_ID &&
++            rasterSampleCount == 1u && (req.flags & NM_AIR_FLAG_FS_DESC_SET_1) && shengUVMode())
++            req.flags |= NM_AIR_FLAG_SHENG_FS_UV;
+         if (hasLocalOverride) {
+             req.local_size_override[0] = localSizeOverride[0];
+             req.local_size_override[1] = localSizeOverride[1];
+@@ -23924,6 +23996,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+         fn->_usesArgbufSlots = NO;
+         fn->_usesBufferVaTable = NO;
+         fn->_imageblockSampleBytes = 0;
++        fn->_shengUVTag = 0u;
+         fn->_mipWriteSlotCount = 0u;
+         fn->_mipWriteTexIndex = 0u;
+         fn->_mipWriteBaseSlot = 0u;
+@@ -23983,6 +24056,10 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+                        b.kind != NM_AIR_BIND_BUFFER_THREADGROUP) {
+                 noteReflectedSlot(b.desc_slot);
+             }
++            if ((req.flags & NM_AIR_FLAG_SHENG_FS_UV) && fn->_shengUVRequested &&
++                b.kind == NM_AIR_BIND_TEXTURE && b.desc_set == 1u && b.tex_dim == 2u && !b.tex_array &&
++                b.access == NM_AIR_ACCESS_READ)
++                fn->_shengUVTag = shengUVTag(b.name, b.desc_set, b.metal_index);
+             if (b.desc_slot == NM_A740_SLOT_BUF_VA_TABLE &&
+                 strcmp(b.name, "__nm_buf_va_table") == 0) {
+                 fn->_usesBufferVaTable = YES;
+@@ -26065,6 +26142,10 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
+         fn->_hasAirReflectionArguments = src->_hasAirReflectionArguments;
+     }
+     fn->_ir3Bytecode = src->_ir3Bytecode;
++    // The compiled function retains its exact sample transform and binding.
++    // Fresh compiler inputs still start without a paired program.
++    fn->_shengUVRequested = src->_shengUVRequested;
++    fn->_shengUVTag = src->_shengUVTag;
+     fn->_immWordsData = src->_immWordsData;
+     fn->_immConstOffsetVec4 = src->_immConstOffsetVec4;
+     fn->_constsUboIdx = src->_constsUboIdx;
+@@ -38021,6 +38102,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+             }
+             return;
+         }
++        if (scope & MTLBarrierScopeBuffers) _pendingDeclaredBufferWrite = NO;
+         _cmdBuf->_hasGpuCommands = YES;
+     }
+ }
+@@ -38516,6 +38598,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+     }
+ }
+ - (void)_resetComputeBatchStateOnSplit {
++    _pendingDeclaredBufferWrite = NO;
+     if (_pipeline) _computePipelineDirty = YES;
+     _csBindlessDirty = YES;
+     _csHasEmittedBindless = NO;
+@@ -39051,7 +39134,9 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+     if ((preActiveTexLo | preActiveTexHi) != 0ULL && _scratchCsTexSnaps.size() < 128u) {
+         _scratchCsTexSnaps.resize(128u);
+     }
++    bool declaresWritableBuffer = false;
+     auto buildCsTexSnapsAndAcc = [&]() -> BOOL {
++        declaresWritableBuffer = false;
+         _scratchPhysAcc.clear();
+         auto snapOne = [&](uint32_t t) -> BOOL {
+             __unsafe_unretained NMV2Texture *tex = _boundTextures[t];
+@@ -39139,6 +39224,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+                 const BOOL dw = (entry->_usage & MTLResourceUsageWrite) != 0;
+                 if ([entry->_resource isKindOfClass:[NMV2Buffer class]]) {
+                     NMV2Buffer *db = (NMV2Buffer *)entry->_resource;
++                    declaresWritableBuffer |= dw;
+                     if (db->_physRange.byteExtent != 0ULL) {
+                         nm_v2_append_buffer_subrange_access(_scratchPhysAcc, db, 0ULL, (uint64_t)db->_length, dw);
+                     }
+@@ -39207,6 +39293,14 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+         nm_v2_cb_retain_fast(_cmdBuf, indirectBuf);
+     }
+ 
++    // Serial dispatches must see writes through persistent useResource: buffers
++    // even when the next argument table has a different token. One buffer
++    // barrier covers all such pointees. Keep concurrent encoders caller-ordered.
++    if (_pendingDeclaredBufferWrite) {
++        [self memoryBarrierWithScope:MTLBarrierScopeBuffers];
++        if (_pendingDeclaredBufferWrite) return; // barrier failed, command buffer carries the error
++    }
++
+     const uint32_t csReflBufMask = nm_v2_disable_bindless_skip() ? 0xFFFFFFFFu : _pipeline->_usedBufSlotMask;
+     const uint32_t openClShift = _pipeline->_isOpenCL ? 3u : 0u;
+     const BOOL needCsBindless =
+@@ -40002,6 +40096,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+         _lastDpVec4 = dpVec4;
+         _hasLastDpWords = YES;
+     }
++    _pendingDeclaredBufferWrite = declaresWritableBuffer && _dispatchType == MTLDispatchTypeSerial;
+     if (nm_v2_prof_enabled() && _pipeline) {
+         const char *fnName = (_pipeline->_function && _pipeline->_function->_name)
+             ? _pipeline->_function->_name.UTF8String : "<unnamed>";
+@@ -40100,6 +40195,108 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+ }
+ @end
+ 
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Only the compositor opts in. Optional candidates are built before publishing
++// the public state, never during a draw. The normal FS cache remains unchanged.
++static inline bool shengPairEligible(__unsafe_unretained NMV2RenderPipelineState *p) {
++    if (!p || !p->_fragmentFunction || !p->_fsUsesDescSet1 || !p->_fsHasBindingReflection ||
++        p->_fsUsesArgbufSlots || p->_fsFbFetchMask || p->_fsRwTexSlotMaskLo || p->_fsRwTexSlotMaskHi ||
++        p->_fsRwBufSlotMask || p->_fragmentFunction->_fsCoordXyRegid < 0xfcu ||
++        p->_shengR3Kind != 0u || p->_fsColorWriteMask!=1u || (p->_fsUsedTexSlotMaskLo&1u)) return false;
++    return __builtin_popcountll(p->_fsUsedTexSlotMaskLo) +
++           __builtin_popcountll(p->_fsUsedTexSlotMaskHi) == 1;
++}
++[[maybe_unused]] static inline bool shengPairCompatible(__unsafe_unretained NMV2RenderPipelineState *p,
++                                        __unsafe_unretained NMV2RenderPipelineState *q) {
++    if (!shengPairEligible(p) || !shengPairEligible(q) || p==q || q->_shengUVPeer ||
++        !q->_fragmentFunction->_shengUVTag || p->_fragmentFunction->_shengUVTag ||
++        p->_vsBindlessSig != q->_vsBindlessSig || p->_fsBindlessSig != q->_fsBindlessSig ||
++        p->_fsUsedSampSlotMask != q->_fsUsedSampSlotMask ||
++        p->_fsUsedTexSlotMaskLo != q->_fsUsedTexSlotMaskLo ||
++        p->_fsUsedTexSlotMaskHi != q->_fsUsedTexSlotMaskHi) return false;
++    const unsigned tag=q->_fragmentFunction->_shengUVTag, slot=tag>>16;
++    if (!slot || slot>=128u || (tag & 0xffffu & ~p->_fsUsedSampSlotMask)) return false;
++    return ((slot < 64u ? p->_fsUsedTexSlotMaskLo:p->_fsUsedTexSlotMaskHi) &
++            (1ULL<<(slot&63u)))!=0;
++}
++
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// This runs only for specially compiled fragment shaders. When any fact is
++// ambiguous the unmodified shader stays bound. s and d refer to distinct images.
++static inline bool shengUVSelect(__unsafe_unretained NMV2RenderCommandEncoder *e,
++        __unsafe_unretained NMV2RenderPipelineState *p, unsigned mode, uint64_t lo, uint64_t hi, unsigned activeSamplers) {
++    if (!mode || !e || !p || !e->_slots || !p->_shengUVPeer || e->_shengR3Target) return false;
++    __unsafe_unretained NMV2Function *f = p->_shengUVPeer->_fragmentFunction;
++    if (!f || !f->_shengUVTag || !shengPairEligible(p)) return false;
++    const unsigned slot=f->_shengUVTag>>16u;
++    if (slot==0u || slot>=128u) return false;
++    const uint64_t bit=1ULL<<(slot & 63u);
++    if (lo != (slot<64u ? bit : 0u) || hi != (slot<64u ? 0u : bit) ||
++        p->_fsUsedTexSlotMaskLo != lo || p->_fsUsedTexSlotMaskHi != hi) return false;
++    __unsafe_unretained NMV2Texture *s = e->_slots->fragmentTextures[slot];
++    __unsafe_unretained NMV2Texture *d = e->_colorAttachments[0];
++    if (!s || !d || s==d || s->_rotation!=3u || s->_gpuRotMode!=3u ||
++        !s->_hasIosurfaceBacking || !s->_iosurface || !s->_gpuRotPhysView.token_id ||
++        s->_shengR3Init.load(std::memory_order_relaxed)!=1u ||
++        s->_iosurfacePlane || s->_parentTexture || s->_parentBuffer || s->_iosurfaceShadowRoot ||
++        s->_plane1ShadowRoot || s->_bytesPerRow!=16256u || !shengBlurIsFrame(s) ||
++        d->_hasIosurfaceBacking || d->_gpuRotMode || d->_iosurface ||
++        d->_parentTexture || d->_parentBuffer || d->_iosurfaceShadowRoot || d->_plane1ShadowRoot ||
++        !e->_renderWidth || !e->_renderHeight) return false;
++    for (unsigned i=0;i<8u;++i)
++        if ((i && e->_colorAttachments[i]) || e->_resolveAttachments[i]) return false;
++    __unsafe_unretained MTLTextureDescriptor *a=s->_desc, *b=d->_desc;
++    if (!a || !b || a.width!=2032u || a.height!=3048u ||
++        a.textureType!=MTLTextureType2D || a.depth!=1u || a.arrayLength!=1u ||
++        a.pixelFormat!=MTLPixelFormatRGBA16Float || a.sampleCount!=1u || a.mipmapLevelCount!=1u ||
++        b.textureType!=MTLTextureType2D || b.sampleCount!=1u || b.depth!=1u || b.arrayLength!=1u ||
++        !b.width || !b.height || b.width>3048u || b.height>3048u ||
++        b.width*b.height >= 2032u*3048u || e->_renderWidth>b.width || e->_renderHeight>b.height)
++        return false;
++    shengBlurIncrement(shengUV.shape);
++    const unsigned required=f->_shengUVTag & 0xffffu;
++    if (required) shengBlurIncrement(shengUV.dynamic);
++    else shengBlurIncrement(shengUV.embedded);
++    if ((activeSamplers & required) != required) {
++        shengBlurIncrement(shengUV.noSampler); return false;
++    }
++    for (uint32_t m=required; m; m &= m-1u) {
++        __unsafe_unretained NMV2SamplerState *sm = e->_slots->fragmentSamplers[__builtin_ctz(m)];
++        if (!sm || !sm->_hasParams || sm->_params.unnormalized_coords) {
++            shengBlurIncrement(shengUV.badSampler); return false;
++        }
++    }
++    // Reuse the existing backing-generation guard. Never read the physical view.
++    uint32_t dw[16]{};
++    NmV2ResourceInfo snap{};
++    if (![s _packA740Descriptor:dw outRes:&snap outPlane1Res:nullptr
++              outPhysRange:nullptr outBackingGen:nullptr] ||
++        !snap.token_id || !snap.gpu_va || snap.token_id==s->_gpuRotPhysView.token_id ||
++        snap.gpu_va==s->_gpuRotPhysView.gpu_va ||
++        (dw[1]&0x7fffu)!=2032u || ((dw[1]>>15u)&0x7fffu)!=3048u ||
++        ((dw[2]&0x1fffff80u)>>7u)!=16256u ||
++        ((uint64_t(dw[5]&0x1ffffu)<<32u)|dw[4])!=snap.gpu_va) {
++        shengBlurIncrement(shengUV.badPack); return false;
++    }
++    shengBlurIncrement(shengUV.ready);
++    if (mode!=2u) return false;
++    shengBlurIncrement(shengUV.active);
++    return true;
++}
++
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Use the PSO already requested by the caller unless this exact draw matches.
++// The selected PSO always goes through the ordinary bind/retain/dirty path.
++static inline NMV2RenderPipelineState *shengPairChoose(
++    __unsafe_unretained NMV2RenderCommandEncoder *e,
++    __unsafe_unretained NMV2RenderPipelineState *base, unsigned mode) {
++    if (!e || !base || !base->_shengUVPeer || !mode) return base;
++    const uint64_t lo = e->_fsTexMaskLo & base->_fsUsedTexSlotMaskLo;
++    const uint64_t hi = e->_fsTexMaskHi & base->_fsUsedTexSlotMaskHi;
++    const unsigned sm = e->_fsSampMask & base->_fsUsedSampSlotMask;
++    return shengUVSelect(e,base,mode,lo,hi,sm) ? base->_shengUVPeer : base;
++}
++
+ @implementation NMV2RenderCommandEncoder
+ + (const char *)nmV2ReferenceIOGPUClassName { return "IOGPUMetalRenderCommandEncoder"; }
+ - (id<MTLDevice>)device { return _cmdBuf ? _cmdBuf->_device : nil; }
+@@ -40536,6 +40733,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+     if (_pipeline == pso) {
+         return;
+     }
++    // The private peer is never handed to application code. Remember its base
++    // across internal changes. Explicit application selection resets the pair.
++    if (_shengUVBase || pso->_shengUVPeer) {
++        if (!_shengUVBase || _shengUVBase->_shengUVPeer != pso)
++            _shengUVBase = pso->_shengUVPeer ? pso : nil;
++    }
+     const BOOL prevEffGl = (_passOpenGLModeEnabled || (_pipeline && _pipeline->_openGLModeEnabled));
+     const BOOL newEffGl = (_passOpenGLModeEnabled || pso->_openGLModeEnabled);
+     _pipeline = pso;
+@@ -41312,6 +41515,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+         return NO;
+     }
+ 
++    if (__builtin_expect(_shengUVBase != nil, 0)) {
++        NMV2RenderPipelineState *selected = shengPairChoose(self, _shengUVBase, shengUVMode());
++        if (_pipeline != selected) [self setRenderPipelineState:selected];
++        if (_pipeline != selected) return NO;
++    }
+     // v448: Avoid 640-byte stack bzero per draw; every NmV2DrawBundle field is gated by bnd.flags
+     // (or extra_ubo_count > 0), so only initialize the 3 unconditional header fields up front.
+     NmV2DrawBundle bnd;
+@@ -42716,7 +42924,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+          _pipeline->_fsReflectedSlotMask[2] | _pipeline->_fsReflectedSlotMask[3]) == 0ULL &&
+         _pipeline->_fsInlineSamplerCount == 0u && _pipeline->_fsArgbufTpPtrCount == 0u &&
+         _pipeline->_fsFbFetchMask == 0u;
+-    if (!nm_v2_disable_multi_draw() && _hasDrawnInPass && !_ended && _slots && _cmdBuf && _cmdBuf->_batch && _pipeline &&
++    if ((!_shengUVBase || _pipeline == _shengUVBase) && !nm_v2_disable_multi_draw() &&
++        _hasDrawnInPass && !_ended && _slots && _cmdBuf && _cmdBuf->_batch && _pipeline &&
+         _pipeline->_vsRes.token_id != 0 && _pipeline->_fsRes.token_id != 0 &&
+         !_pipelineStateDirty && !_viewportScissorDirty && !_blendColorDirty &&
+         !_depthBiasDirty && !_depthStencilDirty &&
+@@ -43649,6 +43858,7 @@ regularIndexed:
+     _lastRecordedReadIbOff = 0ULL;
+     _lastRecordedReadIbEnd = 0ULL;
+     _pipeline = nil;
++    _shengUVBase = nil;
+     _depthStencil = nil;
+     if (_slots) {
+         _slots->resetBindSlots();
+@@ -50133,7 +50343,7 @@ struct NMV2MslMemCache {
+     }
+ };
+ 
+-static NMV2MslMemCache &nm_v2_msl_mem_cache(void) {
++[[maybe_unused]] static NMV2MslMemCache &nm_v2_msl_mem_cache(void) {
+     static NMV2MslMemCache *sCache = new NMV2MslMemCache();
+     return *sCache;
+ }
+@@ -51971,6 +52181,11 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+ 
+ - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                                              error:(NSError **)error {
++    return [self _newShengRenderState:descriptor paired:NO error:error];
++}
++
++- (id<MTLRenderPipelineState>)_newShengRenderState:(MTLRenderPipelineDescriptor *)descriptor
++                                            paired:(BOOL)makePeer error:(NSError **)error {
+     NM_CPUPROF_SCOPE(kNmProfNewPSO);
+     NMV2DeviceState *st = nm_v2_state(self);
+     if (!st || !st->_dev) {
+@@ -52123,6 +52338,10 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+         const BOOL needSampleClone = (pipelineSamples == 2u || pipelineSamples == 4u);
+         if (((fsResolvedLinked.count > 0 && fsMissingLinked == 0) || needSampleClone) && fsHasAirSource) {
+             NMV2Function *specializedFs = nm_v2_clone_function_for_compile(fsFn);
++            if (makePeer) {
++                specializedFs->_shengUVRequested = YES;
++                specializedFs->_hasAirCacheKey = NO;
++            }
+             if (!nm_v2_compile_air_function_ex(st, specializedFs, nil, descriptor.fragmentLinkedFunctions,
+                                                NO, YES, nullptr, error, pipelineSamples, nullptr, fsPreloaded)) {
+                 nm_v2_diag_logf("newRenderPipelineState -> nil (fs linked/msaa compile failed fs=%s samp=%u err=%s)",
+@@ -52132,6 +52351,11 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+             }
+             fsFn = specializedFs;
+         } else if (fsHasAirSource) {
++            if (makePeer) {
++                fsFn = nm_v2_clone_function_for_compile(fsFn);
++                fsFn->_shengUVRequested = YES;
++                fsFn->_hasAirCacheKey = NO;
++            }
+             if (!nm_v2_compile_air_function_ex(st, fsFn, nil, descriptor.fragmentLinkedFunctions,
+                                                NO, YES, nullptr, error, 1u, nullptr, fsPreloaded)) {
+                 nm_v2_oslog_err("newRenderPSO -> nil (fs compile failed fs=%s err=%s)",
+@@ -52149,6 +52373,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+     if (vsResolvedLinked.count > 0) missingLinked += (uint32_t)vsResolvedLinked.count;
+     if (fsResolvedLinked.count > 0) missingLinked += (uint32_t)fsResolvedLinked.count;
+ #endif
++    if (makePeer && (!fsFn || !fsFn->_shengUVRequested || !fsFn->_shengUVTag)) return nil;
+     // Contract 7 strict honesty: NEVER succeed without compiled A740 IR3 bytecode for BOTH stages.
+     if (!vsFn->_ir3Bytecode || vsFn->_ir3Bytecode.length == 0 ||
+         !fsFn->_ir3Bytecode || fsFn->_ir3Bytecode.length == 0) {
+@@ -52534,7 +52759,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+         (uint64_t)(st->_devInfo.chip_id ? st->_devInfo.chip_id : NM_ADRENO740_CHIP_ID) |
+         (1ULL << 32) | (fsFn->_usesDescSet1 ? (1ULL << 33) : 0ULL) |
+         (logicOpEnabled ? ((1ULL << 34) | ((uint64_t)(logicOpCode & 0xFu) << 35)) : 0ULL) |
+-        (openGLModeEnabled ? (1ULL << 39) : 0ULL);
++        (openGLModeEnabled ? (1ULL << 39) : 0ULL) | (makePeer ? (1ULL<<40) : 0ULL);
+     const uint32_t linkedHashCount = (uint32_t)(linkedHashes.size() / 32u);
+     const int32_t krc = nm_v2_pipeline_cache_key_digest_ex(
+         nm_v2_compiler_rev_str(), 2u, combinedShaderHash, combinedFcHash,
+@@ -53951,6 +54176,23 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+         pso->_rustCachedPso = nm_v2_cached_render_pipeline_create(&tplBnd);
+         pso->_rustCachedPsoEpoch = pso->_sdsSlab ? pso->_sdsEpoch : (hasBinOverride ? pso->_binningSdsEpoch : 0ULL);
+     }
++#if NM_V2_HAS_AIR_COMPILER
++    if (!makePeer && sampleCount==1u && psoChipId==NM_ADRENO740_CHIP_ID && shengUVMode() &&
++        !synthesizedEmptyDepthFs && !missingLinked && shengPairEligible(pso) && fnHasAirSource(fsFn)) {
++        // Use the complete normal linker for an independent matched state. No
++        // raw shader address swap, no mutation of the application descriptor.
++        @autoreleasepool {
++            NMV2RenderPipelineState *alt =
++                (NMV2RenderPipelineState *)[self _newShengRenderState:descriptor paired:YES error:nullptr];
++            if (shengPairCompatible(pso,alt)) {
++                pso->_shengUVPeer = alt;
++                shengBlurIncrement(shengUV.programs);
++            } else {
++                shengBlurIncrement(shengUV.skipped);
++            }
++        }
++    }
++#endif
+     return nm_v2_publish_pipeline(st, cacheKey, pso);
+ }
+ 
+@@ -55583,14 +55825,6 @@ extern "C" BOOL nm_v2_test_purge_idle_iosurface_roots_mempressure(id devObj) {
+     if (!st) return NO;
+     return [st _purgeIdleIoSurfaceRootsForFault:NO bumpEpoch:NO preserveLivePublishers:YES];
+ }
+-extern "C" uint32_t nm_v2_test_idle_iosurface_count(id devObj) {
+-    NMV2DeviceState *st = nm_v2_state((id<MTLDevice>)devObj);
+-    if (!st || !st->_ioSurfaceRootCond) return 0u;
+-    [st->_ioSurfaceRootCond lock];
+-    const uint32_t cnt = (uint32_t)st->_idleIoSurfaceLru.count;
+-    [st->_ioSurfaceRootCond unlock];
+-    return cnt;
+-}
+ extern "C" BOOL nm_v2_test_tex_has_iosurface_backing(id texObj) {
+     NMV2Texture *t = (NMV2Texture *)texObj;
+     return t ? t->_hasIosurfaceBacking : NO;
+diff --git a/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm b/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+index 162f12d03bfca7e32e1b934a77cf4788ea49020c..3e46a9443d52ebe6458bd964ca1b145b394193e3 100644
+--- a/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
++++ b/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+@@ -2424,6 +2424,75 @@ static void test_buffer_tracking_root_token_nocopy_and_small_slab(id<MTLDevice>
+ // unaligned deferred CPU path, including a sub-rect texture copy) move whole blocks. Regions whose size is
+ // not whole blocks (Photos' aspect-fit sprites) cover the blocks they touch, as on an Apple GPU
+ // (scripts/nm-ca-harness/bc_partial_region.js in the workspace repo).
++static void get_ivar_bytes(id obj, const char *ivarName, void *outVal, size_t len);
++extern "C" int32_t nm_v2_host_test_copy_last_frozen_batch(
++    NmV2Device *dev, uint8_t *out_buf, size_t buf_cap, size_t *out_len, uint64_t *out_as_gen);
++
++// The mock records the A2D commands but never executes PM4. Check the exact
++// frozen byte copies before replaying them on these two shared test allocations.
++// Never dereference GPU addresses. Keep the single-CB test as a separate pass.
++static void sheng_replay_bc7_rows(id<MTLDevice> dev, id from, id to,
++                                  uint64_t srcOffset, uint64_t dstOffset,
++                                  uint64_t srcPitch, uint64_t dstPitch,
++                                  uint32_t rows, uint64_t bytesPerRow,
++                                  uint32_t rectWidth = 0, uint32_t rectHeight = 0) {
++    NmV2ResourceInfo src{}, dst{};
++    get_ivar_bytes(from, "_res", &src, sizeof(src));
++    get_ivar_bytes(to, "_res", &dst, sizeof(dst));
++    assert(src.cpu_ptr && dst.cpu_ptr && src.gpu_va && dst.gpu_va && src.gpu_va != dst.gpu_va);
++    std::vector<uint8_t> buf(262144);
++    size_t length = 0;
++    uint64_t generation = 0;
++    assert(nm_v2_host_test_copy_last_frozen_batch(nm_v2_test_device_ffi(dev), buf.data(), buf.size(),
++                                                  &length, &generation) == NM_V2_OK);
++    assert(length >= sizeof(NmCommandBatchHeader) && length <= buf.size());
++    const auto *header = reinterpret_cast<const NmCommandBatchHeader *>(buf.data());
++    assert(header->commands_offset <= length);
++    assert(header->command_count <= (length - header->commands_offset) / sizeof(NmCommandRecord));
++    uint32_t row = 0;
++    for (uint32_t i = 0; i < header->command_count; ++i) {
++        NmCommandRecord cmd{};
++        memcpy(&cmd, buf.data() + header->commands_offset + i * sizeof(cmd), sizeof(cmd));
++        if (rectWidth && cmd.opcode == NM_CMD_BLIT_COPY_BUFFER_TO_TEXTURE) {
++            NmBufferTextureCopyPayload p{};
++            assert(header->payload_offset <= length && header->payload_bytes <= length - header->payload_offset);
++            assert(cmd.payload_offset <= header->payload_bytes && cmd.payload_bytes >= sizeof(p));
++            assert(cmd.payload_bytes <= header->payload_bytes - cmd.payload_offset);
++            memcpy(&p, buf.data() + header->payload_offset + cmd.payload_offset, sizeof(p));
++            assert(row == 0 && p.tex_va == dst.gpu_va && p.buf_va == src.gpu_va + srcOffset);
++            assert(p.buf_bytes_per_row == srcPitch && p.tex_bytes_per_row == dstPitch);
++            assert(p.tex_width == 32 && p.tex_height == 16 && p.tex_layout == NM_LAYOUT_LINEAR);
++            assert(p.copy_width == rectWidth && p.copy_height == rectHeight);
++            assert(p.origin_x % 4 == 0 && p.origin_y % 4 == 0);
++            assert(p.origin_x + p.copy_width <= p.tex_width && p.origin_y + p.copy_height <= p.tex_height);
++            const uint64_t base = (p.origin_y / 4) * dstPitch + (p.origin_x / 4) * 16;
++            const uint64_t n = ((p.copy_width + 3) / 4) * 16;
++            assert(base == dstOffset && n == bytesPerRow && (p.copy_height + 3) / 4 == rows);
++            for (; row < rows; ++row) {
++                const uint64_t a = p.buf_va - src.gpu_va + row * p.buf_bytes_per_row;
++                const uint64_t b = base + row * p.tex_bytes_per_row;
++                assert(a <= src.size_bytes && n <= src.size_bytes - a);
++                assert(b <= dst.size_bytes && n <= dst.size_bytes - b);
++                memcpy(static_cast<uint8_t *>(dst.cpu_ptr) + b, static_cast<const uint8_t *>(src.cpu_ptr) + a, n);
++            }
++            continue;
++        }
++        if (cmd.opcode != NM_CMD_BLIT_COPY_BUFFER) continue;
++        assert(!rectWidth);
++        assert(row < rows);
++        assert(cmd.inline_args[0] >= src.gpu_va && cmd.inline_args[1] >= dst.gpu_va);
++        const uint64_t a = cmd.inline_args[0] - src.gpu_va;
++        const uint64_t b = cmd.inline_args[1] - dst.gpu_va;
++        const uint64_t n = cmd.inline_args[2];
++        assert(a == srcOffset + row * srcPitch && b == dstOffset + row * dstPitch && n == bytesPerRow);
++        assert(a <= src.size_bytes && n <= src.size_bytes - a);
++        assert(b <= dst.size_bytes && n <= dst.size_bytes - b);
++        memcpy(static_cast<uint8_t *>(dst.cpu_ptr) + b, static_cast<const uint8_t *>(src.cpu_ptr) + a, n);
++        ++row;
++    }
++    assert(row == rows);
++}
++
+ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+     assert([dev supportsBCTextureCompression]);
+     const MTLPixelFormat allBc[14] = {
+@@ -2530,8 +2599,8 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+         [cb waitUntilCompleted];
+         assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
+     }
+-    {
+-        // Offset 1: deferred CPU copies in block rows, plus a block-aligned sub-rect texture copy.
++    // First validate the original command sequence, then split to replay mock GPU copies.
++    for (bool replay : {false, true}) {
+         id<MTLBuffer> up = [dev newBufferWithLength:1 + 512 options:MTLResourceStorageModeShared];
+         id<MTLBuffer> down = [dev newBufferWithLength:1 + 512 options:MTLResourceStorageModeShared];
+         uint8_t *upPtr = (uint8_t *)up.contents + 1;
+@@ -2542,9 +2611,27 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+         [bl copyFromBuffer:up sourceOffset:1 sourceBytesPerRow:128 sourceBytesPerImage:512
+                 sourceSize:MTLSizeMake(32, 16, 1) toTexture:tA destinationSlice:0 destinationLevel:0
+          destinationOrigin:MTLOriginMake(0, 0, 0)];
++        if (replay) {
++            [bl endEncoding];
++            [cb commit];
++            [cb waitUntilCompleted];
++            assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++            sheng_replay_bc7_rows(dev, up, tA, 1, 0, 512, 512, 1, 512);
++            cb = [q commandBuffer];
++            bl = [cb blitCommandEncoder];
++        }
+         [bl copyFromTexture:tA sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(4, 4, 0)
+                  sourceSize:MTLSizeMake(16, 8, 1) toTexture:tB destinationSlice:0 destinationLevel:0
+           destinationOrigin:MTLOriginMake(8, 4, 0)];
++        if (replay) {
++            [bl endEncoding];
++            [cb commit];
++            [cb waitUntilCompleted];
++            assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++            sheng_replay_bc7_rows(dev, tA, tB, 144, 160, 128, 128, 2, 64, 16, 8);
++            cb = [q commandBuffer];
++            bl = [cb blitCommandEncoder];
++        }
+         [bl copyFromTexture:tA sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                  sourceSize:MTLSizeMake(32, 16, 1) toBuffer:down destinationOffset:1
+      destinationBytesPerRow:128 destinationBytesPerImage:512];
+@@ -2552,6 +2639,8 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+         [cb commit];
+         [cb waitUntilCompleted];
+         assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++        if (!replay) continue;
++        sheng_replay_bc7_rows(dev, tA, down, 0, 1, 512, 512, 1, 512);
+         assert(memcmp((uint8_t *)down.contents + 1, upPtr, 512) == 0);
+         // tB blocks at (2,1)..(5,2) hold tA blocks (1,1)..(4,2).
+         uint8_t sub[64 * 2] = {};
+@@ -2563,8 +2652,10 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+     // Blits whose size is not whole blocks: 10x6 at (8, 4) covers blocks (2,1)..(4,2), 3x2 blocks of 16 B.
+     // Offset 0 with 64-byte rows takes the GPU path: host runs encode but do not execute PM4, so only its
+     // acceptance is checked here (it used to fail the command buffer); its data is checked on the tablet.
+-    // Offset 1 takes the deferred CPU path, whose data is checked here.
+-    for (NSUInteger off : {(NSUInteger)0u, (NSUInteger)1u}) {
++    // Offset 1 also exercises the unaligned GPU copy with row padding.
++    for (unsigned pass : {0u, 1u, 2u}) {
++        const NSUInteger off = pass ? 1u : 0u;
++        const bool replay = pass == 2u;
+         id<MTLTexture> tC = [dev newTextureWithDescriptor:bt];
+         id<MTLTexture> tD = [dev newTextureWithDescriptor:bt];
+         std::vector<uint8_t> zero(512, 0u);
+@@ -2580,9 +2671,27 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+         [bl copyFromBuffer:up sourceOffset:off sourceBytesPerRow:64 sourceBytesPerImage:128
+                 sourceSize:MTLSizeMake(10, 6, 1) toTexture:tC destinationSlice:0 destinationLevel:0
+          destinationOrigin:MTLOriginMake(8, 4, 0)];
++        if (replay) {
++            [bl endEncoding];
++            [cb commit];
++            [cb waitUntilCompleted];
++            assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++            sheng_replay_bc7_rows(dev, up, tC, 1, 160, 64, 128, 2, 48);
++            cb = [q commandBuffer];
++            bl = [cb blitCommandEncoder];
++        }
+         [bl copyFromTexture:tC sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(8, 4, 0)
+                  sourceSize:MTLSizeMake(10, 6, 1) toTexture:tD destinationSlice:0 destinationLevel:0
+           destinationOrigin:MTLOriginMake(16, 8, 0)];
++        if (replay) {
++            [bl endEncoding];
++            [cb commit];
++            [cb waitUntilCompleted];
++            assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++            sheng_replay_bc7_rows(dev, tC, tD, 160, 320, 128, 128, 2, 48, 10, 6);
++            cb = [q commandBuffer];
++            bl = [cb blitCommandEncoder];
++        }
+         [bl copyFromTexture:tC sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(8, 4, 0)
+                  sourceSize:MTLSizeMake(10, 6, 1) toBuffer:down destinationOffset:off
+      destinationBytesPerRow:64 destinationBytesPerImage:128];
+@@ -2590,8 +2699,11 @@ static void test_bc1_to_bc7_textures_uploads_and_blits(id<MTLDevice> dev) {
+         [cb commit];
+         [cb waitUntilCompleted];
+         assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
+-        if (off == 0) continue;
++        if (!replay) continue;
++        sheng_replay_bc7_rows(dev, tC, down, 160, 1, 128, 64, 2, 48);
+         const uint8_t *downPtr = (const uint8_t *)down.contents + off;
++        assert(downPtr[-1] == 0);
++        for (unsigned i = 48; i < 64; ++i) assert(downPtr[i] == 0 && downPtr[i + 64] == 0);
+         assert(memcmp(downPtr, upPtr, 48) == 0 && memcmp(downPtr + 64, upPtr + 64, 48) == 0);
+         uint8_t inC[48 * 2] = {}, inD[48 * 2] = {};
+         [tC getBytes:inC bytesPerRow:48 fromRegion:MTLRegionMake2D(8, 4, 10, 6) mipmapLevel:0];
+@@ -5772,7 +5884,7 @@ static void test_iosurface_active_ro_then_rw_shadow_fallback(id<MTLDevice> dev)
+         }
+     }
+ 
+-    // 6. Bi-planar '420v' IOSurface (#116): reject combined YCbCr requests without CSC (0, 500..505)
++    // 6. Bi-planar '420v' IOSurface (#116): allow combined YCbCr read only with CSC (0, 500..505)
+     //    consistently with supportsYCBCRFormats/supportsExtendedYUVFormats == NO, while explicit
+     //    per-plane R8Unorm (plane 0) + RG8Unorm (plane 1) views and Active RO -> RW shadow fallback succeed.
+     {
+@@ -5807,7 +5919,7 @@ static void test_iosurface_active_ro_then_rw_shadow_fallback(id<MTLDevice> dev)
+         };
+         IOSurfaceRef ySurf = IOSurfaceCreate((__bridge CFDictionaryRef)yProps);
+         assert(ySurf != nullptr);
+-        const MTLPixelFormat rejectedYcbcrFmts[] = {
++        const MTLPixelFormat combinedYcbcrFmts[] = {
+             MTLPixelFormatInvalid,
+             (MTLPixelFormat)500,
+             (MTLPixelFormat)501,
+@@ -5816,13 +5928,22 @@ static void test_iosurface_active_ro_then_rw_shadow_fallback(id<MTLDevice> dev)
+             (MTLPixelFormat)504,
+             (MTLPixelFormat)505,
+         };
+-        for (MTLPixelFormat yf : rejectedYcbcrFmts) {
++        for (MTLPixelFormat yf : combinedYcbcrFmts) {
+             MTLTextureDescriptor *yDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:yf
+                                                                                              width:yw
+                                                                                             height:yh
+                                                                                          mipmapped:NO];
+             yDesc.usage = MTLTextureUsageShaderRead;
+-            assert([dev newTextureWithDescriptor:yDesc iosurface:ySurf plane:0] == nil);
++            id<MTLTexture> combined = [dev newTextureWithDescriptor:yDesc iosurface:ySurf plane:0];
++#if defined(NM_V2_NO_AIR_COMPILER)
++            assert(combined == nil);
++#else
++            assert(combined && combined.width == yw && combined.height == yh);
++            assert(combined.pixelFormat == (yf == MTLPixelFormatInvalid ? MTLPixelFormatBGRA8Unorm : yf));
++            uint16_t backing = 0;
++            get_ivar_bytes(combined, "_nmPixelFormat", &backing, sizeof(backing));
++            assert(backing == (yf == MTLPixelFormatInvalid ? NM_FMT_BGRA8_UNORM : NM_FMT_RGBA8_UNORM));
++#endif
+             yDesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+             assert([dev newTextureWithDescriptor:yDesc iosurface:ySurf plane:0] == nil);
+             yDesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+@@ -8180,7 +8301,7 @@ static void test_ubwc_concurrency_and_backing_invariants(id<MTLDevice> dev) {
+         nm_v2_test_reset_dpu_ubwc_mode_cache();
+     }
+ 
+-    // E. Expired idle publisher root is evicted by _pinReadyUbwcCompanionRootForAnchorId: (never pinned).
++    // E. Keep a live publisher across idle expiry, then evict after the last external release.
+     {
+         IOSurfaceRef sExp = makeGlobalSurf();
+         IOSurfaceID sidExp = IOSurfaceGetID(sExp);
+@@ -8205,8 +8326,11 @@ static void test_ubwc_concurrency_and_backing_invariants(id<MTLDevice> dev) {
+         }
+         nm_v2_test_force_expire_idle_iosurface_roots(dev);
+         assert(nm_v2_test_pin_ready_ubwc_companion(
+-            dev, sidExp, cidExp, NM_FMT_BGRA8_UNORM, 512u, 512u, layExp.pixel_pitch, layExp.total_bo_bytes, NO) == NO);
++            dev, sidExp, cidExp, NM_FMT_BGRA8_UNORM, 512u, 512u, layExp.pixel_pitch, layExp.total_bo_bytes, NO) == YES);
+         CFRelease(sExp);
++        nm_v2_test_force_expire_idle_iosurface_roots(dev);
++        assert(nm_v2_test_pin_ready_ubwc_companion(
++            dev, sidExp, cidExp, NM_FMT_BGRA8_UNORM, 512u, 512u, layExp.pixel_pitch, layExp.total_bo_bytes, NO) == NO);
+     }
+ 
+     // F. Non-global IOSurfaceGetID == 0 and parallel render encoder replay skip promotion cleanly.
+@@ -8553,6 +8677,126 @@ static void test_live_ubwc_publisher_survives_idle_ttl_and_mempressure_and_fastp
+     printf("PASS: live UBWC4 publisher survives 60s idle TTL + mempressure + reclaims on anchor release; _hasIosurfaceBacking fastpath verified\n");
+ }
+ 
++static void test_serial_declared_buffer_dependencies(id<MTLDevice> dev) {
++    id<MTLCommandQueue> q = [dev newCommandQueue];
++    id<MTLFunction> fn = make_reflected_function(dev, @"declared_buffer_cs", MTLFunctionTypeKernel, YES, 0u, NO);
++    const uint32_t mask = 1;
++    set_ivar_bytes(fn, "_usedBufSlotMask", &mask, sizeof(mask));
++    set_ivar_bytes(fn, "_uboSlotMask", &mask, sizeof(mask));
++    NSError *error = nil;
++    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&error];
++    assert(q && pso && !error);
++    id<MTLBuffer> a = [dev newBufferWithLength:4096 options:MTLResourceStorageModeShared];
++    id<MTLBuffer> b = [dev newBufferWithLength:4096 options:MTLResourceStorageModeShared];
++    id<MTLBuffer> tables[2] = {
++        [dev newBufferWithLength:256 options:MTLResourceStorageModeShared],
++        [dev newBufferWithLength:256 options:MTLResourceStorageModeShared],
++    };
++    const uint32_t dims[3] = {1, 1, 1};
++    id<MTLBuffer> indirect = [dev newBufferWithBytes:dims length:sizeof(dims) options:MTLResourceStorageModeShared];
++    assert(a && b && tables[0] && tables[1] && indirect);
++    auto check = [&](MTLDispatchType type, MTLResourceUsage usage, bool explicitBarrier, bool indirectDispatch) {
++        id<MTLCommandBuffer> cb = [q commandBuffer];
++        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoderWithDispatchType:type];
++        assert(e);
++        [e setComputePipelineState:pso];
++        if (usage) {
++            [e useResource:a usage:usage];
++            [e useResource:b usage:usage];
++        }
++        for (int i = 0; i < 3; ++i) {
++            if (i && explicitBarrier) [e memoryBarrierWithScope:MTLBarrierScopeBuffers];
++            [e setBuffer:tables[i % 2] offset:0 atIndex:0];
++            if (indirectDispatch)
++                [e dispatchThreadgroupsWithIndirectBuffer:indirect indirectBufferOffset:0
++                                    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
++            else
++                [e dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
++        }
++        [e endEncoding];
++        [cb commit];
++        [cb waitUntilCompleted];
++        assert(!cb.error && cb.status == MTLCommandBufferStatusCompleted);
++        std::vector<uint8_t> bytes(262144);
++        size_t len = 0;
++        uint64_t gen = 0;
++        assert(nm_v2_host_test_copy_last_frozen_batch(nm_v2_test_device_ffi(dev), bytes.data(), bytes.size(),
++                                                      &len, &gen) == NM_V2_OK);
++        assert(len >= sizeof(NmCommandBatchHeader));
++        const auto *hdr = reinterpret_cast<const NmCommandBatchHeader *>(bytes.data());
++        assert(hdr->commands_offset + hdr->command_count * sizeof(NmCommandRecord) <= len);
++        const auto *cmds = reinterpret_cast<const NmCommandRecord *>(bytes.data() + hdr->commands_offset);
++        unsigned dispatches = 0, barriers = 0;
++        const bool needBarrier = explicitBarrier ||
++            (type == MTLDispatchTypeSerial && (usage & MTLResourceUsageWrite));
++        for (uint32_t i = 0; i < hdr->command_count; ++i) {
++            if (cmds[i].opcode == NM_CMD_BARRIER && cmds[i].inline_args[2] == 4u) ++barriers;
++            if (cmds[i].opcode == NM_CMD_DISPATCH_COMPUTE || cmds[i].opcode == NM_CMD_DISPATCH_COMPUTE_INDIRECT) {
++                assert(barriers == (needBarrier ? dispatches : 0u));
++                ++dispatches;
++            }
++        }
++        assert(dispatches == 3 && barriers == (needBarrier ? 2u : 0u));
++    };
++    for (bool indirectDispatch : {false, true}) {
++        const MTLResourceUsage rw = MTLResourceUsageRead | MTLResourceUsageWrite;
++        check(MTLDispatchTypeSerial, rw, false, indirectDispatch);
++        check(MTLDispatchTypeSerial, rw, true, indirectDispatch);
++        check(MTLDispatchTypeSerial, MTLResourceUsageRead, false, indirectDispatch);
++        check(MTLDispatchTypeSerial, (MTLResourceUsage)0, false, indirectDispatch);
++        check(MTLDispatchTypeConcurrent, rw, false, indirectDispatch);
++        check(MTLDispatchTypeConcurrent, rw, true, indirectDispatch);
++    }
++}
++
++// A refused encoder after enqueue must still retire at the head of a live
++// queue. A correctly committed follower must not pass the head or starve.
++static void test_sheng_failed_enqueued_prefix(id<MTLDevice> dev) {
++    id<MTLCommandQueue> q = [dev newCommandQueue];
++    id<MTLTexture> a = make_private_rgba8_64(dev);
++    id<MTLTexture> b = make_private_rgba8_64(dev);
++    assert(q && a && b);
++    for (unsigned i = 0; i != 32; ++i) {
++        @autoreleasepool {
++            id<MTLCommandBuffer> first = [q commandBuffer];
++            id<MTLCommandBuffer> next = [q commandBuffer];
++            [first enqueue];
++            [next enqueue];
++            id<MTLBlitCommandEncoder> bl = [first blitCommandEncoder];
++            [bl copyFromTexture:a sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(48, 48, 0)
++                     sourceSize:MTLSizeMake(32, 32, 1) toTexture:b destinationSlice:0 destinationLevel:0
++              destinationOrigin:MTLOriginMake(0, 0, 0)];
++            [bl endEncoding];
++            id<MTLSharedEvent> ev = [dev newSharedEvent];
++            assert(ev);
++            [first encodeSignalEvent:ev value:1];
++            [next encodeWaitForEvent:ev value:1];
++            [next encodeSignalEvent:ev value:2];
++            dispatch_semaphore_t done = dispatch_semaphore_create(0);
++            [next addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++                assert(cb.status == MTLCommandBufferStatusCompleted && cb.error == nil);
++                dispatch_semaphore_signal(done);
++            }];
++            if (i & 1u) {
++                [next commit];
++                assert(next.status == MTLCommandBufferStatusCommitted);
++                [first commit];
++            } else {
++                [first commit];
++                [next commit];
++            }
++            assert(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
++            [next waitUntilScheduled];
++            [next waitUntilCompleted];
++            [first waitUntilCompleted];
++            assert(first.status == MTLCommandBufferStatusError && first.error != nil);
++            assert(next.status == MTLCommandBufferStatusCompleted && next.error == nil);
++            assert(ev.signaledValue >= 2);
++        }
++    }
++    printf("PASS: sheng refused enqueued head releases follower, 32 queue order checks\n");
++}
++
+ int main() {
+     // Enable opt-in volatile backing purge for host purgeable-state tests unless caller overrides.
+     setenv("NATIVE_METAL_ENABLE_VOLATILE_PURGE", "1", 0);
+@@ -8574,13 +8818,17 @@ int main() {
+         NMV2_RUN_TEST(test_device_capability_answers, dev);
+         NMV2_RUN_TEST(test_residency_set_roundtrip, dev);
+         NMV2_RUN_TEST(test_protocol_fallback_scalar_only);
++        // The driver caps error logs at 96 per process. Stress 32 rejected
++        // batches only after the one-shot log assertions have completed.
+         NMV2_RUN_TEST(test_unified_log_errors_and_unsupported_notes_once, dev);
++        NMV2_RUN_TEST(test_sheng_failed_enqueued_prefix, dev);
+         NMV2_RUN_TEST(test_linked_functions_groups_collection_and_dedup, dev);
+         NMV2_RUN_TEST(test_preloaded_and_compile_option_libraries_link, dev);
+         NMV2_RUN_TEST(test_library_specialized_function_cache, dev);
+         NMV2_RUN_TEST(test_shared_texture_handle_roundtrip, dev);
+         NMV2_RUN_TEST(test_bindless_slice_covers_reflected_slots, dev);
+         NMV2_RUN_TEST(test_pipeline_reflection_reported, dev);
++        NMV2_RUN_TEST(test_serial_declared_buffer_dependencies, dev);
+         NMV2_RUN_TEST(test_imagefilter_compute_pipeline_links_through_driver_library, dev);
+         NMV2_RUN_TEST(test_imagefilter_library_spi_fails_cleanly, dev);
+ #if !defined(NM_V2_NO_AIR_COMPILER)

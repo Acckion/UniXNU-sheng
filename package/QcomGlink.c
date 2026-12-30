@@ -451,3 +451,6 @@ int qcom_glink_send(QcomGlink *g, QcomGlinkChannel *c, const void *data, uint32_
     if (g->kick) {g->kick_pending = 0; g->kick(g->kick_context);}
     return QcomGlinkOk;
 }
+
+// sheng vs fuxi: Keep the DSP FIFO setup. The Wi-Fi tablet does not need the phone modem channel
+// initialization.

@@ -84,10 +84,10 @@ foreground. Create the marker in another terminal after the final quiet
 interval. Keep one reader per stream.
 
 ```sh
-python3 scripts/sheng_perf.py --usb "$RUN/perf.jsonl" --stop-file "$RUN/perf.stop" --wait 60
+python3 scripts/sheng/sheng_perf.py --usb "$RUN/perf.jsonl" --stop-file "$RUN/perf.stop" --wait 60
 # In a second terminal, after the gesture and five seconds at rest
 touch "$RUN/perf.stop"
-python3 scripts/sheng_perf.py --input "$RUN/perf.jsonl"
+python3 scripts/sheng/sheng_perf.py --input "$RUN/perf.jsonl"
 ```
 
 Use the process-specific numeric collection steps in [R22C](r22-air-reuse.md)

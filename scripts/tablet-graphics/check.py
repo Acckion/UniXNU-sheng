@@ -19,7 +19,9 @@ DEVICE = HERE.parents[1]
 TESTS = DEVICE / "tests/tablet-graphics"
 CACHE = runpy.run_path(str(HERE / "metal_cache.py"))
 MM = CACHE["FILE"]
-FUXI = "6f0cb0da31890bd6b0b8b56804c2adaed4c3002c"
+# Both pinned references have the same GPU contract checked below.
+REFERENCE = runpy.run_path(str(DEVICE / "scripts/fuxi/alignment.py"))
+GPU_REFERENCES = {REFERENCE["SOURCE"], REFERENCE["GPU_BASELINE"]}
 BRIDGE = [
     'accelerator->setProperty("IOGLESBundleName", "AppleMetalGLRenderer");',
     'accelerator->setProperty("IOGLESMetalBundleName", "AppleMetalGLRenderer");',
@@ -45,7 +47,7 @@ def check_gles(work, ref):
     probe = (DEVICE / "package/GpuPowerProbe.cpp").read_text()
     if ref:
         revision = run(work, "git", "-C", ref, "rev-parse", "HEAD").strip()
-        require(revision == FUXI, "unexpected fuxi revision")
+        require(revision in GPU_REFERENCES, "unexpected fuxi revision")
         reference = run(work, "git", "-C", ref, "show", "HEAD:package/GpuPowerProbe.cpp")
         for prop in BRIDGE:
             require(reference.count(prop) == 1, "fuxi GLES property changed")

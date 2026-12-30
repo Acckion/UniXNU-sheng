@@ -85,3 +85,6 @@ static inline int br_set_bootloader(volatile uint32_t *obs, volatile uint32_t *c
   return *after == next ? 0 : 40;
 }
 #endif
+
+// sheng vs fuxi: Omit the extra phone bootloader-cell clearing helper. The tablet reset code has no
+// caller for that write.

@@ -133,3 +133,6 @@ static inline uint32_t sheng_wifi_scan_frequencies(const uint8_t *req, size_t si
 }
 
 #endif
+
+// sheng vs fuxi: Keep the tablet scan capabilities and field definitions consumed by the sheng
+// network bridge.

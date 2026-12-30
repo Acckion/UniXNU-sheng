@@ -37,16 +37,16 @@ They do not establish boot compatibility on other systems.
 
 Run in this device checkout with Python 3.11 or newer, Git and Clang with
 ASan and UBSan. Set `U` to the pinned UniXNU checkout with both driver
-submodules populated. Set `Y` to Kerfand fuxi at 6f0cb0d.
+submodules populated. Set `Y` to Kerfand fuxi at `58bfdad`. The GPU check also accepts the earlier `6f0cb0d` fixture.
 Use the generated tree for the selected device. Omit `--fuxi` or `--tree`
 when those inputs are unavailable.
 
 ```sh
-python3 -B scripts/check-gpu-dcvs-policy-host.py
-python3 -B scripts/check-gpu-power-host.py
-python3 -B scripts/check-tablet-gpu.py
+python3 -B scripts/host/check-gpu-dcvs-policy-host.py
+python3 -B scripts/host/check-gpu-power-host.py
+python3 -B scripts/checks/check-tablet-gpu.py
 tree="$U/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/tree"
-python3 -B scripts/check-tablet-gpu.py --unixnu "$U" --tree "$tree" --fuxi "$Y" --pm4
+python3 -B scripts/checks/check-tablet-gpu.py --unixnu "$U" --tree "$tree" --fuxi "$Y" --pm4
 ```
 
 All 4,000 fast-window comparisons matched the prior arithmetic. In a
@@ -62,10 +62,10 @@ The [isolated runtime](../scripts/build-sheng-runtime.py) exports [NativeMetal 1
 
 The tablet runtime applies six local patches in a private source export. They preserve the tablet's function and AIR fixes, guard an empty instruction block, add the compiler cache from [#139](https://github.com/UniXNU/NativeMetal/pull/139), and limit [#134](https://github.com/UniXNU/NativeMetal/pull/134) and [#147](https://github.com/UniXNU/NativeMetal/pull/147) to the verified path selections below. [verify-sheng-runtime.py](../scripts/verify-sheng-runtime.py) compares the patch digests, driver revision, binary metadata, 384 indexed shaders, signatures and owner records. The unmodified inputs are separate from the staged output.
 
-[Single-tile specialization](../patches/tablet-gpu/optional-a740-single-tile.patch) is selected in the R1 runtime. It applies to specific non-layered 1x UBWC color passes, with one full target tile, a clear followed by store, no depth attachment and 8 to 128 draws. The wide version changed 2,787 of 6,060 host command streams and regressed stock coverage. The specialization changed 160. All 480 tablet full-screen cases stayed on the previous path. The broad FMA routing experiment is excluded. No clock or power ceiling was raised.
+[Single-tile specialization](../patches/tablet-gpu/runtime/optional-a740-single-tile.patch) is selected in the R1 runtime. It applies to specific non-layered 1x UBWC color passes, with one full target tile, a clear followed by store, no depth attachment and 8 to 128 draws. The wide version changed 2,787 of 6,060 host command streams and regressed stock coverage. The specialization changed 160. All 480 tablet full-screen cases stayed on the previous path. The broad FMA routing experiment is excluded. No clock or power ceiling was raised.
 
 ```sh
-python3 -B scripts/test-a740-single-tile.py "$M"
+python3 -B scripts/host/test-a740-single-tile.py "$M"
 python3 -B scripts/verify-sheng-runtime.py --tree "$T" --runtime "$OUT/runtime" \
   --seed "$PREVIOUS/scratch-data.img" --ipsw-cache "$CACHE" --out "$OUT/runtime-check.json"
 ```

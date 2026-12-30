@@ -10,7 +10,7 @@ import tempfile
 
 BOARD = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BOARD / 'scripts'))
-import sheng_tablet_drivers as tablet  # noqa: E402
+from sheng import sheng_tablet_drivers as tablet  # noqa: E402
 
 def checked(path, digest):
     data = path.read_bytes()
@@ -146,6 +146,6 @@ if __name__ == '__main__':
     parser.add_argument('--trial-source', type=Path)
     args = parser.parse_args()
     metal, trial_source = args.metal, args.trial_source
-    check = runpy.run_path(str(BOARD / 'scripts/check-tablet-spans.py'))['check']
+    check = runpy.run_path(str(BOARD / 'scripts/checks/check-tablet-spans.py'))['check']
     with tempfile.TemporaryDirectory(prefix='sheng-dpu-query-') as scratch:
         check(args.tree.resolve(), Path(scratch), verify_pair)

@@ -56,8 +56,10 @@ and feature counts do not measure this build.
 
 ## Offline checks
 
+The [offline workflow](project-layout.md#validate-a-change) exercises the complete NativeMetal expansion for every profile. The [ordered input manifest](../patches/tablet-gpu/series.toml) also records the MSL transformation and header copies.
+
 Run from this device checkout on a Mac with Python 3.11+, Git, Xcode and
-the iOS 27 SDK. Set `U` to the pinned UniXNU checkout, `Y` to fuxi 6f0cb0d
+the iOS 27 SDK. Set `U` to the pinned UniXNU checkout, `Y` to fuxi `58bfdad` (or `6f0cb0d` for the historical GPU comparison)
 and `OS_ROOT` to a mounted 24A446 system root. The optional `--web` check
 uses Node and glslangValidator. Drop `--os-root` or `--fuxi` if unavailable.
 
@@ -98,7 +100,7 @@ retry behavior. It measures no tablet performance.
 
 ## Texture layout and compiler limits
 
-[The Xiaomi 13 update](https://github.com/Kerfand/UniXNU-fuxi/commit/876163e) describes [NativeMetal #147](https://github.com/UniXNU/NativeMetal/pull/147). Its [workflow](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/.github/workflows/package.yml#L88-L110) still selects 13fdbead by default. The original proposal is a [test input](../tests/tablet-graphics/pr147-upstream.patch). The tablet applies only [the guarded version](../patches/tablet-gpu/a740-private-sampling.patch) after its MSL cache. The final Objective-C++ digest is `65090eff346419b79f8395e2dd25ddb225aff90117904b59d28ea959e1c33642`.
+[The Xiaomi 13 update](https://github.com/Kerfand/UniXNU-fuxi/commit/876163e) describes [NativeMetal #147](https://github.com/UniXNU/NativeMetal/pull/147). Its [workflow](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/.github/workflows/package.yml#L88-L110) still selects 13fdbead by default. The original proposal is a [test input](../tests/tablet-graphics/pr147-upstream.patch). The tablet applies only [the guarded version](../patches/tablet-gpu/runtime/a740-private-sampling.patch) after its MSL cache. The final Objective-C++ digest is `65090eff346419b79f8395e2dd25ddb225aff90117904b59d28ea959e1c33642`.
 
 On iOS A740, only GPU-optimized, private, shader-read textures with at least 16,384 pixels outside the compositor enter this extra tiled path. Allocation, heap sizing and placement use the same rule. The wider proposal changed CPU access for 22 of 36 ordinary shared test textures. The guarded branch preserved all 36, including the small-image and direct-read cases. It changed 14 of 70 descriptors. Each variant passed 8 synthetic surface imports including landscape, portrait and two-plane video under the host transport. The test uses generated pixels.
 

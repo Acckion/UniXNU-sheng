@@ -7,7 +7,7 @@ SHA-256 and copies it. OUTPUT gets <prefix>/ and report.json."""
 import argparse
 from pathlib import Path
 
-from stage_firmware import ROOT, stage
+from sheng.stage_firmware import ROOT, stage
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('output', type=Path)

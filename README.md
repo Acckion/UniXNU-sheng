@@ -2,6 +2,30 @@
 
 [中文](README.zh-CN.md)
 
+<!-- sheng vs fuxi: keep the tablet dual-boot guide here. The phone image layout is incompatible with the sheng darwin partition. -->
+
+**ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu starts iPadOS 27 after five seconds. To start HyperOS, select **Android** with Volume Up and confirm with Power. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
+
+| Need | Start here |
+| --- | --- |
+| Locate scripts and tests | [Project layout and offline checks](docs/project-layout.md) · [Test runner](scripts/check-tablet-suite.py) |
+| Choose graphics features | [Cumulative profiles](patches/tablet-gpu/series.toml) · Use `SHENG_GRAPHICS_PROFILE=transitions` for R26E. Existing flag sets remain supported. |
+| What changed from Xiaomi 13 | [58bfdad alignment](docs/fuxi-port.md) · [290 paths](docs/fuxi-files.tsv) · [1,194 driver files](docs/fuxi-driver-files.tsv) |
+| Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
+| Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
+| Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
+
+The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.
+
+**Use the dual build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
+
+## Version notes
+
+[R26E transitions](docs/r26e-transitions.md) · [R26D portrait](docs/r26d-portrait.md) · [R26 interaction](docs/r26-interaction.md) · [R25 compositor](docs/r25-compositor.md) · [R24](docs/r24-device.md) · [R23](docs/r23-device.md) · [R22](docs/r22-on-device.md) · [R21](docs/r21-query.md) · [R20](docs/r20-performance.md)
+
+<details>
+<summary>R5 through R19 notes</summary>
+
 **R19** is an offline [graphics and monitoring candidate](docs/r19-monitoring.md) for the 16 GiB model. It covers the upper internal scanout slots, caches a validated two-layer resource plan and reduces descriptor and Metal retirement allocations. The fixed 10 GiB handoff remains. Boot, lock-screen stability and frame time changes need device tests.
 
 **R18A** targets the 16 GiB sheng only. [Memory and telemetry](docs/r18-monitoring.md) covers the fixed 10 GiB window, 10,072.5 MiB in managed pages, USB and recovery diagnostics, and the unsupported platform request behind the observed panic. The outside table remains informational. R17's 200 ms GPU boost and the R16 panel profile are unchanged.
@@ -30,18 +54,10 @@
 
 The [paired R5 build](docs/r1-build.md#compare-with-installed-r4) keeps the R4 runtime files, trust bundle, root policy and Data seed. Use the same private seed for the kernel build and EFI. The build checks 197 virtual methods and all 46 audio calls in the actual menu. A full 192 MiB R5 readback matched. R5 reached the lock screen and accepted touch input. Sound, USB and wake need separate observations.
 
-**ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu starts iPadOS 27 after five seconds. To start HyperOS, select **Android** with Volume Up and confirm with Power. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
+</details>
 
-| Need | Start here |
-| --- | --- |
-| What changed from Xiaomi 13 | [Feature map](docs/fuxi-port.md) · [291 source entries](docs/fuxi-files.tsv) |
-| Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
-| Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
-| Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
-
-The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.
-
-**Use the dual build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
+<details>
+<summary>Upstream macOS 27.3 single-system reference</summary>
 
 ## Upstream macOS reference
 
@@ -120,6 +136,8 @@ fastboot boot boot-8gb.img
 # Or flash active slot (boot_a / boot_b)
 fastboot flash boot_a boot-8gb.img
 ```
+
+</details>
 
 ## Record and License
 

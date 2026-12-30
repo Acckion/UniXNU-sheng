@@ -707,3 +707,6 @@ extern "C" void sheng_wifi_awdl_radio_power(int) {}
 extern "C" void sheng_wifi_awdl_panel_power(int) {}
 
 #endif
+
+// sheng vs fuxi: Use tablet OS guards and request handling so AWDL control messages follow the
+// selected iPadOS network ABI.

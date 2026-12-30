@@ -2253,3 +2253,6 @@ static inline SHENG_AWDL_NOINLINE int sheng_awdl_handle_ioctl(struct sheng_awdl_
 #endif
 
 #endif /* SHENG_WIFI_AWDL_CORE_H */
+
+// sheng vs fuxi: Keep the tablet driver-available event layout. The phone event size is
+// incompatible with the sheng listener.

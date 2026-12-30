@@ -66,7 +66,7 @@ On the next attended start, record the current screen before rebooting. If the U
 The early path requires the dedicated GPT layout, root plan, a valid log region and both opt-in flags. It can write tail checkpoints before the regular writer starts. With a matching header the writer's normal slots include USB controller, XDCI and role information in the system group. A fresh checkpoint can coexist with an old header.
 
 ```sh
-python3 -B scripts/summarize-sheng-startup.py --window "$SAVED_WINDOW" --tag dual-r3
+python3 -B scripts/diagnostics/summarize-sheng-startup.py --window "$SAVED_WINDOW" --tag dual-r3
 python3 -B tests/dual/test_startup.py
 ```
 
@@ -107,7 +107,7 @@ A private, RAM-only comparison build tagged `dual-r3wc` pairs that same checked 
 
 ## R3D host candidate
 
-R3D keeps the R3W watchdog binding and changes one pathname in `bsd/kern/kern_exec.c`. The [patch](../patches/ipados27-dual/sheng-job-visibility.patch) changes the lookup after the read-only union mount. Stage 3 checks the lower `com.apple.backboardd.plist`. Stage 4 tries to resolve the owner job and stage 5 records success. The previous lookup named `org.blu-sharky.adrenoprobed.plist`, which is absent from the selected OS and the sheng archive. The new target is `org.unixnu.sheng-selfcheck.plist`. Job policy, privileges, mount flags and launch order stay unchanged. This corrects a diagnostic. It leaves the cause of the missing R3 USB session open.
+R3D keeps the R3W watchdog binding and changes one pathname in `bsd/kern/kern_exec.c`. The [patch](../patches/xnu/sheng-job-visibility.patch) changes the lookup after the read-only union mount. Stage 3 checks the lower `com.apple.backboardd.plist`. Stage 4 tries to resolve the owner job and stage 5 records success. The previous lookup named `org.blu-sharky.adrenoprobed.plist`, which is absent from the selected OS and the sheng archive. The new target is `org.unixnu.sheng-selfcheck.plist`. Job policy, privileges, mount flags and launch order stay unchanged. This corrects a diagnostic. It leaves the cause of the missing R3 USB session open.
 
 The [service check](../scripts/check-apple-services.py) reads the lower job label, excludes a preexisting owner file on the sealed volume, and matches the actual owner job to the archive, launch cache and tracked source. The packer checks both path strings and excludes the obsolete path in the prelink and extracted kernel. The final menu verification repeats the check on the exact files extracted from the compact image. Both R3 and R3W fail this new pathname check as expected. Keep their existing code revisions to reproduce those builds.
 
@@ -120,7 +120,7 @@ The [service check](../scripts/check-apple-services.py) reads the lower job labe
 
 ### Reading the timeline
 
-For historical data, R3 used `--tag dual-r3` and R3D used `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
+For historical data, R3 used `--tag dual-r3` and R3D used `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/diagnostics/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
 
 | Field | What the retained sample supports |
 | --- | --- |

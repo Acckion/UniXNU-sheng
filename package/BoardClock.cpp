@@ -242,3 +242,6 @@ extern "C" unsigned sheng_board_clock_row(char *row, unsigned size) {
     for (unsigned i = 0; i < 16; ++i) values[i] = native_board_clock[i];
     return bc_row(row, size, values);
 }
+
+// sheng vs fuxi: Keep the tablet boot clock and OS guards so iPadOS and macOS use the same board
+// time interface.

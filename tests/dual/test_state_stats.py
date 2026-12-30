@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'scripts'))
-import sheng_metal_stats as stats
+from sheng import sheng_metal_stats as stats
 
 
 def parse(a, b):
@@ -52,7 +52,7 @@ class StateStats(unittest.TestCase):
         self.assertEqual(parse(self.TIME,self.TIME2.replace("ns=8000000","ns=7250000"))["status"],"observed")
 
     def test_format(self):
-        text=(ROOT/'patches/tablet-gpu/sheng-state.patch').read_text()
+        text=(ROOT/'patches/tablet-gpu/runtime/a740-compositor.patch').read_text()
         for group in ("state","encode"):
             prefix,keys=stats.SCHEMAS[group]
             raw=re.findall('"('+re.escape(prefix)+' [^"]+)"',text)

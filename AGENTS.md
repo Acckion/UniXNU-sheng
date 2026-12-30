@@ -53,3 +53,5 @@ For storage, also read the [UFS guide](https://unixnu.com/porting/ufs).
 Update each affected area's findings or evidence with its code change.
 The documentation site renders this same record. Follow its schema and
 completion levels for both maintainer and agent work.
+
+<!-- sheng vs fuxi: keep the tablet ownership, verification and porting rules for this board. Phone instructions do not govern sheng builds. -->

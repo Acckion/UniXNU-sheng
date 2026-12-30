@@ -404,3 +404,6 @@ void native_keystore_probe(void) {
     native_keystore_checkpoint();
 }
 }
+
+// sheng vs fuxi: Retain the tablet key-store provider contract. Do not add the phone-specific
+// per-user mode switch or caller policy.

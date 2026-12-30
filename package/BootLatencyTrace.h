@@ -18,3 +18,6 @@ uint32_t boot_latency_snapshot(void *out,uint32_t bytes);
 }
 #endif
 #endif
+
+// sheng vs fuxi: Declare the real tablet latency collector so the existing trace and waiter records
+// reach BootLog instead of no-op stubs.

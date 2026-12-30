@@ -9,8 +9,8 @@ R19 is a host-built candidate for the 16 GiB sheng dual-boot layout and J820AP 2
 | [DPU scanout query](../package/ShengDpu9Backend.cpp) | Match internal slot publications at 0–3 and 8–11. The old query stopped before 8. No new allocation rights for DP slots 4–7 or writeback. | Compare upper-slot publications, hits, copy fallbacks and missing frames. |
 | Layer plan | A single entry caches the validated assignment for up to two RGB layers. Recheck each active address and the layout, topology, DP reservation, multirect eligibility and lifecycle epoch. Video and contention take the full path. Leave fence order and flushes intact. | Check plan hits, misses, bypasses, multi-layer frames, wake, rotation and repeated content changes. |
 | UBWC | Avoid duplicate pipe programming on the full setup path. Keep format and fallback checks. | Watch compressed flips, error counters and local flicker. |
-| [Adreno owned buffers](../patches/tablet-gpu/a740-owned-spans.patch) | Bound physical descriptors by CPU page count. Validate every 4 KiB. Use a single owner for a full-length range and separate clipped spans for tails. | Track live and peak MiB, refusal counts and table bytes avoided. |
-| [NativeMetal V2](../patches/tablet-gpu/a740-retire-scratch.patch) | Five temporary columns in each of two resource-retirement paths use per-call storage for up to 64 items. Larger batches keep vector storage. Resource generation, reuse eligibility, fence completion and the texture pool limit stay unchanged. | Verify the signed plug-in loads. Compare long frames with matched temperature and gestures. |
+| [Adreno owned buffers](../patches/tablet-gpu/driver/a740-owned-spans.patch) | Bound physical descriptors by CPU page count. Validate every 4 KiB. Use a single owner for a full-length range and separate clipped spans for tails. | Track live and peak MiB, refusal counts and table bytes avoided. |
+| [NativeMetal V2](../patches/tablet-gpu/runtime/a740-retire-scratch.patch) | Five temporary columns in each of two resource-retirement paths use per-call storage for up to 64 items. Larger batches keep vector storage. Resource generation, reuse eligibility, fence completion and the texture pool limit stay unchanged. | Verify the signed plug-in loads. Compare long frames with matched temperature and gestures. |
 
 For a 4 MiB aligned buffer, the physical descriptor capacity falls from 48 KiB to 6 KiB. This is metadata only. The avoided-byte counter is cumulative and cannot be added to free RAM. Avoiding five temporary allocations in a small retirement batch leaves other Metal allocations in place.
 
@@ -36,14 +36,14 @@ Each latch has its contact phase and up to three durations in microseconds. Matc
 Use the [capture instructions](r18-monitoring.md#capture-and-replay) with a new file. Analyze previously saved data without attaching hardware.
 
 ```sh
-python3 -B scripts/sheng_perf.py --input "$OUT/take.jsonl"
-python3 -B scripts/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --input "$OUT/take.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl"
 ```
 
 If a subsequent R17, R18 or R19 boot has replaced the header, keep the original 32 MiB dump private. The default command reads current committed samples only. For a displaced **R19** recording use the explicit offline recovery mode.
 
 ```sh
-python3 -B scripts/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl" --recover-r19
+python3 -B scripts/sheng/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl" --recover-r19
 ```
 
 Recovery needs two consecutive, exactly matching USB samples. It validates slot positions, sequence, clocks and chronology across both sources. It skips positions claimed by the newer boot and does not fill gaps. An earlier header and its write status cannot be reconstructed. This mode rejects an overwritten ring, a matching active R19 boot and older V1 USB data. The [R18A investigation](r18-monitoring.md#later-lock-screen-incident) used independent historical evidence.

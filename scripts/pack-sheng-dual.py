@@ -10,12 +10,13 @@ import runpy
 import struct
 import subprocess
 import sys
-import sheng_data_volume
+from sheng import sheng_data_volume
+from sheng_graphics import check_package
 from sheng_addon import read as read_addon
-import sheng_ui_policy
-import sheng_refresh as refresh
-import sheng_display_mount as mount
-import sheng_ipad_features as features
+from sheng import sheng_ui_policy
+from sheng import sheng_refresh as refresh
+from sheng import sheng_display_mount as mount
+from sheng import sheng_ipad_features as features
 import tempfile
 import time
 import tomllib
@@ -308,15 +309,13 @@ def log_options(enabled, early=False):
 def check_service_profile(records, addon, integrated):
     """Check the tablet self-check and runtime inventory."""
     counts = records["files"], records["verified_executables"], records["matching_owner_entries"]
-    import appinst_policy
-    client = records.get("appinst_sha256")
-    check(counts == ((69, 9, 10) if client else (68, 8, 9)), "unexpected runtime inventory")
+    check(counts == (68, 8, 9), "unexpected runtime inventory")
     if integrated:
-        check(all(records.get(k) is True for k in ("edge_probe", "portrait_probe", "interaction_probe")),
-              "missing R26E graphics probes")
+        check(records.get("service_layout") == 2 and
+              all(records.get(k) is True for k in ("temp_observer", "type_observer", "edge_probe",
+                                                   "portrait_probe", "interaction_probe")),
+              "missing integrated self-check or R26E graphics")
     entries = read_addon(addon)
-    if client:
-        appinst_policy.check_archive(entries, client)
     check(len(entries) == counts[0], "runtime report count mismatch")
 
 
@@ -369,11 +368,7 @@ def build(args):
     check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
     interaction = refresh.profile(spec["kernel_args"]) in refresh.PAIRED
     check(records.get("interaction_probe", False) is interaction, "wrong R26 graphics plugin")
-    if os.environ.get("SHENG_R26D") == "1":
-        check(interaction and records.get("portrait_probe") is True, "missing R26D compositor")
-    if os.environ.get("SHENG_R26E") == "1":
-        check(interaction and records.get("portrait_probe") is True and records.get("edge_probe") is True,
-              "missing R26E compositor")
+    check_package(os.environ, records)
     check((sheng_ui_policy.INTERACTION in kernel.read_bytes()) == interaction, "wrong interaction kernel")
     check(records.get("texture_probe", False) is (args.ui_review == "textures" or interaction),
           "wrong R25 texture observer")
@@ -430,8 +425,8 @@ def build(args):
     service_checks["check_mount_probe"](final)
     sheng_data_volume.verify(tree, seed.read_bytes(), final)
     final_image = Image(final)
-    import sheng_ioa2
-    import sheng_software_aes
+    from sheng import sheng_ioa2
+    from sheng import sheng_software_aes
     check(sheng_ioa2.check_image(final_image, Image) == proof["audio"], "different IOAudio2 bindings")
     check(sheng_software_aes.check_image(final_image, Image) == proof["service"], "different platform service")
     record = load(kernel.with_suffix(".json"))

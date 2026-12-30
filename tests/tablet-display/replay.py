@@ -11,7 +11,7 @@ import tempfile
 here = Path(__file__).resolve().parent
 root = here.parents[1]
 board_dir = root / "package"
-library = runpy.run_path(str(root / "scripts/sheng_tablet_drivers.py"))
+library = runpy.run_path(str(root / "scripts/sheng/sheng_tablet_drivers.py"))
 
 
 def replay(component, tree, item):

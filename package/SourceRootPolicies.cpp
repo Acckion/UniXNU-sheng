@@ -83,3 +83,6 @@ extern "C" bool native_source_root_policies_load(void)
     verified_root_policy_count = count;
     return true;
 }
+
+// sheng vs fuxi: Document why policy bytes are protected and where signed tables come from. The
+// executable code matches fuxi.

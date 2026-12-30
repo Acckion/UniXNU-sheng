@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import sheng_state_windows as windows
+from sheng import sheng_state_windows as windows
 
 
 def sample(n, i):

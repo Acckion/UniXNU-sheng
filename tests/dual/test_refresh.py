@@ -8,9 +8,9 @@ import runpy
 
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
-import sheng_refresh as rate
-import sheng_metal_stats as stats
-import sheng_state_windows as windows
+from sheng import sheng_refresh as rate
+from sheng import sheng_metal_stats as stats
+from sheng import sheng_state_windows as windows
 from test_state_windows import sample
 
 

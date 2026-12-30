@@ -3695,3 +3695,6 @@ void boot_log_tick(unsigned now) {
   thread_t thread;
   if (kernel_thread_start_priority(writer, 0, BASEPRI_KERNEL, &thread) == KERN_SUCCESS) thread_deallocate(thread);
 }
+
+// sheng vs fuxi: Keep the tablet log layout, timestamps and diagnostic rings so saved boot records
+// remain readable across dual boots.

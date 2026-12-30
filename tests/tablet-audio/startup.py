@@ -12,7 +12,7 @@ BOARD = HERE.parents[1]
 
 
 def run(tree, work):
-    overlay = runpy.run_path(str(BOARD / 'scripts/sheng_tablet_drivers.py'))
+    overlay = runpy.run_path(str(BOARD / 'scripts/sheng/sheng_tablet_drivers.py'))
     source = overlay['stage'](tree / 'drivers/NativeIOA2Audio', overlay['AUDIO'], work).read_text()
 
     def part(start, end):

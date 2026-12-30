@@ -702,3 +702,6 @@ extern "C" void sheng_adsp_probe(void) {
     if (!gClientLock || kernel_thread_start(adspThread, nullptr, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
     thread_deallocate(thread);
 }
+
+// sheng vs fuxi: Size DSP queues and mappings for the tablet clients and kernel page size. Leave
+// the phone transport workers out of this path.

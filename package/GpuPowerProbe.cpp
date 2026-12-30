@@ -3675,3 +3675,6 @@ extern "C" void sheng_gpu_power_probe(void) {
     if (kernel_thread_start(probeThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else native_gpu_power_stage = 0xdead;
 }
+
+// sheng vs fuxi: Use sheng interaction and power hooks so GPU votes follow the tablet compositor
+// and the selected Adreno driver revision.

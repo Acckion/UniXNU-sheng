@@ -215,3 +215,6 @@ void sheng_qrtr_start(void)
     gChannel = sheng_adsp_channel("IPCRTR", 1200, 8, 0, &client, NULL);
     native_qrtr_stats[0] = gChannel ? 1 : -1;
 }
+
+// sheng vs fuxi: Keep tablet motion and sensor routing on the DSP link. Do not require the extra
+// phone router interface.

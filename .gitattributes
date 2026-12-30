@@ -15,3 +15,10 @@
 *.bin binary
 *.a binary
 *.o binary
+
+# sheng vs fuxi: preserve the bytes of the four public CRLF evidence files from 58bfdad.
+# The firmware console pads two rows with spaces. Keep the capture verbatim.
+evidence/capture-fuxi-shell-03/memmap.txt -text whitespace=cr-at-eol,-blank-at-eol
+evidence/v57ap-24A446-pmgr-publication-contract.json -text whitespace=cr-at-eol
+evidence/v57ap-24A446-sheng-platform-comparison.json -text whitespace=cr-at-eol
+evidence/v57ap-24A446-sheng-pmgr-retest.json -text whitespace=cr-at-eol

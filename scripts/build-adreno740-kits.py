@@ -39,7 +39,7 @@ if query_trial:
 out.mkdir(parents=True, exist_ok=not query_trial)
 if tablet:
     device = Path(os.environ.get("UNIXNU_DEVICE") or (ROOT / "kits/sheng").resolve().parent)
-    adapter = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
+    adapter = runpy.run_path(str(device / "scripts/sheng/sheng_tablet_drivers.py"))
     names = [adapter["MEMORY"], adapter["SUBMIT"]]
     if query_trial:
         names.append(adapter["USERCLIENT"])

@@ -8,7 +8,7 @@ Put the selected EDK II BaseTools directory on `PATH`. Supply the existing local
 
 ```sh
 export PATH=/path/to/BaseTools/Source/C/bin:$PATH
-python3 scripts/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
+python3 scripts/prepare/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
   --core /path/to/UniXNU --plugin /path/to/plugin-build --tools /path/to/tools \
   --manual-session --preserve-data --autoreset 180 \
   --auto-login-user unixnu --password-stdin --capture-graphics \
@@ -25,7 +25,7 @@ For a persistent desktop, use `autoreset=0` and `uefi-watchdog=1`. Firmware hand
 SERIAL=b714917c READER=/path/to/sheng-linux-log.img \
 CORE=/path/to/UniXNU AUTORESET_SECONDS=180 OUT=/path/to/capture \
 CAMERA_FRAME=/path/to/observations/latest.jpg CAMERA_KEEP_SECONDS="60 90 120 150 175" \
-scripts/run-sheng-unattended.sh OUTPUT.img 420
+scripts/lab/run-sheng-unattended.sh OUTPUT.img 420
 ```
 
 The runner selects a fresh boot tag, resets the active A/B slot's retry budget, RAM-boots the image, retrieves its tagged logs through Linux and checks that fastboot responds. The 180-second return setting selects diagnostic export at 150 seconds. `EXTRA_KERNEL_ARGS` supplies targeted diagnostics.
@@ -33,7 +33,7 @@ The runner selects a fresh boot tag, resets the active A/B slot's retry budget, 
 ## Camera
 
 ```sh
-scripts/capture-sheng-camera.sh /path/to/observations/latest.jpg 5 600
+scripts/diagnostics/capture-sheng-camera.sh /path/to/observations/latest.jpg 5 600
 ```
 
 The host needs camera permission and FFmpeg with AVFoundation support. `CAMERA_DEVICE` selects the camera index, default `0`. The command atomically replaces one 1280 by 720 JPEG every five seconds for ten minutes. The runner retains fresh frames at `CAMERA_KEEP_SECONDS`, named by boot tag and elapsed seconds.
@@ -43,7 +43,7 @@ Keep the current boot image, Linux reader, installation seed and raw captures. G
 ## Selected Settings icons
 
 ```sh
-python3 scripts/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
+python3 scripts/prepare/prepare-sheng-gpu-lab.py INPUT.img OUTPUT.img \
   --core /path/to/UniXNU --plugin /path/to/plugin-build --tools /path/to/tools \
   --icon-path settings --icon-dump-cb 4:1 --preserve-data --autoreset 180 \
   --auto-login-user unixnu --password-stdin --capture-graphics \
@@ -69,7 +69,7 @@ Use `--graphics-comparison` in the preparation command. Source `fd964ee46eb85554
 Reference capture `sc3cc5-70185657`, boot `1A0BEED0-706D-4613-92AD-D57F340E0F70`, completed the four pane requests and settling period with the 20-layer animation. It returned after 197.638 seconds; Linux retrieval took 25.249 seconds and fastboot responded. Both ordered image packages passed local arm64e compilation, signing and packaging.
 
 ```sh
-python3 scripts/audit-gpu-desktop-comparison.py \
+python3 scripts/diagnostics/audit-gpu-desktop-comparison.py \
   /path/to/reference-capture /path/to/candidate-capture --output comparison.json
 ```
 

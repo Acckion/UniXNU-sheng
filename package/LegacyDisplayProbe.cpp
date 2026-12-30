@@ -899,3 +899,6 @@ extern "C" void sheng_wait_display_ready(uint32_t timeout_ms) {
     }
 }
 }
+
+// sheng vs fuxi: Keep tablet DPU scanout, orientation, panel geometry and input routing for the
+// larger native display.

@@ -256,3 +256,6 @@ int main() {
     std::printf("PASS: gpu_dcvs_policy_host (all scenarios)\n");
     return 0;
 }
+
+// sheng vs fuxi: Check tablet-specific DCVS floors and idle transitions so phone wake assumptions
+// do not define expected results.

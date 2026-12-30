@@ -460,3 +460,6 @@ int main(void) {
     sharkywoa_parity();
     puts("PASS charge authentication: Linux word order, HMAC, PPS, host-role-before-SVID, replacement sources, delayed retry, diagnostic throttle and SharkyWoA 1:1 parity");
 }
+
+// sheng vs fuxi: Test the tablet dual-gauge transactions and failure cases. The shorter phone
+// sequence cannot exercise the second battery path.

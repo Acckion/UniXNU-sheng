@@ -1,292 +1,291 @@
-source	git_object	resolution	local_reference
-.github/workflows/package.yml	7346d97708cc386888972d0076085e5bf03690f2	metadata	docs/fuxi-port.md
-.github/workflows/porting-record.yml	fc588fbd67e5c23bbeeb9a699b724fa2d2e46fda	metadata	docs/fuxi-port.md
-.github/workflows/symbolicate.yml	d08087dba487c15fc05d799b5122d6ab7539a694	metadata	docs/fuxi-port.md
-.gitignore	cecd20cfc775b87e039a08e5410a11da9364da02	metadata	docs/fuxi-port.md
-.gitmodules	1ec780e736e750fadd131b22a78bfc509c6df194	metadata	docs/fuxi-port.md
-AGENTS.md	fd9ed78d07990e92ae97bafdcbb40b82f8ebf77e	metadata	docs/fuxi-port.md
-LICENSE	f63d2a6e4c80c3bf8d44b047458468289927593d	same	LICENSE
-README.md	2707167a921ca64517f698ce8e4c526d94e19317	metadata	docs/fuxi-port.md
-board.toml	8f04b327e74dc99889f8d251295bdda93558f20c	tablet	board.toml
-configs/fuxi_defconfig	285afeb1acd02ac878b8dd0240bcc6f18dee7cac	tablet	board.toml
-drivers/Adreno740	f24b2ab38acba6ba0bfbde88f94f1d4bed8ffd31	later-pin	Adreno740@9bf9160945029173f2c64a688f8caed8d74927c5
-drivers/AppleAuthStore	6721554e9f47249c95f2895f1f7b8e636168aee5	stock-services	docs/apple-services.md
-drivers/AppleKeyStoreState	2051df32d057e101848fee7ed94020df1ddce129	same-pin	AppleKeyStoreState@2051df32d057e101848fee7ed94020df1ddce129
-drivers/ArmCpu	3c8744fc103254033712706f8c45d31d4e386a72	same-pin	ArmCpu@3c8744fc103254033712706f8c45d31d4e386a72
-drivers/Ath12kWifi	aa9a1b024ffb5ca782fda6a4f43c23e32f5383af	same-pin	Ath12kWifi@aa9a1b024ffb5ca782fda6a4f43c23e32f5383af
-drivers/FuxiCamera	b7038c94ac47998c94a9307728394bec5a5ba636	unavailable	package/CameraProbe.cpp
-drivers/FuxiFtsTouch	4b71283308a55e3fb23760cbf41f63c371d22826	tablet	drivers/ShengNovatekTouch
-drivers/GopFramebuffer	94af491449d34c9bfea33aedc6fbd6008250aa8c	later-pin	GopFramebuffer@526b52c107b3ed530683c0ae14dde0e400f4d24b
-drivers/NativeIOA2Audio	7811db0fe7c533d1b0bffa2031682211769430c5	same-pin	NativeIOA2Audio@7811db0fe7c533d1b0bffa2031682211769430c5
-drivers/NativeMetal	13fdbead63070f54d7f0a95dfbbac80874fc1c81	later-pin	NativeMetal@19d7e705ad716b3659908a7bc2eb7536de0b65e0
-drivers/QcaBluetooth	2e10ce0cb3282d24ba511dc3ac11b9d108ec2073	same-pin	QcaBluetooth@2e10ce0cb3282d24ba511dc3ac11b9d108ec2073
-drivers/QcomCs35l41Audio	8af0d9e7e294aae7e6d58d213e66a728e6e4023c	tablet	package/AudioProbe.cpp
-drivers/QcomDsiDcsDisplay	90c3f9be3624da4d267a48329e20f353c764c3e4	tablet	package/LegacyDisplayProbe.cpp
-drivers/QcomDwc3	7a21e1b48442ff8db3d055eef04764955649837f	same-pin	QcomDwc3@7a21e1b48442ff8db3d055eef04764955649837f
-drivers/QcomIris	3944d594347d39c4723e6fb41ac37018483e13e5	same-pin	QcomIris@3944d594347d39c4723e6fb41ac37018483e13e5
-drivers/QcomPmicFlash	f57003d75081c72d5af291984521f4717a27fb4a	unavailable	docs/fuxi-port.md
-drivers/QcomPmicHaptics	f215329ee66f7d9df9983adf8101a4b8335ae921	unavailable	docs/fuxi-port.md
-drivers/QcomQshSensors	6fd6328913a59247ad386d10496faa49011738b8	same-pin	QcomQshSensors@6fd6328913a59247ad386d10496faa49011738b8
-drivers/QcomSdx70Baseband	2aeb17b93d1c49c1b42f7a1ff962a55d457f639e	phone-only	dts/sheng.dts
-drivers/ShengHidInput	57ad33add7ec79c129c0c657307e009c2f09ff3a	same-pin	ShengHidInput@57ad33add7ec79c129c0c657307e009c2f09ff3a
-drivers/ShengUfs	d9cdb02ce0f9a601224612cbbc791dc71c101801	same-pin	ShengUfs@d9cdb02ce0f9a601224612cbbc791dc71c101801
-dts/fuxi.dts	7cb2179165c87b4f9e13ded45caf9a20d72da86a	tablet	dts/sheng.dts
-evidence/capture-fuxi-shell-03/capture.json	5b1ff6231d0019ae9bd4eaf16ec2ce0ca69d9350	phone-evidence	porting.toml
-evidence/capture-fuxi-shell-03/memmap.txt	f6d4e51abf0b3e6d20f2b7ba18888fe8e7e95436	phone-evidence	porting.toml
-evidence/capture-fuxi-shell-03/usb-handoff.bin	8e243a9d91e58e594beb6432153227287ba130a6	phone-evidence	porting.toml
-evidence/capture-fuxi-shell-03/usb-info.bin	c07161d83a0b675aa0b6d33b4658220bd89fcb01	phone-evidence	porting.toml
-evidence/capture-fuxi-shell-03/usb-payload.bin	8e81065ef3a6ae62e92ac3aa83812ddb9cfcd8d8	phone-evidence	porting.toml
-evidence/fuxi-310-window-and-pmgr.json	179868edb2a4eb745dfdeeeda7b7b2f49959343e	phone-evidence	porting.toml
-evidence/fuxi-abl-verified-boot.json	15f41a7463bf4a49d84f7bf3d223ab9569c8d654	phone-evidence	porting.toml
-evidence/v57ap-24A446-amfi-bpr.json	1044c30625dffc4221b0fabf8333398f9ca1c33b	phone-evidence	porting.toml
-evidence/v57ap-24A446-amfi-platform-code.json	23119676722bbca2c0b81b10fa21246772eb67e8	phone-evidence	porting.toml
-evidence/v57ap-24A446-ctrr.json	9d634dbb5419ca7a9891f2312482ab4e910d3278	phone-evidence	porting.toml
-evidence/v57ap-24A446-hash-method.json	e5e5730c39e896ed83db08180dc0110edd3f6697	phone-evidence	porting.toml
-evidence/v57ap-24A446-pmgr-activation.json	b1caf68c97c4c0fb88b3e0c54f571f3384677b1c	phone-evidence	porting.toml
-evidence/v57ap-24A446-pmgr-publication-contract.json	fca747bb5518c26f8ed142c4253aaa5fe6343aff	phone-evidence	porting.toml
-evidence/v57ap-24A446-profile-defaults.json	dbf71a7935b5d9633fba00057fd152d5d4b4864d	phone-evidence	porting.toml
-evidence/v57ap-24A446-profile-wait-panic.json	5edb0b4705a7b0882f56ba627e225649d842fbcd	phone-evidence	porting.toml
-evidence/v57ap-24A446-provider-trial.json	696ec46e0f742121120069e42f3fd8a7e8d8e94c	phone-evidence	porting.toml
-evidence/v57ap-24A446-pte-hint.json	ab87765575b1cf1428da3afa3ca56ae82dcb4833	phone-evidence	porting.toml
-evidence/v57ap-24A446-root-discovery.json	8af8ee38fc1d3451f3eab568ecae11a75f11212d	phone-evidence	porting.toml
-evidence/v57ap-24A446-sheng-platform-comparison.json	8ea54e1b5aaad639d2668f3e4c9a2161dbe019fd	phone-evidence	porting.toml
-evidence/v57ap-24A446-sheng-pmgr-layout.json	680ae48104591800e8927527d054b6f155f061b6	phone-evidence	porting.toml
-evidence/v57ap-24A446-sheng-pmgr-retest.json	c7a406222856da2a64d7695dfac28a7351186054	phone-evidence	porting.toml
-feeds.toml	3ff9519a9b67d99c3734be96dbbfd51e61cb752a	metadata	docs/fuxi-port.md
-firmware/bluetooth/manifest.json	bfe1b5e20fcc1bd6bd4be68b6e3d6b23592f9f11	tablet	proprietary-files.txt
-firmware/wcn7850/manifest.json	82b75a2abb88cb183fc3396b542f813c077d6aa1	tablet	proprietary-files.txt
-local.toml.example	3480f6c5139b9305699578e219ad52c39fde0225	metadata	docs/fuxi-port.md
-os-profiles/ios-27.0.1-24A446-v57ap/configs/ios.config	1f55bc705248a10dc7967d8f18b258bc73908d34	tablet	board.toml
-os-profiles/ios-27.0.1-24A446-v57ap/patches/xnu/series	f2c3a3988de17a256aa4e94a580d88ec420e2cb5	tablet	board.toml
-os-profiles/ios-27.0.1-24A446-v57ap/profile.toml	cf0d3942b81db8a87bcbc6e1ceb607277cb03b2b	tablet	board.toml
-package/.gitkeep	8b137891791fe96927ad78e64b0aad7bded08bdc	metadata	board.toml
-package/AdspFirmware.c	6a959d077d967b74c543205cb8eaf8c573f1a3fb	same	package/AdspFirmware.c
-package/AdspProbe.cpp	389bca31fc4829f16dca24a0153032778c288628	tablet	package/AdspProbe.cpp
-package/AksDiagExport.h	e659e05bda40d46391f39c115bc61a57ce01dbfb	same	package/AksDiagExport.h
-package/AppsSmmuLock.h	4ff9df20dd459a4076d52e152aa42fb76db5281a	same	package/AppsSmmuLock.h
-package/AudioProbe.cpp	c77eda4c472d704c4df2f8341bb8d3964965de61	tablet	package/AudioProbe.cpp
-package/BatteryProbe.cpp	5f553fbc870eb4bf2f4e6f6eecf10caf3e4de4d2	tablet	package/BatteryProbe.cpp
-package/BluetoothFirmware.c	35a354b6e27093aeca64a3938b942ce8141f55a4	same	package/BluetoothFirmware.c
-package/BluetoothFirmware.h	227b4a2e515a3c79f0230f0c0376356bc72b8251	same	package/BluetoothFirmware.h
-package/BluetoothHciTrace.h	2868d7b763d2db76e9c3c6652e0836dca24c82ab	same	package/BluetoothHciTrace.h
-package/BluetoothProbe.cpp	9af7078d290cc3c962f363b57dd478c2b0fd13e5	tablet	package/BluetoothProbe.cpp
-package/BoardClock.cpp	4479f115db406cbc9a898a5e0736a33b5ebb4900	tablet	package/BoardClock.cpp
-package/BoardClock.h	7413e457b647317ff44681bcf917af1a726ab80e	same	package/BoardClock.h
-package/BootDiagExport.c	637738c91a84c29afe77dfca74232dd6c27916c6	tablet	package/BootDiagExport.c
-package/BootLatencyTrace.h	cc31a4dbbd5ca4b1288df083373ba732fe81fc4d	tablet	package/BootLatencyTrace.h
-package/BootLog.c	567abc722680842d126aa8367f784f93de855906	tablet	package/BootLog.c
-package/BootProcessProbe.c	4da083b6fc714a686273f8697cbbce007529bc74	tablet	package/BootProcessProbe.c
-package/BootProcessWorker.c	371ccfd7050bf438b1884311b98fc258f78bbdcc	tablet	package/BootProcessWorker.c
-package/BootReset.c	3f69b126ff39928bbf7a59ef9ea166b7792a1ab3	tablet	package/BootReset.c
-package/BootResetCore.h	d0f6caa33e622bfdc322dde38f78399ea264a4ff	same	package/BootResetCore.h
-package/BootUiTraceProbe.c	94779baee19e5e1b298fffa7d81d7b4d07bfee13	tablet	package/BootUiTraceProbe.c
-package/BootWatchdogPolicy.c	1dad60b4b681b11abf2e06e02fa574424603aa69	adapted	package/BootWatchdogPolicy.c
-package/CameraProbe.cpp	8639c60cea797d262369a8c69e3e97e6b1111a18	unavailable	package/CameraProbe.cpp
-package/CpuFreqProbe.cpp	45bde53abe4171820a64d8b692213b2350e19298	adapted	package/CpuFreqProbe.cpp
-package/CpuFreqSnapshot.h	635b065bbce7f68172f84db2607165e0a600d0d1	same	package/CpuFreqSnapshot.h
-package/FatVolume.c	2afa75fc7555f54153458fb76eba472ef4e5084c	same	package/FatVolume.c
-package/FatVolume.h	43083169c3adc67dd5e15276cb322268e2f42814	same	package/FatVolume.h
-package/FuxiAdc5Therm.h	7b0db9b963e829b90422dfb27bfede0b234782b9	tablet	package/ThermalProbe.cpp
-package/FuxiAudioCapture.h	285ee7a030400ce5280060b28ac83fe404fc423e	tablet	package/AudioProbe.cpp
-package/FuxiButtonProbe.cpp	960f05f2a1ecd366907b9cc279b7395a125f52c9	tablet	package/ButtonProbe.cpp
-package/FuxiHidButtons.cpp	139df10b346fb5c7bed705c2c03ffad5a98f58f5	tablet	package/ButtonProbe.cpp
-package/FuxiHidThermal.cpp	961d845a6fe8bf40de3a0b1e8a5f6865b36b0da0	tablet	package/ThermalLevel.cpp
-package/FuxiHidThermal.h	5dcd46eda0ecb9b6363ef87f7ac96dbd375bf22d	tablet	package/ThermalPolicy.h
-package/FuxiMmRails.cpp	bd609fa120867ec4d77ece51234bf0b84b9f4cc5	tablet	package/ShengPlatformPower.cpp
-package/FuxiMmRails.h	bcd60fdf9ea2f4f04723fb58622d5c9589c9797d	tablet	package/ShengPowerBus.h
-package/FuxiSleep.cpp	b2fffa2ab6c7179b78203d4ddeef105c2329933d	tablet	package/ShengSleep.cpp
-package/FuxiUvcProto.h	3909772e306071c2c7b889d6608028d7170521ba	tablet	package/ShengUvcProto.h
-package/FuxiVirtualUvc.cpp	bbe4784eca5e6f1664fdbb6104f60eff9c6836ea	tablet	package/ShengVirtualUvc.cpp
-package/FuxiWifiGlue.c	f8030c8b80e05fc4ad110c2f39465451d8712ae9	tablet	package/ShengWifiControl.inc
-package/GeniI2c.c	24e583bb2a07615560db6390cf14d09ec3503311	same	package/GeniI2c.c
-package/GeniI2c.h	af6f819d00cd86e6d4dd61c2307a6d5994adccaf	same	package/GeniI2c.h
-package/GpuDcvsPolicy.h	040f25bec3050e8ef1f32f5ef9710edd2229e9cc	adapted	package/GpuDcvsPolicy.h
-package/GpuIfpc.h	c24322e247a56eb57823334fdf373b7d2d4efb3d	tablet	package/GpuIfpc.h
-package/GpuLlcc.h	5e3d681effcbf25c43be2ab7393d2e2309545e3e	same	package/GpuLlcc.h
-package/GpuPowerBoard.h	730c91354b3719b8691f8854165c4b429ba451ea	same	package/GpuPowerBoard.h
-package/GpuPowerProbe.cpp	e4ade3da58529e2a60680978fd57e8ae7a612ec5	adapted	package/GpuPowerProbe.cpp
-package/HidInputProbe.cpp	e4b98be8bba673a30e7bd45802e7be9868c04435	tablet	package/HidInputProbe.cpp
-package/KeyStoreProbe.cpp	fbf07d51e9899afd1def0f223ffd17f85f902071	same	package/KeyStoreProbe.cpp
-package/LegacyDisplayProbe.cpp	4d26c9b275a675d00378d9dcaf6f38ff02d58741	tablet	package/LegacyDisplayProbe.cpp
-package/MhiBoot.c	d8d6ba23cd1a48f7289a51065d731db1c05fb50d	same	package/MhiBoot.c
-package/MhiBoot.h	1b9359029a54619ea7fedfe13bc2e9165168419c	same	package/MhiBoot.h
-package/ModemProbe.cpp	79d06bcd0b288f9010f46e9052b41bbf9877fd42	phone-only	dts/sheng.dts
-package/NetworkStackProbe.cpp	5ca4ece52663310897ef4ccf11a644989075967f	tablet	package/WifiNet.cpp
-package/QcomGlink.c	9661549dcbcdc7d459c34d26f5fa86325d83964c	tablet	package/QcomGlink.c
-package/QcomGlink.h	fe3a8b23c703c3553551a409162ab8f07954d3f9	tablet	package/QcomGlink.h
-package/QcomMdt.c	8688b0fe6b73351e37a5bf83920e066837f4fc69	same	package/QcomMdt.c
-package/QcomMdt.h	57282972e38e9448f927ef73fe0b262ab02614d1	same	package/QcomMdt.h
-package/QcomQmp.c	da041660a87a3e768ed4b09b2c800ba82ba7c6b8	same	package/QcomQmp.c
-package/QcomQmp.h	e4113458d19d5498b3268758bbe592bceb8bfa0b	same	package/QcomQmp.h
-package/QcomQrtr.c	b08cdfffbaec22144e5132fad09269db0402975f	tablet	package/QcomQrtr.c
-package/QcomQrtr.h	bc33b82fb4f89c101cab6eda72df32169f549bde	tablet	package/QcomQrtr.h
-package/QcomRpmh.c	5af655ddb2b1dc981e7a9cf59d0d30eb42979259	same	package/QcomRpmh.c
-package/QcomRpmh.h	c5fc59bd851b60bc81f6307221779a05c83012a1	same	package/QcomRpmh.h
-package/QcomScm.h	9a43d343a2b0ae684ae10ab4faca3641e7ac5728	same	package/QcomScm.h
-package/QcomSmem.c	515c63fc264a5dbf047f343e1cc7becb944b445b	same	package/QcomSmem.c
-package/QcomSmem.h	facab0415d4166c47a20a7102121a6f6d4a88caa	same	package/QcomSmem.h
-package/QcomSmp2p.c	7ba701bde69f7e5919e5ba295d66c3436551ad6c	same	package/QcomSmp2p.c
-package/QcomSmp2p.h	947a7d784268566e2053db36b451108cbd28d2e4	same	package/QcomSmp2p.h
-package/ShengAdsp.h	87daa37dadd04adfb1e6f40ef0a17bc891103afc	tablet	package/ShengAdsp.h
-package/ShengAudioReach.c	69a299b6f2b749fc73f8ee3553ff3b6a7548fa8d	tablet	package/ShengAudioReach.c
-package/ShengAudioReach.h	d4957a6f01e62ada8751b77e3cb4daec9fc549da	tablet	package/ShengAudioReach.h
-package/ShengBattery.cpp	2a2669f54459c33acc3b94eca8410e0d1115f693	adapted	package/ShengBattery.cpp
-package/ShengBattmgr.c	4ce97870fa4434097fbc2841d12341d419b575ec	tablet	package/ShengBattmgr.c
-package/ShengBattmgr.h	484b6783bf533021a1515b0088d957b872b988e5	tablet	package/ShengBattmgr.h
-package/ShengChargeAuth.c	843c4ac11113a8309b9f8f3685aa3818ac315993	tablet	package/ShengChargeAuth.c
-package/ShengChargeAuth.h	f8ec0f64f259d466755c04c795f5b8bd85c0beb5	tablet	package/ShengChargeAuth.h
-package/ShengChargeThermal.h	05a1b8de24fd0800e15d3fe93b6450b795f668cc	tablet	package/ShengChargeThermal.h
-package/ShengGmuVotes.c	7c502b2e2b0a594dd74c66e26631e396e3e137dc	same	package/ShengGmuVotes.c
-package/ShengGpr.c	91c954e51af6f9b568b9ce470c21d3ba42361325	tablet	package/ShengGpr.c
-package/ShengGpr.h	8ef0f8448ba0d2dfff79d9ed90a59224774f6c48	tablet	package/ShengGpr.h
-package/ShengPowerBus.h	f7dc4fbb38fca98f0ad6d9b5dcc8822c0872e196	same	package/ShengPowerBus.h
-package/ShengPowerPolicy.cpp	cba8fb84048613daacb1f266e19c29b733bfe8bd	same	package/ShengPowerPolicy.cpp
-package/ShengPowerPolicy.h	63dc0c877101f6fa6ecae1a79fa5cfd8b782d949	same	package/ShengPowerPolicy.h
-package/ShengQrtr.c	b61f1f00481bac28d6c470baf5069b16e11a1ec3	tablet	package/ShengQrtr.c
-package/ShengQrtr.h	78cb94dddc6491276af99cda98399d54c636f37b	tablet	package/ShengQrtr.c
-package/ShengScm.c	c4473ffd7440528af451e94057e5a9c9f169865b	same	package/ShengScm.c
-package/ShengScm.h	3ed299cab41bfaaf9979793c226d9c16125b2866	same	package/ShengScm.h
-package/SmmuBypass.h	885c01d1840212fb9ec6565d0fd1cee8998e2810	same	package/SmmuBypass.h
-package/SoftwareAesProbe.cpp	a3f9eaeacdbddde4d7814629c903ff81b7a15d68	adapted	package/SoftwareAES/SoftwareAesProbe.cpp
-package/SourceRootBinding.cpp	8c9b81b5c40b1a3c27b688f5b5fc5cf23b22d6e1	tablet	package/SourceRootBinding.cpp
-package/SourceRootPolicies.cpp	8ef09f238e3734435019af7d2e78ed1ad6ee6123	tablet	package/SourceRootPolicies.cpp
-package/SourceStorage.cpp	1b623552872b6c8a1b01b3e7220ea4ce2b1c0664	tablet	package/SourceStorage.cpp
-package/ThermalLevel.cpp	9785d7763dde1eea7a6776ff65dfca895a8d7b34	tablet	package/ThermalLevel.cpp
-package/ThermalLevel.h	e57c7cc833cad8006938cdd8c9a4e2d3e0fc0f6b	tablet	package/ThermalLevel.h
-package/ThermalPolicy.h	f796feee7f8b80ba3b07a1e420346f6e247ee3e2	tablet	package/ThermalPolicy.h
-package/ThermalProbe.cpp	e686d09fadd03206e108669afb03815005d72685	tablet	package/ThermalProbe.cpp
-package/ThermalProbe.h	d05d6cb2ce2f4b982f8473a0724fc28d6a75d96d	same	package/ThermalProbe.h
-package/TouchBoard.h	03579ad4fed4b016338ca8f3f6cc5384d4774553	same	package/TouchBoard.h
-package/UsbProbe.cpp	c67c1010693d216a8ff24dda31704d8eae1c866c	tablet	package/UsbProbe.cpp
-package/VideoProbe.cpp	c6690988d2845765049071a2975ada32cf3f26cd	tablet	package/VideoProbe.cpp
-package/VideoToolboxProbe.cpp	6ba48aeb6d06b21b8b37d502db42175ce69950fa	tablet	package/VideoToolboxProbe.cpp
-package/WcnPower.h	175fbfef06028cb9708aaf6efa66817884cb3880	same	package/WcnPower.h
-package/WifiAwdl.cpp	6c1801d093504bdc06bed217053b28a52d87c14d	adapted	package/WifiAwdl.cpp
-package/WifiAwdl.h	fcfb299615254f31ed51d7ffa8ee230b8a0bf3bb	same	package/WifiAwdl.h
-package/WifiAwdlCore.h	5ddf80e3ff12e41239c552479d42ca469bb9362e	same	package/WifiAwdlCore.h
-package/WifiAwdlIoucRing.h	5c968aacd002521829f67a28bc7c2e1f704b14ff	same	package/WifiAwdlIoucRing.h
-package/WifiFirmware.c	5161d78eeca8b329ca8dd2471c0f069f1b92bf48	tablet	package/WifiFirmware.c
-package/WifiFirmware.h	da5fd457f72f1bdc2f8e78882d1177c8c4d72c77	same	package/WifiFirmware.h
-package/WifiLink.h	c9808860f634bf076012bb921f7e2ba12af5a46f	same	package/WifiLink.h
-package/WifiNet.cpp	3efa06e5811aeaaf4925de89cda5b13a5182d140	adapted	package/WifiNet.cpp
-package/WifiPcieTables.h	981cce9d4b12d006ef3633948b8f3d344b617fd4	same	package/WifiPcieTables.h
-package/WifiProbe.cpp	03ce34df5a6396e4dc2c876ef94bd25dc0acde89	adapted	package/WifiProbe.cpp
-package/WifiProtocol.h	7f18554204f5e40530792213c0525605cf98d6ad	same	package/WifiProtocol.h
-package/WifiScan.h	ba5b19192d43cc490f28ca05bf43748e2a4a71b9	tablet	package/WifiScan.h
-package/WifiScanPolicy.h	7d86ff0c175a86df5026fb3a1b9c0a84ebb339cf	same	package/fuxi-wifi/WifiScanPolicy.h
-package/WifiScanResult.h	3654cc1597d6ea24f30b42a1d57fc08a7d9fda4c	same	package/WifiScanResult.h
-package/WifiStateMachine.h	5a870286c592207af58d438b2074dedf4166ce7b	same	package/fuxi-wifi/WifiStateMachine.h
-package/audit-adreno-platform.py	4d9cbda6b5ce7bbf4f81d3920cab39850805ef7c	same	package/audit-adreno-platform.py
-package/fuxi-logdump.m	a119550aa96ba80a368ac273805dc8fb922b23b6	partial	package/BootDiagExport.c
-package/fuxi-selfcheck.m	b69593d9b1afdbbfbfa2072b03a728a6f7107b5a	adapted	scripts/tablet-selfcheck/sheng-selfcheck.m
-package/fuxi-sh.m	5f4d72328b9348b9a1c30967baf18699485f7867	excluded	docs/fuxi-port.md
-package/jb/FuxiDisplayWake.m	0ff5f6726bcd024056e3ba49ce63cb79e5b8b99c	tablet	scripts/appsync/BacklightMode.m
-package/jb/FuxiPasscode.m	35027b291fb8fbced00b360413d76990bbcff33c	excluded	docs/fuxi-port.md
-package/org.unixnu.fuxi-selfcheck.plist	274fa4e552f941348a9ebea6c917e356e44b5310	adapted	scripts/tablet-selfcheck/sheng-selfcheck.m
-package/tests/awdl_stub/nw_abi.h	4a17c907dec87a6334b02064e5ea616182eaf3e4	test-source	docs/fuxi-port.md
-package/tests/battery_snapshot_host.c	c5cf7ee2d1e9390418d00aa7e4a652cc63f69bb1	test-source	docs/fuxi-port.md
-package/tests/bindfs_id_host.c	907170148270348058939aa29beda4dbaa4c70e0	test-source	docs/fuxi-port.md
-package/tests/boot_reset_host.c	879955a1eb98ad3409a1a92ea082663666d4e543	test-source	package/tests/boot_reset_host.c
-package/tests/charge_auth_host.c	5f3fa64024fb7c9450ec106d76714f2b7b2e5f1d	test-source	package/tests/charge_auth_host.c
-package/tests/fuxi_adc5_host.c	f595ff43c0f048a763410cab92be48f31eebf105	test-source	docs/fuxi-port.md
-package/tests/fuxi_audio_capture_host.c	e1a1111b4689a8400289e5ff5605f6f796049a8b	test-source	docs/fuxi-port.md
-package/tests/fuxi_hid_thermal_host.c	89fa261698e6dbdbcd4b6a5f9678336aeba7fc88	test-source	docs/fuxi-port.md
-package/tests/fuxi_mm_rails_host.c	9b23ca0d3c4e6642ab92afb2a6ebebc9ba4f1f80	test-source	docs/fuxi-port.md
-package/tests/fuxi_uvc_proto_host.cpp	512f5d73fe214886bbb6b0ab052f9fc4a63af5eb	test-source	docs/fuxi-port.md
-package/tests/gpu_dcvs_policy_host.cpp	b22b0f9fd71f9f4d01aae83bb95a866e2f97cb7d	test-source	package/tests/gpu_dcvs_policy_host.cpp
-package/tests/gpu_ifpc_host.c	636d09c7c0aab8b65f42377a5804f806c94833e6	test-source	docs/fuxi-port.md
-package/tests/thermal_policy_host.c	bde9a4ef0d97ac048f18950095dd592d0a5422a4	test-source	package/tests/thermal_policy_host.c
-package/tests/thermallevel_host.c	21b4cd870969c779a52bbb9f66f22c3a70ac529b	test-source	package/tests/thermallevel_host.c
-package/tests/wifi_awdl_host.cpp	3c2d7b5a0e65a6268aefb69c96e27e1752202758	same	package/tests/wifi_awdl_host.cpp
-package/tests/wifi_protocol_host.cpp	8c565d4ece40b11bba35004128b695529b727edc	same	package/tests/wifi_protocol_host.cpp
-package/tests/wifi_state_machine_host.cpp	089ca82a06ba9569bc00b32a796bbceb9ec818f1	same	package/tests/wifi_state_machine_host.cpp
-patches/adreno740/cpu-table-replay.patch	e9cbda3616a1676deeae05931529ea7f2abaf9fb	included	scripts/check-tablet-gpu.py
-patches/darwinboot/01-entry-poc-clean.patch	c294edc955fb64f5efc55fcac12b36f40338dadc	tablet	tools/dual-menu/menu.py
-patches/xnu/fuxi-adreno-sandbox.patch	de8f05e66980922f0d878c1efc965e6c2466451d	excluded	docs/tablet-graphics.md
-patches/xnu/fuxi-amp-edge.patch	33e42c5be2e4ac1ba8a1feffd5a4ba4f34458d4e	same	patches/xnu-12377/zzyf-sheng-amp.patch
-patches/xnu/fuxi-apple-auth-store-inject.patch	f90c4bbb2f02bc155317c546742ea514615fa07b	stock-services	docs/apple-services.md
-patches/xnu/fuxi-apple-auth-store-mount.patch	99c16dac4ea0b183642616f0bca81225aecd6ee3	stock-services	docs/apple-services.md
-patches/xnu/fuxi-appsync-runtime.patch	7d406f19bc8d01d3ad745cbfb6f21e89c89919e6	stock-services	docs/apple-services.md
-patches/xnu/fuxi-appsync-user-trust.patch	0c7e159ae1fd1f5150c86c4e782f83e65c50dd3b	stock-services	docs/apple-services.md
-patches/xnu/fuxi-bluetooth-runtime.patch	0dae52d66d80b67a0154fe10c788e1c3ffda4149	tablet	patches/xnu-12377/sheng-bluetooth-runtime.patch
-patches/xnu/fuxi-cmcapture-v57-overlay.patch	9602a503afa822142a38838879cbd1833e35d68c	phone-only	package/CameraProbe.cpp
-patches/xnu/fuxi-cpu-idle.patch	8fcfe19cb15d65ad37e5aba94330070d407792d5	included	patches/xnu-12377/zzye-sheng-cpu-idle.patch
-patches/xnu/fuxi-cpu-sched-ccidx.patch	96b5f0152b5c84cde7f775331996c28bdcd5c6fc	same	patches/xnu-12377/sheng-cpu-sched-ccidx.patch
-patches/xnu/fuxi-csops-entitlements-teamid.patch	e6ec9803e4404d9d784cb4b54fc95e5948d64466	included	scripts/check-fuxi-port.py
-patches/xnu/fuxi-dataprotect-create.patch	63497f721c7dcb4923890d3b7cb29eca7534cb43	tablet	package/BootWatchdogPolicy.c
-patches/xnu/fuxi-dyld-pager-source-release.patch	367e6def93bcde84008898f1308d7b0bc215b662	included	patches/xnu-12377/vmwait-dyld-pager-source-release.patch
-patches/xnu/fuxi-edge-matrix.patch	52de5c311ad54e90a1b9a0984259aacd705ef9c7	same	patches/xnu-12377/zzzzzzzzzzz-sheng-edge-matrix.patch
-patches/xnu/fuxi-edge-prime-cpu.patch	036cab0e68812e0485e57513e77666cb09ea7816	same	patches/ipados27-dual/fuxi-edge-prime-cpu.patch
-patches/xnu/fuxi-ios27-bringup.patch	d193ab3dd1895dfa30bb784f389df655e6c63342	tablet	patches/xnu-12377/zzzz-sheng-ipados27-bringup.patch
-patches/xnu/fuxi-jetpack-cache-sandbox.patch	f42bf7eb4c97f93178386a1acd108f84206e938f	excluded	docs/apple-services.md
-patches/xnu/fuxi-jetsam-floor.patch	707b786a5c1cffdf876f00fa3a1acd96cee6b877	adapted	patches/ipados27-dual/fuxi-jetsam-floor.patch
-patches/xnu/fuxi-perf-strip-dev-overhead.patch	60a0568439f96d43df217fa9bd57046b3d3b4ce2	same	patches/ipados27-dual/fuxi-perf-strip-dev-overhead.patch
-patches/xnu/fuxi-platform-sleep.patch	fee65462e3e74a11c8aad210570b66f36296d368	tablet	patches/xnu-12377/sheng-platform-sleep.patch
-patches/xnu/fuxi-psci-idle.patch	0d3c463bcb04775a56bb732d3f7bcfa485386d3f	included	patches/xnu-12377/sheng-psci-idle.patch
-patches/xnu/fuxi-source-storage.patch	6dae2a77dc8a01f736d0fe755112f03eba27ccc3	tablet	scripts/build-sheng-dual-ufs.py
-patches/xnu/fuxi-staged-apps-union.patch	c379b0d7bf0b7b2d916e7eca53eb3022b7acb7e9	tablet	package/BootLog.c
-patches/xnu/fuxi-virtual-timebase-24m.patch	c808f5d0f034ba6667ac98707f897e2b1d5fee79	partial	patches/ipados27-dual/fuxi-kernel-timebase.patch
-patches/xnu/fuxi-vm-apple-protect-decrypt-err.patch	81a585ee945cb998827a764413ad37eebd9f8a72	included	scripts/check-fuxi-port.py
-patches/xnu/fuxi-vmm-present-proc-filter.patch	76b914b541a79427632a47bfa31cac8e81039dd2	excluded	docs/apple-services.md
-patches/xnu/fuxi-vt-kobj-grant.patch	646ab7e5973f0ce9f4c9700e0b04dd184c124e49	excluded	scripts/check-tablet-io.py
-patches/xnu/fuxi-watchdog-policy.patch	520b01889955a18d35f23e27ac76b2856cf73afc	tablet	package/BootWatchdogPolicy.c
-patches/xnu/fuxi-wifi-launchd-cache.patch	fd9c43c519e8159a31b5b9181607f1ff7449d999	tablet	patches/xnu-12377/sheng-wifi-launchd-cache.patch
-patches/xnu/fuxi-window-memory-excluded-ranges.patch	9c62e90d503f183e67b7613509344add97c3445a	same	patches/ipados27-dual/fuxi-window-memory-excluded-ranges.patch
-patches/xnu/series	ec320b3e9bda27c39c6e007fb61b3ac25f2a9d59	tablet	board.toml
-porting.toml	b0737a11f7903846cc215a006e2747f9d8e12be3	metadata	docs/fuxi-port.md
-proprietary-files.txt	765e43bec50007e99962695ed5894844e93c8d2d	tablet	proprietary-files.txt
-scripts/build-appsync.py	ed0053133b98f8cec11545cf56615d0d08718b97	excluded	docs/fuxi-port.md
-scripts/build-ath12k-wifi.py	8c40967f705ff94061193e9874377eea69ede2f8	tablet	scripts/build-ath12k-wifi.py
-scripts/build-bluetooth-userspace.py	a62aada01ca995a30a68191cbdc186fd96e6cfa2	tablet	scripts/build-bluetooth-userspace.py
-scripts/build-debug-ssh.py	3da240cff3caea846bb93439cb15ba21850a4b4a	excluded	docs/fuxi-port.md
-scripts/build-fuxi-adreno740-accelerator.py	52ab8e4b38d04edb4a64b3f69c2e2a49ecb9caee	tablet	scripts/check-tablet-gpu.py
-scripts/build-fuxi-adreno740-kits.py	bc54ae1b26e99a5075ccb61042d022221dcb2fad	tablet	scripts/check-tablet-gpu.py
-scripts/build-fuxi-camera.py	3292bb28471c6c1628bc80abef2d9911a2be489d	phone-only	board.toml
-scripts/build-fuxi-dtb.py	7dd16200dd109be41727012ed72ea70583df7b10	tablet	board.toml
-scripts/build-fuxi-legacy-display-27.py	febe1665a7ad0307c09feadc0f02319819b31823	tablet	scripts/build-gop-legacy-display-27.py
-scripts/build-fuxi-runtime.py	c480bb728b81f9bc7a2c904761b36c49cbf7252e	partial	scripts/fuxi/metal.py
-scripts/build-fuxi-touch-hid-27.py	a8c63cca7c48983e97165ddc8357c3268bf945ed	tablet	scripts/build-gop-legacy-display-27.py
-scripts/build-fuxi-usb-27.py	9f76fa99302e06c5f1ea0d200ce6badbb24ff3ab	tablet	scripts/check-tablet-io.py
-scripts/build-fuxi-uvc.py	b0bc92be250f38c23a483bd3b373f36098dc8d99	tablet	scripts/check-tablet-io.py
-scripts/build-qca-bluetooth.py	b370e9dc643896053e326df8a4c1af7dd1b7b35c	tablet	scripts/build-qca-bluetooth.py
-scripts/build-qcom-iris.py	9126ba343e3f034da53ca8156a03d57a4a13ddac	tablet	scripts/check-tablet-io.py
-scripts/build-wifi-userspace.py	6552d5977f50b706c0b504e9ca77e4df98c9f97f	tablet	scripts/build-wifi-userspace.py
-scripts/check-fuxi-pmgr-layout.py	ff969f1cce09b76605ce9f2b7864c71b798f5de3	tablet	board.toml
-scripts/data/ioaccelerator-base-abi-24A446-v57ap.json	87ea46f896a21a63fc44fa453333c467303d2bfa	phone-only	board.toml
-scripts/download-fuxi-firmware.py	c361675f07a2e88b84178abb9d089f54e3659c8e	tablet	proprietary-files.txt
-scripts/extract-fuxi-firmware.py	56230812f90119dfa33b5e85553cf5d025a3cb63	tablet	proprietary-files.txt
-scripts/fetch-sheng-dts.py	55eccd27566a6a317a337023e0cf3646ca932b7b	same	scripts/fetch-sheng-dts.py
-scripts/gen-usb-abi-v57ap.py	953b8c63fc45adea4169b131fb1e0b4cbc58cc74	phone-only	board.toml
-scripts/hid-device-24A446-v57ap.json	ddd02aab6c54ad1687155d0631792d450724f244	phone-only	board.toml
-scripts/hid-event-service-24A446-v57ap.json	5536553464cfe39fbeba2b3321fc1775345cd073	phone-only	board.toml
-scripts/legacy-display-24A446-v57ap.json	0e67a2ce0abdad0cd2b321ee25b9cefe52f42b7e	phone-only	board.toml
-scripts/make-sparse-root-image.py	d1ebc5e0df1d19ab1a21cf566c9283501d3db3b5	tablet	scripts/pack-sheng-dual.py
-scripts/package.sh	8409bdbe68ab3cda69f358e9d1583d12c6e080a1	tablet	scripts/package.sh
-scripts/policies/ios-27.0.1-24A446-v57ap/OS/manifest.header.bin	707eb269220f3312fd85d6a3affd2f1d8817fbdb	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/OS/trusted-key.bin	07ce8a48051ad3b4f53f910836ca8f7983ab11c0	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/OS/verification.json	4e9d9b0b9d3e06f161255bf1840421fcc2f7090e	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/manifest.header.bin	d8d7c7ee9564b9a54627d4ec3995d881513f45c1	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/trusted-key.bin	07ce8a48051ad3b4f53f910836ca8f7983ab11c0	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/verification.json	8d3ff9ceb37f4e9d9bd1433d8b0d3e9542e71775	phone-only	board.toml
-scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json	8d68edf2c3238e6e3e7e6fc8b80b76f4727a2311	phone-only	board.toml
-scripts/pre-push-check.py	c713f28ee93280f74e5e115b484744925def8587	tablet	board.toml
-scripts/prepare-fuxi-data-seed.py	184256f185cfeaff4c453a71671258a9d2d4c67d	tablet	scripts/pack-sheng-dual.py
-scripts/prepare-fuxi-gmu-votes.py	4cc9a051bc3ab1bead78bf9f4741c2ce50936377	tablet	scripts/check-tablet-gpu.py
-scripts/prepare-fuxi-gmu.py	9ae30020d688b6f7434b35d418ee0d82f87171a3	tablet	scripts/check-tablet-gpu.py
-scripts/prepare-fuxi-gpu-smmu.py	4224fe434404085f66f07883b39b4655c8b5d21f	tablet	scripts/check-tablet-gpu.py
-scripts/prepare-fuxi-root-policies.py	e7ec251e2b52fbe0832fdf7bc06d24a2ed7fac6b	tablet	scripts/pack-sheng-dual.py
-scripts/repack-fuxi-inplace-boot.py	b9b2cbfe36a1bfefeff8d4c1154ee32d18c62e49	tablet	board.toml
-scripts/software-aes-24A446-v57ap.json	1a39e8c939ad9e41e34c3360eecad18b409f1d2e	phone-only	board.toml
-scripts/stage-bluetooth-firmware.py	e5d06a9c6a465e0a6a0496a192f8773241b6b93a	tablet	proprietary-files.txt
-scripts/stage-camera-firmware.py	db52ece3d533e5e430679b46d1cd2c907afd1dcf	phone-only	board.toml
-scripts/stage-cmcapture-v57.py	d312f9db5ae0d4e8e6e3ba853fe9c4514d565596	phone-only	board.toml
-scripts/stage-video-firmware.py	5bd3bf02c57cd08523651daa98d7942fe9a27532	tablet	proprietary-files.txt
-scripts/usb-uvc-24A446-v57ap.json	21bb8e6fe8449c6430a306292bc5a8c569817039	phone-only	board.toml
-scripts/usb-xdci-24A446-v57ap.json	7ac16aca64dfc134a7cc480db5d711c47b39c869	phone-only	board.toml
-scripts/usb-xhci-24A446-v57ap.json	2e22b342bce9c061b999b55f88d5d847a67bb5d6	phone-only	board.toml
-tools/FuxiAssistant/FuxiAssistantApp.swift	46b7737b1f1b2afc4080e0875be7b0ea293c38d7	excluded	docs/fuxi-port.md
-tools/FuxiAssistant/build.sh	c1ef6b4887962648418cac6029ed3f075ab1a56f	excluded	docs/fuxi-port.md
-tools/FuxiAssistant/generate_icon.swift	d6439ca1bb4a7b188151af3374989f6885bf9082	excluded	docs/fuxi-port.md
-tools/FuxiAssistant/usbmux_proxy.py	006c6cb59170e0e225f3cb4cbe913e101595402d	excluded	docs/fuxi-port.md
-unixnu.lock	cb68ed8077c20e1dd859d8419feb83729bae7cb8	metadata	docs/fuxi-port.md
-upstream-patches/AppleAuthStore-fuxi-prefs.patch	5ed582e0948d87b7be521f592fbc37e5b9795d1f	excluded	docs/fuxi-port.md
+source	git_object	resolution	local_reference	usage	reason	mode	comparison	change_note
+.github/workflows/package.yml	7b60917e81effdd45cf6dfe4aaeddcf9ba8ee753	metadata	.github/workflows/package.yml	host	The manual and release workflow packages sheng firmware and RAM variants. It is separate from a local dual-menu build.	100644	adapted	Retain the tablet checkout, companion pins and profile choices because phone release artifacts target V57AP.
+.github/workflows/porting-record.yml	fc588fbd67e5c23bbeeb9a699b724fa2d2e46fda	metadata	.github/workflows/porting-record.yml	host	Both projects call the shared porting-record check on pushes and pull requests.	100644	exact	-
+.github/workflows/symbolicate.yml	d08087dba487c15fc05d799b5122d6ab7539a694	metadata	docs/fuxi-port.md	reference	Only the iPhone V57AP symbol cache is supported by this source job.	100644	adapted	Keep the manual workflow name and skip its only job so it cannot use the wrong image for tablet addresses.
+.gitignore	cecd20cfc775b87e039a08e5410a11da9364da02	metadata	.gitignore	host	The tablet checkout excludes local firmware, builds, caches and private data.	100644	adapted	Keep tablet-specific ignore rules and explicitly track only the reviewed public phone fixtures.
+.gitmodules	1ec780e736e750fadd131b22a78bfc509c6df194	metadata	.gitmodules	selected	All 21 reference module paths are declared. The board selects only the required providers.	100644	adapted	Keep three tablet-only providers and three reviewed graphics revisions. Each module has an inline selection note.
+AGENTS.md	fd9ed78d07990e92ae97bafdcbb40b82f8ebf77e	metadata	AGENTS.md	host	The tablet repository defines its own verification and ownership rules.	100644	adapted	Keep sheng hardware boundaries and porting instructions so phone device guidance cannot override them.
+LICENSE	f63d2a6e4c80c3bf8d44b047458468289927593d	same	LICENSE	host	The top-level BSD-2-Clause-Patent terms match. File and driver licenses remain applicable.	100644	exact	-
+README.md	6f1d8c5cd37f0c5ef2b4ea12da09b4cd09d441f4	metadata	README.md	host	This is the primary sheng entry and links to the coverage index.	100644	adapted	Keep tablet-specific boot, testing and recovery notes. The phone partition instructions cannot be applied here.
+README_zh.md	c631f094ef429346fb71243c85e5d1e54ab1e8f4	excluded	README.zh-CN.md	host	Open the existing tablet Chinese guide through the matching filename.	100644	adapted	Replace phone installation instructions with links to the tablet guide and pinned original to avoid using the wrong partition layout.
+board.toml	42183aacfb5d126d2b63f7a7130895e7fd99e008	tablet	board.toml	selected	The active sheng board selects the tablet component graph, ABI, firmware and darwin layout.	100644	adapted	Keep tablet CPU, GPU, firmware and dual-volume settings. Only the iPadOS 27 target uses the common device manifest name. Other kernels select their own lists in the same directory.
+configs/fuxi_defconfig	285afeb1acd02ac878b8dd0240bcc6f18dee7cac	tablet	configs/sheng_ipados27_defconfig	reference	The sheng configurations remain the entry points. The phone defaults describe another target.	100644	exact	-
+drivers/Adreno740	f24b2ab38acba6ba0bfbde88f94f1d4bed8ffd31	later-pin	Adreno740@9bf9160945029173f2c64a688f8caed8d74927c5	selected	Keep the sheng driver revision the tablet GPU patches were written against.	160000	pin	Use sheng 9bf91609 for the DPU query, owned span and phase timing overlays. The phone pin is f24b2ab3.
+drivers/AppleAuthStore	6721554e9f47249c95f2895f1f7b8e636168aee5	stock-services	docs/apple-services.md	reference	Reference only. The 24A446 tablet keeps the stock account path and does not select a replacement service.	160000	exact	-
+drivers/AppleKeyStoreState	2051df32d057e101848fee7ed94020df1ddce129	same-pin	AppleKeyStoreState@2051df32d057e101848fee7ed94020df1ddce129	selected	Use the original keystore-state provider selected by the tablet. It has the same source pin.	160000	exact	-
+drivers/ArmCpu	3c8744fc103254033712706f8c45d31d4e386a72	same-pin	ArmCpu@3c8744fc103254033712706f8c45d31d4e386a72	selected	Use the existing SM8550 CPU component. Keep the sheng scheduling and memory policy.	160000	exact	-
+drivers/Ath12kWifi	aa9a1b024ffb5ca782fda6a4f43c23e32f5383af	same-pin	Ath12kWifi@aa9a1b024ffb5ca782fda6a4f43c23e32f5383af	selected	Use the shared radio driver and apply the tablet AWDL adaptation only in a private build copy.	160000	exact	-
+drivers/FuxiCamera	b7038c94ac47998c94a9307728394bec5a5ba636	unavailable	package/CameraProbe.cpp	reference	Reference only. Phone camera sensors and power wiring do not describe the tablet.	160000	exact	-
+drivers/FuxiFtsTouch	4b71283308a55e3fb23760cbf41f63c371d22826	tablet	drivers/ShengNovatekTouch	reference	Reference only. Sheng uses its Novatek digitizer and keyboard cover.	160000	exact	-
+drivers/GopFramebuffer	94af491449d34c9bfea33aedc6fbd6008250aa8c	later-pin	GopFramebuffer@526b52c107b3ed530683c0ae14dde0e400f4d24b	selected	Use the matching tablet display and standby provider.	160000	pin	Use sheng 526b52c1 to retain the panel and display standby patches. The phone pin is 94af4914.
+drivers/NativeIOA2Audio	7811db0fe7c533d1b0bffa2031682211769430c5	same-pin	NativeIOA2Audio@7811db0fe7c533d1b0bffa2031682211769430c5	selected	Use the same audio transport. The tablet selects its own speaker layout.	160000	exact	-
+drivers/NativeMetal	13fdbead63070f54d7f0a95dfbbac80874fc1c81	later-pin	NativeMetal@19d7e705ad716b3659908a7bc2eb7536de0b65e0	selected	Select the tablet kit. The dual runtime builds from a separate pinned Metal tree.	160000	pin	Keep sheng 6e484f52 for the kit and 19d7e705 for the runtime archive. The phone pin is 13fdbead.
+drivers/QcaBluetooth	2e10ce0cb3282d24ba511dc3ac11b9d108ec2073	same-pin	QcaBluetooth@2e10ce0cb3282d24ba511dc3ac11b9d108ec2073	selected	Use the shared controller transport. The tablet builder supplies its discovery policy and firmware.	160000	exact	-
+drivers/QcomCs35l41Audio	8af0d9e7e294aae7e6d58d213e66a728e6e4023c	tablet	package/AudioProbe.cpp	reference	Reference only. The sheng audio path loads board-specific topology, firmware and routing.	160000	exact	-
+drivers/QcomDsiDcsDisplay	90c3f9be3624da4d267a48329e20f353c764c3e4	tablet	package/LegacyDisplayProbe.cpp	reference	Reference only. The tablet needs its own DPU, dual backlight and panel sequences.	160000	exact	-
+drivers/QcomDwc3	7a21e1b48442ff8db3d055eef04764955649837f	same-pin	QcomDwc3@7a21e1b48442ff8db3d055eef04764955649837f	selected	Use the shared USB controller. The tablet setup and readiness adapter remain separate.	160000	exact	-
+drivers/QcomIris	3944d594347d39c4723e6fb41ac37018483e13e5	same-pin	QcomIris@3944d594347d39c4723e6fb41ac37018483e13e5	selected	Use the shared video driver with the tablet firmware and decoding setup.	160000	exact	-
+drivers/QcomPmicFlash	f57003d75081c72d5af291984521f4717a27fb4a	unavailable	docs/fuxi-port.md	reference	Reference only. No verified tablet flash or PMIC routing is selected.	160000	exact	-
+drivers/QcomPmicHaptics	f215329ee66f7d9df9983adf8101a4b8335ae921	unavailable	docs/fuxi-port.md	reference	Reference only. No tablet haptics actuator is mapped to this phone controller.	160000	exact	-
+drivers/QcomQshSensors	6fd6328913a59247ad386d10496faa49011738b8	same-pin	QcomQshSensors@6fd6328913a59247ad386d10496faa49011738b8	partial	Compile only the selected sensor clients. Do not register the full phone DSP service.	160000	exact	-
+drivers/QcomSdx70Baseband	2aeb17b93d1c49c1b42f7a1ff962a55d457f639e	phone-only	dts/sheng.dts	reference	Reference only. The Wi-Fi tablet does not register a cellular baseband.	160000	exact	-
+drivers/ShengHidInput	57ad33add7ec79c129c0c657307e009c2f09ff3a	same-pin	ShengHidInput@57ad33add7ec79c129c0c657307e009c2f09ff3a	selected	Use the same HID component with the sheng digitizer and key mapping.	160000	exact	-
+drivers/ShengUfs	d9cdb02ce0f9a601224612cbbc791dc71c101801	same-pin	ShengUfs@d9cdb02ce0f9a601224612cbbc791dc71c101801	selected	Use the shared controller. Route iPadOS reads to the dedicated darwin volume on sheng.	160000	exact	-
+dts/fuxi.dts	7cb2179165c87b4f9e13ded45caf9a20d72da86a	tablet	dts/sheng.dts	reference	Select dts/sheng.dts. The phone peripheral map and reserved regions do not describe this tablet.	100644	exact	-
+evidence/capture-fuxi-shell-03/capture.json	5b1ff6231d0019ae9bd4eaf16ec2ce0ca69d9350	phone-evidence	porting.toml	reference	Historical phone capture evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/capture-fuxi-shell-03/memmap.txt	f6d4e51abf0b3e6d20f2b7ba18888fe8e7e95436	phone-evidence	porting.toml	reference	Historical phone memmap evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/capture-fuxi-shell-03/usb-handoff.bin	8e243a9d91e58e594beb6432153227287ba130a6	phone-evidence	porting.toml	reference	Historical phone usb handoff evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/capture-fuxi-shell-03/usb-info.bin	c07161d83a0b675aa0b6d33b4658220bd89fcb01	phone-evidence	porting.toml	reference	Historical phone usb info evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/capture-fuxi-shell-03/usb-payload.bin	8e81065ef3a6ae62e92ac3aa83812ddb9cfcd8d8	phone-evidence	porting.toml	reference	Historical phone usb payload evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/fuxi-310-window-and-pmgr.json	179868edb2a4eb745dfdeeeda7b7b2f49959343e	phone-evidence	porting.toml	reference	Historical phone fuxi 310 window and pmgr evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/fuxi-abl-verified-boot.json	15f41a7463bf4a49d84f7bf3d223ab9569c8d654	phone-evidence	porting.toml	reference	Historical phone fuxi abl verified boot evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-amfi-bpr.json	1044c30625dffc4221b0fabf8333398f9ca1c33b	phone-evidence	porting.toml	reference	Historical phone amfi bpr evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-amfi-platform-code.json	23119676722bbca2c0b81b10fa21246772eb67e8	phone-evidence	porting.toml	reference	Historical phone amfi platform code evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-ctrr.json	9d634dbb5419ca7a9891f2312482ab4e910d3278	phone-evidence	porting.toml	reference	Historical phone ctrr evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-hash-method.json	e5e5730c39e896ed83db08180dc0110edd3f6697	phone-evidence	porting.toml	reference	Historical phone hash method evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-pmgr-activation.json	b1caf68c97c4c0fb88b3e0c54f571f3384677b1c	phone-evidence	porting.toml	reference	Historical phone pmgr activation evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-pmgr-publication-contract.json	fca747bb5518c26f8ed142c4253aaa5fe6343aff	phone-evidence	porting.toml	reference	Historical phone pmgr publication contract evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-profile-defaults.json	dbf71a7935b5d9633fba00057fd152d5d4b4864d	phone-evidence	porting.toml	reference	Historical phone profile defaults evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-profile-wait-panic.json	5edb0b4705a7b0882f56ba627e225649d842fbcd	phone-evidence	porting.toml	reference	Historical phone profile wait panic evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-provider-trial.json	696ec46e0f742121120069e42f3fd8a7e8d8e94c	phone-evidence	porting.toml	reference	Historical phone provider trial evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-pte-hint.json	ab87765575b1cf1428da3afa3ca56ae82dcb4833	phone-evidence	porting.toml	reference	Historical phone pte hint evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-root-discovery.json	8af8ee38fc1d3451f3eab568ecae11a75f11212d	phone-evidence	porting.toml	reference	Historical phone root discovery evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-sheng-platform-comparison.json	8ea54e1b5aaad639d2668f3e4c9a2161dbe019fd	phone-evidence	porting.toml	reference	Historical phone sheng platform comparison evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-sheng-pmgr-layout.json	680ae48104591800e8927527d054b6f155f061b6	phone-evidence	porting.toml	reference	Historical phone sheng pmgr layout evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+evidence/v57ap-24A446-sheng-pmgr-retest.json	c7a406222856da2a64d7695dfac28a7351186054	phone-evidence	porting.toml	reference	Historical phone sheng pmgr retest evidence only. It does not describe a measurement on this tablet.	100644	exact	-
+feeds.toml	3ff9519a9b67d99c3734be96dbbfd51e61cb752a	metadata	feeds.toml	selected	Resolve the sheng SM8550 feed for tablet builds.	100644	adapted	Keep the tablet source revision and feed definitions to avoid an implicit SoC update.
+firmware/bluetooth/manifest.json	bfe1b5e20fcc1bd6bd4be68b6e3d6b23592f9f11	tablet	firmware/bluetooth/manifest.json	selected	The tablet build selects the sheng Bluetooth firmware files and digest list.	100644	adapted	Keep sheng firmware source and checksums for its controller. Strict JSON does not allow inline comments.
+firmware/wcn7850/manifest.json	82b75a2abb88cb183fc3396b542f813c077d6aa1	tablet	firmware/wcn7850/manifest.json	selected	The WCN7850 tablet workflow uses the sheng firmware manifest.	100644	adapted	Retain tablet firmware sources and board data. Calibration is device-specific and strict JSON has no comments.
+local.toml.example	3480f6c5139b9305699578e219ad52c39fde0225	metadata	feeds.toml	reference	This sample is never loaded as local.toml. The active workspace supplies explicit source directories.	100644	exact	-
+os-profiles/ios-27.0.1-24A446-v57ap/configs/ios.config	1f55bc705248a10dc7967d8f18b258bc73908d34	tablet	board.toml	reference	The V57AP kernel configuration belongs to the phone and is not inherited by the tablet.	100644	exact	-
+os-profiles/ios-27.0.1-24A446-v57ap/patches/xnu/series	f2c3a3988de17a256aa4e94a580d88ec420e2cb5	tablet	board.toml	reference	Only the phone OS profile references this list. The selected iPadOS profile supplies its own XNU series.	100644	exact	-
+os-profiles/ios-27.0.1-24A446-v57ap/profile.toml	cf0d3942b81db8a87bcbc6e1ceb607277cb03b2b	tablet	board.toml	reference	The iPhone donor, firmware and ABI do not match the sheng J820AP target.	100644	exact	-
+package/.gitkeep	8b137891791fe96927ad78e64b0aad7bded08bdc	metadata	board.toml	reference	The marker is metadata only. It has no content to compile.	100644	exact	-
+package/AdspFirmware.c	6a959d077d967b74c543205cb8eaf8c573f1a3fb	same	package/AdspFirmware.c	selected	DSP firmware selection for the tablet audio subsystem.	100644	exact	-
+package/AdspProbe.cpp	389bca31fc4829f16dca24a0153032778c288628	tablet	package/AdspProbe.cpp	selected	The tablet board builder selects the sheng AdspProbe implementation.	100644	adapted	Size DSP queues and mappings for the tablet clients and kernel page size. Leave the phone transport workers out of this path.
+package/AksDiagExport.h	e659e05bda40d46391f39c115bc61a57ce01dbfb	same	package/AksDiagExport.h	selected	Key-store diagnostic interface used by the tablet log collector.	100644	exact	-
+package/AppsSmmuLock.h	4ff9df20dd459a4076d52e152aa42fb76db5281a	same	package/AppsSmmuLock.h	selected	Shared serialization of SMMU access by tablet peripherals.	100644	exact	-
+package/AudioProbe.cpp	c77eda4c472d704c4df2f8341bb8d3964965de61	tablet	package/AudioProbe.cpp	selected	The tablet board builder selects the sheng AudioProbe implementation.	100644	adapted	Use the tablet stream, speaker and DSP routing helpers. The phone amplifier sequence targets a different circuit.
+package/BatteryProbe.cpp	5f553fbc870eb4bf2f4e6f6eecf10caf3e4de4d2	tablet	package/BatteryProbe.cpp	selected	The tablet board builder selects the sheng BatteryProbe implementation.	100644	adapted	Require an explicit battery or adsp=2 request so an unconfigured tablet never starts the battery client by default.
+package/BluetoothFirmware.c	35a354b6e27093aeca64a3938b942ce8141f55a4	same	package/BluetoothFirmware.c	selected	Bluetooth firmware lookup for the selected controller.	100644	exact	-
+package/BluetoothFirmware.h	227b4a2e515a3c79f0230f0c0376356bc72b8251	same	package/BluetoothFirmware.h	selected	Declarations for the controller firmware lookup.	100644	exact	-
+package/BluetoothHciTrace.h	2868d7b763d2db76e9c3c6652e0836dca24c82ab	same	package/BluetoothHciTrace.h	selected	Controller event trace format used by Bluetooth diagnostics.	100644	exact	-
+package/BluetoothProbe.cpp	9af7078d290cc3c962f363b57dd478c2b0fd13e5	tablet	package/BluetoothProbe.cpp	selected	The tablet board builder selects the sheng BluetoothProbe implementation.	100644	adapted	Add tablet discovery and power callbacks so the shared controller follows sheng sleep and wake notifications.
+package/BoardClock.cpp	4479f115db406cbc9a898a5e0736a33b5ebb4900	tablet	package/BoardClock.cpp	selected	The tablet board builder selects the sheng BoardClock implementation.	100644	adapted	Keep the tablet boot clock and OS guards so iPadOS and macOS use the same board time interface.
+package/BoardClock.h	7413e457b647317ff44681bcf917af1a726ab80e	same	package/BoardClock.h	selected	Shared declarations for the tablet time source.	100644	exact	-
+package/BootDiagExport.c	ab1a78670f1f1a8db3dbebe63e7bfe2515e931c5	tablet	package/BootDiagExport.c	selected	The sheng storage and startup archive selects the tablet BootDiagExport source.	100644	adapted	Keep the tablet display, input and scheduling exports for the existing diagnostic readers. Avoid phone-only clock dependencies.
+package/BootLatencyTrace.h	cc31a4dbbd5ca4b1288df083373ba732fe81fc4d	tablet	package/BootLatencyTrace.h	selected	Tablet header referenced by the board sources for BootLatencyTrace.	100644	adapted	Declare the real tablet latency collector so the existing trace and waiter records reach BootLog instead of no-op stubs.
+package/BootLog.c	8f000c62f36ee484c78052a7c833e0c31b040d9d	tablet	package/BootLog.c	selected	The sheng storage and startup archive selects the tablet BootLog source.	100644	adapted	Keep the tablet log layout, timestamps and diagnostic rings so saved boot records remain readable across dual boots.
+package/BootProcessProbe.c	4da083b6fc714a686273f8697cbbce007529bc74	tablet	package/BootProcessProbe.c	selected	The sheng storage and startup archive selects the tablet BootProcessProbe source.	100644	adapted	Retain the tablet process sampler. The UI trace and worker run separately so sampling stays off the startup path.
+package/BootProcessWorker.c	371ccfd7050bf438b1884311b98fc258f78bbdcc	tablet	package/BootProcessWorker.c	selected	The sheng storage and startup archive selects the tablet BootProcessWorker source.	100644	adapted	Start the tablet process sampler on its own worker so diagnostics do not block the boot thread.
+package/BootReset.c	fb44cb5e236901ca40d8f8751cb4391e57adecef	tablet	package/BootReset.c	selected	The sheng storage and startup archive selects the tablet BootReset source.	100644	adapted	Keep the tablet power and reset sequence. The phone reboot-reason handling does not own the dual-boot menu.
+package/BootResetCore.h	5a165558676acca98ab7b5d3f820724e648b32ab	adapted	package/BootResetCore.h	selected	Tablet header referenced by the board sources for BootResetCore.	100644	adapted	Omit the extra phone bootloader-cell clearing helper. The tablet reset code has no caller for that write.
+package/BootUiTraceProbe.c	94779baee19e5e1b298fffa7d81d7b4d07bfee13	tablet	package/BootUiTraceProbe.c	selected	The sheng storage and startup archive selects the tablet BootUiTraceProbe source.	100644	adapted	Keep the sheng UI wait and scheduling probes for diagnosing stalled frames. The phone file does not implement this collector.
+package/BootWatchdogPolicy.c	e0bb276c21403a51e3923da10d56a17c4bc8cc74	adapted	package/BootWatchdogPolicy.c	selected	The sheng storage and startup archive selects the tablet BootWatchdogPolicy source.	100644	adapted	Retain tablet service, device-tree and startup policies. The phone memory and background defaults target a different OS profile.
+package/CameraProbe.cpp	8639c60cea797d262369a8c69e3e97e6b1111a18	unavailable	package/CameraProbe.cpp	selected	The tablet builds a board probe. There is no verified tablet camera pipeline for this profile.	100644	adapted	Leave the phone camera pipeline out. Only use the tablet camera path where its board provider is available.
+package/CpuFreqProbe.cpp	797686cbcbeb397be94625463241e12783bbfe54	adapted	package/CpuFreqProbe.cpp	selected	The tablet board builder selects the sheng CpuFreqProbe implementation.	100644	adapted	Use sheng interaction samples, thermal data and cluster votes. The phone skin-temperature inputs do not exist here.
+package/CpuFreqSnapshot.h	a78a87f4ced15316b074906e9610656072f8cbb1	adapted	package/CpuFreqSnapshot.h	selected	Tablet header referenced by the board sources for CpuFreqSnapshot.	100644	adapted	Leave turbo and frame floors under tablet policy control. A phone snapshot must not force a full input boost.
+package/FatVolume.c	2afa75fc7555f54153458fb76eba472ef4e5084c	same	package/FatVolume.c	selected	FAT resource volume reader used by the tablet storage helpers.	100644	exact	-
+package/FatVolume.h	43083169c3adc67dd5e15276cb322268e2f42814	same	package/FatVolume.h	selected	Shared structures for the FAT volume reader.	100644	exact	-
+package/FuxiAdc5Therm.h	7b0db9b963e829b90422dfb27bfede0b234782b9	tablet	package/ThermalProbe.cpp	reference	The tablet has its own ADC channels and temperature conversion table.	100644	exact	-
+package/FuxiAudioCapture.h	285ee7a030400ce5280060b28ac83fe404fc423e	tablet	package/AudioProbe.cpp	reference	The phone capture graph has different microphone wiring and DSP topology.	100644	exact	-
+package/FuxiButtonProbe.cpp	960f05f2a1ecd366907b9cc279b7395a125f52c9	tablet	package/ButtonProbe.cpp	reference	The tablet uses the PMIC button provider and keyboard cover mappings.	100644	exact	-
+package/FuxiHidButtons.cpp	139df10b346fb5c7bed705c2c03ffad5a98f58f5	tablet	package/ButtonProbe.cpp	reference	The phone HID button reports do not describe the tablet input path.	100644	exact	-
+package/FuxiHidThermal.cpp	961d845a6fe8bf40de3a0b1e8a5f6865b36b0da0	tablet	package/ThermalLevel.cpp	reference	The phone thermal provider expects different sensor inputs.	100644	exact	-
+package/FuxiHidThermal.h	5dcd46eda0ecb9b6363ef87f7ac96dbd375bf22d	tablet	package/ThermalPolicy.h	reference	The matching phone provider is unselected. Keep the tablet thermal policy interface.	100644	exact	-
+package/FuxiMmRails.cpp	bd609fa120867ec4d77ece51234bf0b84b9f4cc5	tablet	package/ShengPlatformPower.cpp	reference	The tablet uses its own rail sequencing and RPMh resource assignments.	100644	exact	-
+package/FuxiMmRails.h	bcd60fdf9ea2f4f04723fb58622d5c9589c9797d	tablet	package/ShengPowerBus.h	reference	The phone multimedia rail IDs do not describe the sheng board.	100644	exact	-
+package/FuxiSleep.cpp	b2fffa2ab6c7179b78203d4ddeef105c2329933d	tablet	package/ShengSleep.cpp	reference	Tablet sleep must coordinate the cover, panel and wake controller.	100644	exact	-
+package/FuxiUvcProto.h	3909772e306071c2c7b889d6608028d7170521ba	tablet	package/ShengUvcProto.h	reference	The sheng UVC target uses its own protocol header.	100644	exact	-
+package/FuxiVirtualUvc.cpp	bbe4784eca5e6f1664fdbb6104f60eff9c6836ea	tablet	package/ShengVirtualUvc.cpp	reference	The phone virtual camera entry does not match the supported tablet profiles.	100644	exact	-
+package/FuxiWifiGlue.c	f8030c8b80e05fc4ad110c2f39465451d8712ae9	tablet	package/ShengWifiControl.inc	reference	The tablet integrates the shared radio through its own sheng network control code.	100644	exact	-
+package/GeniI2c.c	24e583bb2a07615560db6390cf14d09ec3503311	same	package/GeniI2c.c	selected	GENI I2C transport for tablet peripheral access.	100644	exact	-
+package/GeniI2c.h	af6f819d00cd86e6d4dd61c2307a6d5994adccaf	same	package/GeniI2c.h	selected	Shared GENI I2C interface for the tablet clients.	100644	exact	-
+package/GpuDcvsPolicy.h	107984aa4f3ce2f31d170d8ee8195c1c0c83018d	adapted	package/GpuDcvsPolicy.h	selected	Tablet header referenced by the board sources for GpuDcvsPolicy.	100644	adapted	Use tablet activity and idle limits to coordinate GPU frequency with the sheng display and thermal policy.
+package/GpuIfpc.h	c24322e247a56eb57823334fdf373b7d2d4efb3d	tablet	package/GpuIfpc.h	selected	Tablet header referenced by the board sources for GpuIfpc.	100644	adapted	Keep the sheng 58-register power-collapse sequence. The longer phone register list and polling rules target another handoff.
+package/GpuLlcc.h	5e3d681effcbf25c43be2ab7393d2e2309545e3e	same	package/GpuLlcc.h	selected	GPU last-level cache setup for the shared SM8550 platform.	100644	exact	-
+package/GpuPowerBoard.h	730c91354b3719b8691f8854165c4b429ba451ea	same	package/GpuPowerBoard.h	selected	Shared GPU board power definitions used by GpuPowerProbe.	100644	exact	-
+package/GpuPowerProbe.cpp	56f53cf257af9607cafe57c29b6e797842f7639e	adapted	package/GpuPowerProbe.cpp	selected	The tablet board builder selects the sheng GpuPowerProbe implementation.	100644	adapted	Use sheng interaction and power hooks so GPU votes follow the tablet compositor and the selected Adreno driver revision.
+package/HidInputProbe.cpp	e4b98be8bba673a30e7bd45802e7be9868c04435	tablet	package/HidInputProbe.cpp	selected	The tablet board builder selects the sheng HidInputProbe implementation.	100644	adapted	Use tablet key and wake routing. The phone touch and button providers cannot handle the sheng keyboard and lid.
+package/KeyStoreProbe.cpp	ee06153442891dcdb1d9757ca305c83cf6bc6a92	adapted	package/KeyStoreProbe.cpp	selected	The tablet board builder selects the sheng KeyStoreProbe implementation.	100644	adapted	Retain the tablet key-store provider contract. Do not add the phone-specific per-user mode switch or caller policy.
+package/LegacyDisplayProbe.cpp	4d26c9b275a675d00378d9dcaf6f38ff02d58741	tablet	package/LegacyDisplayProbe.cpp	selected	The tablet board builder selects the sheng LegacyDisplayProbe implementation.	100644	adapted	Keep tablet DPU scanout, orientation, panel geometry and input routing for the larger native display.
+package/MhiBoot.c	d8d6ba23cd1a48f7289a51065d731db1c05fb50d	same	package/MhiBoot.c	selected	WCN7850 boot transport on the tablet radio link.	100644	exact	-
+package/MhiBoot.h	1b9359029a54619ea7fedfe13bc2e9165168419c	same	package/MhiBoot.h	selected	MHI control interface used by the WCN7850 transport.	100644	exact	-
+package/ModemProbe.cpp	79d06bcd0b288f9010f46e9052b41bbf9877fd42	phone-only	dts/sheng.dts	reference	The tablet SKU is Wi-Fi only. There is no selected cellular service.	100644	exact	-
+package/NetworkStackProbe.cpp	5ca4ece52663310897ef4ccf11a644989075967f	tablet	package/WifiNet.cpp	reference	The tablet network bridge already owns initialization for its iPadOS ABI.	100644	exact	-
+package/QcomGlink.c	9661549dcbcdc7d459c34d26f5fa86325d83964c	tablet	package/QcomGlink.c	selected	The tablet board builder selects the sheng QcomGlink implementation.	100644	adapted	Keep the DSP FIFO setup. The Wi-Fi tablet does not need the phone modem channel initialization.
+package/QcomGlink.h	fe3a8b23c703c3553551a409162ab8f07954d3f9	tablet	package/QcomGlink.h	selected	Tablet header referenced by the board sources for QcomGlink.	100644	adapted	Expose the tablet DSP channel structure and omit SDX70 intent buffers that have no consumer on this board.
+package/QcomMdt.c	8688b0fe6b73351e37a5bf83920e066837f4fc69	same	package/QcomMdt.c	selected	Qualcomm firmware segment loader for the board.	100644	exact	-
+package/QcomMdt.h	57282972e38e9448f927ef73fe0b262ab02614d1	same	package/QcomMdt.h	selected	Qualcomm firmware loader interface.	100644	exact	-
+package/QcomQmp.c	da041660a87a3e768ed4b09b2c800ba82ba7c6b8	same	package/QcomQmp.c	selected	Qualcomm message protocol used by board power clients.	100644	exact	-
+package/QcomQmp.h	e4113458d19d5498b3268758bbe592bceb8bfa0b	same	package/QcomQmp.h	selected	Shared board power message structures.	100644	exact	-
+package/QcomQrtr.c	b08cdfffbaec22144e5132fad09269db0402975f	tablet	package/QcomQrtr.c	selected	The tablet board builder selects the sheng QcomQrtr implementation.	100644	adapted	Allow 1200-byte packets and dispatch service events for tablet DSP clients, including sensor discovery.
+package/QcomQrtr.h	bc33b82fb4f89c101cab6eda72df32169f549bde	tablet	package/QcomQrtr.h	selected	Tablet header referenced by the board sources for QcomQrtr.	100644	adapted	Expose tablet service and data callbacks so the sensor clients can observe the DSP router without a phone modem.
+package/QcomRpmh.c	5af655ddb2b1dc981e7a9cf59d0d30eb42979259	same	package/QcomRpmh.c	selected	Platform resource votes used by tablet peripherals.	100644	exact	-
+package/QcomRpmh.h	c5fc59bd851b60bc81f6307221779a05c83012a1	same	package/QcomRpmh.h	selected	Shared resource voting interface, including the tablet video path.	100644	exact	-
+package/QcomScm.h	9a43d343a2b0ae684ae10ab4faca3641e7ac5728	same	package/QcomScm.h	selected	SCM declarations shared by the tablet DSP and video clients.	100644	exact	-
+package/QcomSmem.c	515c63fc264a5dbf047f343e1cc7becb944b445b	same	package/QcomSmem.c	selected	Shared memory interface for DSP communication.	100644	exact	-
+package/QcomSmem.h	facab0415d4166c47a20a7102121a6f6d4a88caa	same	package/QcomSmem.h	selected	Data types for the shared-memory client.	100644	exact	-
+package/QcomSmp2p.c	7ba701bde69f7e5919e5ba295d66c3436551ad6c	same	package/QcomSmp2p.c	selected	Shared memory state signaling for the tablet DSP link.	100644	exact	-
+package/QcomSmp2p.h	947a7d784268566e2053db36b451108cbd28d2e4	same	package/QcomSmp2p.h	selected	Shared state signaling interface.	100644	exact	-
+package/ShengAdsp.h	87daa37dadd04adfb1e6f40ef0a17bc891103afc	tablet	package/ShengAdsp.h	selected	Tablet header referenced by the board sources for ShengAdsp.	100644	adapted	Raise the message bound from 560 to 1200 bytes to match the tablet QRTR transport.
+package/ShengAudioReach.c	69a299b6f2b749fc73f8ee3553ff3b6a7548fa8d	tablet	package/ShengAudioReach.c	selected	The tablet board builder selects the sheng ShengAudioReach implementation.	100644	adapted	Keep the tablet AudioReach payload builders and response handling for the sheng DSP graph and control messages.
+package/ShengAudioReach.h	d4957a6f01e62ada8751b77e3cb4daec9fc549da	tablet	package/ShengAudioReach.h	selected	Tablet header referenced by the board sources for ShengAudioReach.	100644	adapted	Expose the matching GPR commands and responses required by the tablet audio graph.
+package/ShengBattery.cpp	7f52e4c8cbc9fb3865f9eab4c398896cbfa63ee5	adapted	package/ShengBattery.cpp	selected	The tablet board builder selects the sheng ShengBattery implementation.	100644	adapted	Use tablet gauge and ADC inputs for battery reporting. The phone charging hardware and sensor wiring differ.
+package/ShengBattmgr.c	4ce97870fa4434097fbc2841d12341d419b575ec	tablet	package/ShengBattmgr.c	selected	The tablet board builder selects the sheng ShengBattmgr implementation.	100644	adapted	Read the tablet second gauge and board properties instead of polling the phone wireless charging endpoints.
+package/ShengBattmgr.h	484b6783bf533021a1515b0088d957b872b988e5	tablet	package/ShengBattmgr.h	selected	Tablet header referenced by the board sources for ShengBattmgr.	100644	adapted	Describe both tablet gauges and the matching board property IDs so the battery reader interprets the DSP replies correctly.
+package/ShengChargeAuth.c	843c4ac11113a8309b9f8f3685aa3818ac315993	tablet	package/ShengChargeAuth.c	selected	The tablet board builder selects the sheng ShengChargeAuth implementation.	100644	adapted	Keep the tablet dual-gauge request sequence so both battery paths use their own charger responses.
+package/ShengChargeAuth.h	f8ec0f64f259d466755c04c795f5b8bd85c0beb5	tablet	package/ShengChargeAuth.h	selected	Tablet header referenced by the board sources for ShengChargeAuth.	100644	adapted	Match the tablet charge-state machine. Omit phone-only verification phases with no corresponding DSP transaction.
+package/ShengChargeThermal.h	05a1b8de24fd0800e15d3fe93b6450b795f668cc	tablet	package/ShengChargeThermal.h	selected	Tablet header referenced by the board sources for ShengChargeThermal.	100644	adapted	Retain the sheng charger limits and thermal steps. The phone current table assumes a different battery pack.
+package/ShengGmuVotes.c	7c502b2e2b0a594dd74c66e26631e396e3e137dc	same	package/ShengGmuVotes.c	selected	The board-specific GPU kit builder compiles this shared source with sheng inputs.	100644	exact	-
+package/ShengGpr.c	91c954e51af6f9b568b9ce470c21d3ba42361325	tablet	package/ShengGpr.c	selected	The tablet board builder selects the sheng ShengGpr implementation.	100644	adapted	Validate the tablet packet fields and retain request tracking so audio control replies are matched to their command.
+package/ShengGpr.h	8ef0f8448ba0d2dfff79d9ed90a59224774f6c48	tablet	package/ShengGpr.h	selected	Tablet header referenced by the board sources for ShengGpr.	100644	adapted	Expose the tablet GPR request descriptor for AudioReach token, domain and reply tracking.
+package/ShengPowerBus.h	f7dc4fbb38fca98f0ad6d9b5dcc8822c0872e196	same	package/ShengPowerBus.h	selected	Shared power notifications for board drivers.	100644	exact	-
+package/ShengPowerPolicy.cpp	cba8fb84048613daacb1f266e19c29b733bfe8bd	same	package/ShengPowerPolicy.cpp	selected	Tablet suspend and power policy helpers.	100644	exact	-
+package/ShengPowerPolicy.h	63dc0c877101f6fa6ecae1a79fa5cfd8b782d949	same	package/ShengPowerPolicy.h	selected	Power policy interface for tablet providers.	100644	exact	-
+package/ShengQrtr.c	b61f1f00481bac28d6c470baf5069b16e11a1ec3	tablet	package/ShengQrtr.c	selected	The tablet board builder selects the sheng ShengQrtr implementation.	100644	adapted	Keep tablet motion and sensor routing on the DSP link. Do not require the extra phone router interface.
+package/ShengQrtr.h	78cb94dddc6491276af99cda98399d54c636f37b	tablet	package/ShengQrtr.c	reference	Despite the prefix, the phone header describes additional router APIs. The tablet uses QcomQrtr.h.	100644	exact	-
+package/ShengScm.c	c4473ffd7440528af451e94057e5a9c9f169865b	same	package/ShengScm.c	selected	Tablet SCM transport for the configured platform calls.	100644	exact	-
+package/ShengScm.h	3ed299cab41bfaaf9979793c226d9c16125b2866	same	package/ShengScm.h	selected	SCM declarations required by the tablet DSP and platform code.	100644	exact	-
+package/SmmuBypass.h	885c01d1840212fb9ec6565d0fd1cee8998e2810	same	package/SmmuBypass.h	selected	Shared definitions for the existing board DMA setup. No new mappings are selected.	100644	exact	-
+package/SoftwareAesProbe.cpp	a3f9eaeacdbddde4d7814629c903ff81b7a15d68	adapted	package/SoftwareAES/SoftwareAesProbe.cpp	alternate	The root file is for macOS. The iPadOS profile uses the separate SoftwareAES subdirectory.	100644	adapted	Keep this root probe for the tablet macOS path. iPadOS selects the separate package/SoftwareAES implementation for its ABI.
+package/SourceRootBinding.cpp	8c9b81b5c40b1a3c27b688f5b5fc5cf23b22d6e1	tablet	package/SourceRootBinding.cpp	selected	The sheng storage and startup archive selects the tablet SourceRootBinding source.	100644	adapted	Document the tablet volume and media identity checks for the separate darwin partition. The executable code matches fuxi.
+package/SourceRootPolicies.cpp	8ef09f238e3734435019af7d2e78ed1ad6ee6123	tablet	package/SourceRootPolicies.cpp	selected	The sheng storage and startup archive selects the tablet SourceRootPolicies source.	100644	adapted	Document why policy bytes are protected and where signed tables come from. The executable code matches fuxi.
+package/SourceStorage.cpp	1b623552872b6c8a1b01b3e7220ea4ce2b1c0664	tablet	package/SourceStorage.cpp	selected	The sheng storage and startup archive selects the tablet SourceStorage source.	100644	adapted	Keep the tablet root, scratch and log window handling. The dual layout must not assume that Android userdata contains the root.
+package/ThermalLevel.cpp	9785d7763dde1eea7a6776ff65dfca895a8d7b34	tablet	package/ThermalLevel.cpp	selected	The tablet board builder selects the sheng ThermalLevel implementation.	100644	adapted	Read available sheng sensor channels and tolerate optional telemetry. Phone-only thermal inputs are not wired on the tablet.
+package/ThermalLevel.h	e57c7cc833cad8006938cdd8c9a4e2d3e0fc0f6b	tablet	package/ThermalLevel.h	selected	Tablet header referenced by the board sources for ThermalLevel.	100644	adapted	Keep tablet trip points and charger inputs so level changes use the sheng sensor set.
+package/ThermalPolicy.h	8eef2eed4936a38094ce1dbc67c6a7e6d3d79f1f	tablet	package/ThermalPolicy.h	selected	Tablet header referenced by the board sources for ThermalPolicy.	100644	adapted	Use tablet cluster limits and temperature curves. The phone turbo thresholds were measured with a different cooling design.
+package/ThermalProbe.cpp	e686d09fadd03206e108669afb03815005d72685	tablet	package/ThermalProbe.cpp	selected	The tablet board builder selects the sheng ThermalProbe implementation.	100644	adapted	Serialize tablet sampling and keep board sensors separate from the phone XO and virtual-skin inputs.
+package/ThermalProbe.h	d05d6cb2ce2f4b982f8473a0724fc28d6a75d96d	same	package/ThermalProbe.h	selected	Sensor sampling interface used by the tablet thermal policy.	100644	exact	-
+package/TouchBoard.h	03579ad4fed4b016338ca8f3f6cc5384d4774553	same	package/TouchBoard.h	selected	Shared tablet digitizer wiring declarations.	100644	exact	-
+package/UsbProbe.cpp	c67c1010693d216a8ff24dda31704d8eae1c866c	tablet	package/UsbProbe.cpp	selected	The tablet board builder selects the sheng UsbProbe implementation.	100644	adapted	Keep the tablet service and controller startup path to match the sheng USB ABI and reconnect handling.
+package/VideoProbe.cpp	c6690988d2845765049071a2975ada32cf3f26cd	tablet	package/VideoProbe.cpp	selected	The tablet board builder selects the sheng VideoProbe implementation.	100644	adapted	Vote through sheng RPMh and board resources. The phone multimedia rail implementation assumes a different power topology.
+package/VideoToolboxProbe.cpp	6ba48aeb6d06b21b8b37d502db42175ce69950fa	tablet	package/VideoToolboxProbe.cpp	selected	The tablet board builder selects the sheng VideoToolboxProbe implementation.	100644	adapted	Keep the tablet paravirtual attachment path. The phone user-client registration has no matching provider here.
+package/WcnPower.h	175fbfef06028cb9708aaf6efa66817884cb3880	same	package/WcnPower.h	selected	Radio power sequencing for Wi-Fi and Bluetooth.	100644	exact	-
+package/WifiAwdl.cpp	6c1801d093504bdc06bed217053b28a52d87c14d	adapted	package/WifiAwdl.cpp	selected	The tablet board builder selects the sheng WifiAwdl implementation.	100644	adapted	Use tablet OS guards and request handling so AWDL control messages follow the selected iPadOS network ABI.
+package/WifiAwdl.h	fcfb299615254f31ed51d7ffa8ee230b8a0bf3bb	same	package/WifiAwdl.h	selected	Wireless direct-link declarations for the tablet network stack.	100644	exact	-
+package/WifiAwdlCore.h	5ddf80e3ff12e41239c552479d42ca469bb9362e	tablet	package/WifiAwdlCore.h	selected	Tablet header referenced by the board sources for WifiAwdlCore.	100644	adapted	Keep the tablet driver-available event layout. The phone event size is incompatible with the sheng listener.
+package/WifiAwdlIoucRing.h	5c968aacd002521829f67a28bc7c2e1f704b14ff	same	package/WifiAwdlIoucRing.h	selected	Control-ring interface for tablet AWDL diagnostics.	100644	exact	-
+package/WifiFirmware.c	5161d78eeca8b329ca8dd2471c0f069f1b92bf48	tablet	package/WifiFirmware.c	selected	The sheng storage and startup archive selects the tablet WifiFirmware source.	100644	adapted	Allow the tablet board.bin input so firmware selection can use the local WCN7850 calibration layout.
+package/WifiFirmware.h	da5fd457f72f1bdc2f8e78882d1177c8c4d72c77	same	package/WifiFirmware.h	selected	Firmware lookup declarations for the sheng Wi-Fi provider.	100644	exact	-
+package/WifiLink.h	c9808860f634bf076012bb921f7e2ba12af5a46f	same	package/WifiLink.h	selected	Tablet network link-state helpers.	100644	exact	-
+package/WifiNet.cpp	3efa06e5811aeaaf4925de89cda5b13a5182d140	adapted	package/WifiNet.cpp	selected	The tablet board builder selects the sheng WifiNet implementation.	100644	adapted	Retain the tablet interface and OS guards. The ported connection state machine stays isolated in fuxi-wifi for reuse.
+package/WifiPcieTables.h	981cce9d4b12d006ef3633948b8f3d344b617fd4	same	package/WifiPcieTables.h	selected	WCN7850 PCIe configuration tables.	100644	exact	-
+package/WifiProbe.cpp	03ce34df5a6396e4dc2c876ef94bd25dc0acde89	adapted	package/WifiProbe.cpp	selected	The tablet board builder selects the sheng WifiProbe implementation.	100644	adapted	Preserve the larger tablet Wi-Fi trace buffer so connection and scan transitions survive the same diagnostic window.
+package/WifiProtocol.h	7f18554204f5e40530792213c0525605cf98d6ad	same	package/WifiProtocol.h	selected	Protocol definitions used by the shared connection state machine.	100644	exact	-
+package/WifiScan.h	ba5b19192d43cc490f28ca05bf43748e2a4a71b9	tablet	package/WifiScan.h	selected	Tablet header referenced by the board sources for WifiScan.	100644	adapted	Keep the tablet scan capabilities and field definitions consumed by the sheng network bridge.
+package/WifiScanPolicy.h	7d86ff0c175a86df5026fb3a1b9c0a84ebb339cf	same	package/fuxi-wifi/WifiScanPolicy.h	alternate	The legacy branch includes this policy. iPadOS 27 selects the matched fuxi-wifi header instead.	100644	adapted	Use 15 s settling and 20 s rescan windows for the legacy tablet policy. The shared state machine resolves its own local header.
+package/WifiScanResult.h	3654cc1597d6ea24f30b42a1d57fc08a7d9fda4c	same	package/WifiScanResult.h	selected	Scan result translation for the tablet network service.	100644	exact	-
+package/WifiStateMachine.h	5a870286c592207af58d438b2074dedf4166ce7b	same	package/fuxi-wifi/WifiStateMachine.h	reference	The active copy is the identical header under fuxi-wifi so quoted includes resolve its matching scan policy.	100644	exact	-
+package/audit-adreno-platform.py	4d9cbda6b5ce7bbf4f81d3920cab39850805ef7c	same	package/audit-adreno-platform.py	selected	The sheng GMU and SMMU preparation scripts invoke this shared audit. Its executable bit now matches fuxi.	100755	exact	-
+package/fuxi-logdump.m	5dda18649bcc18f87c2dfe243361326586f2c8f2	partial	package/BootDiagExport.c	reference	Use the existing tablet boot log format and host diagnostics. No phone log utility is installed.	100644	exact	-
+package/fuxi-selfcheck.m	027566344fd518a966b9c0c64ff241dae7a6e1d7	adapted	scripts/tablet-selfcheck/sheng-selfcheck.m	reference	The tablet has a sheng self-check entry for its own hardware and OS profile.	100644	exact	-
+package/fuxi-sh.m	5f4d72328b9348b9a1c30967baf18699485f7867	excluded	docs/fuxi-port.md	reference	The tablet release has no device shell or phone debug-server service.	100644	exact	-
+package/jb/FuxiDisplayWake.m	5bbdde9e0a4927e2dd87cc1379a51f7f35f84627	tablet	scripts/appsync/BacklightMode.m	reference	The tablet display driver and tablet backlight helper own the two-channel wake path.	100644	exact	-
+package/jb/FuxiPasscode.m	35027b291fb8fbced00b360413d76990bbcff33c	excluded	docs/fuxi-port.md	reference	No phone passcode component is used. The tablet keeps system authentication and authorization.	100644	exact	-
+package/org.unixnu.fuxi-selfcheck.plist	4981795e53b9568b6ea48801ac769ca30ad545aa	adapted	scripts/tablet-selfcheck/sheng-selfcheck.m	reference	The phone startup service points to a different self-check binary.	100644	exact	-
+package/tests/awdl_stub/nw_abi.h	4a17c907dec87a6334b02064e5ea616182eaf3e4	test-source	docs/fuxi-port.md	reference	The tablet AWDL fixture uses the real radio ABI rather than a phone test stub.	100644	exact	-
+package/tests/battery_snapshot_host.c	c5cf7ee2d1e9390418d00aa7e4a652cc63f69bb1	test-source	docs/fuxi-port.md	reference	Phone snapshot tests assume its telemetry layout. Run the tablet battery checks instead.	100644	exact	-
+package/tests/bindfs_id_host.c	907170148270348058939aa29beda4dbaa4c70e0	test-source	docs/fuxi-port.md	reference	The phone filesystem identity fixture is outside the sheng dual-volume tests.	100644	exact	-
+package/tests/boot_reset_host.c	9c330d107b70446d4e775808e8172ab5b3181576	test-source	package/tests/boot_reset_host.c	host	Standalone reset fixture for the sheng helper, outside the device build.	100644	adapted	Exercise the sheng reset helper through the tablet include path. There is no phone bootloader-cell clear operation to test.
+package/tests/charge_auth_host.c	5f3fa64024fb7c9450ec106d76714f2b7b2e5f1d	test-source	package/tests/charge_auth_host.c	host	Use the tablet host fixture for charge auth. Never linked into the device.	100644	adapted	Test the tablet dual-gauge transactions and failure cases. The shorter phone sequence cannot exercise the second battery path.
+package/tests/fuxi_adc5_host.c	f595ff43c0f048a763410cab92be48f31eebf105	test-source	docs/fuxi-port.md	reference	The phone ADC calibration table is not selected on the tablet.	100644	exact	-
+package/tests/fuxi_audio_capture_host.c	e1a1111b4689a8400289e5ff5605f6f796049a8b	test-source	docs/fuxi-port.md	reference	The phone-only capture graph has no active tablet binding.	100644	exact	-
+package/tests/fuxi_hid_thermal_host.c	89fa261698e6dbdbcd4b6a5f9678336aeba7fc88	test-source	docs/fuxi-port.md	reference	The phone thermal HID provider is not selected.	100644	exact	-
+package/tests/fuxi_mm_rails_host.c	9b23ca0d3c4e6642ab92afb2a6ebebc9ba4f1f80	test-source	docs/fuxi-port.md	reference	The phone rail and voltage mapping is not the tablet mapping.	100644	exact	-
+package/tests/fuxi_uvc_proto_host.cpp	512f5d73fe214886bbb6b0ab052f9fc4a63af5eb	test-source	docs/fuxi-port.md	reference	The phone-only camera fixture does not cover the tablet UVC protocol.	100644	exact	-
+package/tests/gpu_dcvs_policy_host.cpp	b22b0f9fd71f9f4d01aae83bb95a866e2f97cb7d	test-source	package/tests/gpu_dcvs_policy_host.cpp	host	Use the tablet host fixture for gpu dcvs policy. Never linked into the device.	100644	adapted	Check tablet-specific DCVS floors and idle transitions so phone wake assumptions do not define expected results.
+package/tests/gpu_ifpc_host.c	636d09c7c0aab8b65f42377a5804f806c94833e6	test-source	docs/fuxi-port.md	reference	The expected phone power-collapse register list differs from the sheng driver.	100644	exact	-
+package/tests/thermal_policy_host.c	bde9a4ef0d97ac048f18950095dd592d0a5422a4	test-source	package/tests/thermal_policy_host.c	host	Use the tablet host fixture for thermal policy. Never linked into the device.	100644	adapted	Test sheng per-domain caps and thermal boundaries rather than the phone boost constants.
+package/tests/thermallevel_host.c	21b4cd870969c779a52bbb9f66f22c3a70ac529b	test-source	package/tests/thermallevel_host.c	host	Use the tablet host fixture for thermallevel. Never linked into the device.	100644	adapted	Use tablet sensor inputs and matching trip points. Phone-specific charger and skin tests depend on other sensors.
+package/tests/wifi_awdl_host.cpp	3c2d7b5a0e65a6268aefb69c96e27e1752202758	same	package/tests/wifi_awdl_host.cpp	host	The tablet AWDL host checks exercise this shared test. No device service is started.	100644	exact	-
+package/tests/wifi_protocol_host.cpp	8c565d4ece40b11bba35004128b695529b727edc	same	package/tests/wifi_protocol_host.cpp	host	The host network checker compiles the shared protocol tests.	100644	exact	-
+package/tests/wifi_state_machine_host.cpp	089ca82a06ba9569bc00b32a796bbceb9ec818f1	same	package/tests/wifi_state_machine_host.cpp	host	The host network checker resolves the matching fuxi-wifi headers first.	100644	exact	-
+patches/adreno740/cpu-table-replay.patch	e9cbda3616a1676deeae05931529ea7f2abaf9fb	included	scripts/checks/check-tablet-gpu.py	reference	The pinned tablet GPU driver already contains the change. Reverse applicability is checked independently.	100644	exact	-
+patches/apple-auth-store/fuxi-prefs.patch	c3b344e7057c3d6f8b12d85786e3009e65920673	excluded	docs/apple-services.md	reference	The optional phone account component is not selected. The tablet keeps the stock account preference path.	100644	exact	-
+patches/darwinboot/01-entry-poc-clean.patch	c294edc955fb64f5efc55fcac12b36f40338dadc	tablet	tools/dual-menu/menu.py	reference	The tablet loader uses the dedicated two-entry dual selector and sheng memory handoff.	100644	exact	-
+patches/xnu/fuxi-adreno-sandbox.patch	de8f05e66980922f0d878c1efc965e6c2466451d	excluded	docs/tablet-graphics.md	reference	The sheng graphics path uses its existing unmodified sandbox policy.	100644	exact	-
+patches/xnu/fuxi-amp-edge.patch	33e42c5be2e4ac1ba8a1feffd5a4ba4f34458d4e	same	patches/xnu/fuxi-amp-edge.patch	selected	Use the original AMP scheduler diff once in the reviewed tablet order.	100644	exact	-
+patches/xnu/fuxi-apple-auth-store-inject.patch	f90c4bbb2f02bc155317c546742ea514615fa07b	stock-services	docs/apple-services.md	reference	The tablet uses stock account services without the phone overlay.	100644	exact	-
+patches/xnu/fuxi-apple-auth-store-mount.patch	99c16dac4ea0b183642616f0bca81225aecd6ee3	stock-services	docs/apple-services.md	reference	The tablet does not mount a replacement account service.	100644	exact	-
+patches/xnu/fuxi-appsync-runtime.patch	7d406f19bc8d01d3ad745cbfb6f21e89c89919e6	stock-services	docs/apple-services.md	reference	The dual runtime keeps normal app authorization and disables the alternative installer.	100644	exact	-
+patches/xnu/fuxi-appsync-user-trust.patch	0c7e159ae1fd1f5150c86c4e782f83e65c50dd3b	stock-services	docs/apple-services.md	alternate	Only iPadOS 26 and macOS 27.3 previously carried these exact bytes. The iPadOS 27 profile keeps stock application trust.	100644	exact	-
+patches/xnu/fuxi-bluetooth-runtime.patch	0dae52d66d80b67a0154fe10c788e1c3ffda4149	tablet	patches/xnu/sheng-bluetooth-runtime.patch	reference	Use the sheng controller, firmware and tablet Bluetooth runtime instead of the complete phone patch.	100644	exact	-
+patches/xnu/fuxi-cmcapture-v57-overlay.patch	9602a503afa822142a38838879cbd1833e35d68c	phone-only	package/CameraProbe.cpp	reference	No matching J820AP camera provider uses the V57 capture overlay.	100644	exact	-
+patches/xnu/fuxi-cpu-idle.patch	8fcfe19cb15d65ad37e5aba94330070d407792d5	same	patches/xnu/fuxi-cpu-idle.patch	selected	Use the identical CPU idle patch and check reverse applicability against the prepared tablet tree.	100644	exact	-
+patches/xnu/fuxi-cpu-sched-ccidx.patch	96b5f0152b5c84cde7f775331996c28bdcd5c6fc	same	patches/xnu/fuxi-cpu-sched-ccidx.patch	selected	Reuse the same CCIDX diff without a second board copy.	100644	exact	-
+patches/xnu/fuxi-dataprotect-create.patch	63497f721c7dcb4923890d3b7cb29eca7534cb43	tablet	package/BootWatchdogPolicy.c	reference	Keep the tablet Data initialization policy. The phone data overlay is not part of the dual target.	100644	exact	-
+patches/xnu/fuxi-dyld-pager-source-release.patch	367e6def93bcde84008898f1308d7b0bc215b662	same	patches/xnu/fuxi-dyld-pager-source-release.patch	selected	Reuse the identical pager release change in place. Check reverse applicability too.	100644	exact	-
+patches/xnu/fuxi-edge-matrix.patch	52de5c311ad54e90a1b9a0984259aacd705ef9c7	same	patches/xnu/fuxi-edge-matrix.patch	selected	Both tablet series share the original Edge matrix diff at the existing dependency position.	100644	exact	-
+patches/xnu/fuxi-edge-prime-cpu.patch	036cab0e68812e0485e57513e77666cb09ea7816	same	patches/xnu/fuxi-edge-prime-cpu.patch	selected	Use the original Prime scheduling change on iPadOS 27. The other modern profiles keep their own variant.	100644	exact	-
+patches/xnu/fuxi-ios27-bringup.patch	d193ab3dd1895dfa30bb784f389df655e6c63342	tablet	patches/xnu/sheng-ipados27-bringup.patch	reference	The tablet uses its J820AP startup ABI and profile-specific patch.	100644	exact	-
+patches/xnu/fuxi-jetpack-cache-sandbox.patch	f42bf7eb4c97f93178386a1acd108f84206e938f	excluded	docs/apple-services.md	reference	The tablet keeps the system cache access checks.	100644	exact	-
+patches/xnu/fuxi-jetsam-floor.patch	707b786a5c1cffdf876f00fa3a1acd96cee6b877	adapted	patches/xnu/sheng-jetsam-floor.patch	reference	The dual series carries a separately reviewed tablet adaptation of the memory floor.	100644	exact	-
+patches/xnu/fuxi-perf-strip-dev-overhead.patch	60a0568439f96d43df217fa9bd57046b3d3b4ce2	same	patches/xnu/fuxi-perf-strip-dev-overhead.patch	selected	Reuse the original performance diff at the reviewed iPadOS 27 position.	100644	exact	-
+patches/xnu/fuxi-platform-sleep.patch	fee65462e3e74a11c8aad210570b66f36296d368	tablet	patches/xnu/sheng-platform-sleep.patch	reference	The tablet uses separate PMIC, lid, power-key and display wake paths.	100644	exact	-
+patches/xnu/fuxi-psci-idle.patch	0d3c463bcb04775a56bb732d3f7bcfa485386d3f	same	patches/xnu/fuxi-psci-idle.patch	selected	Keep the original PSCI idle change alongside the tablet wake policy. Check reverse applicability too.	100644	exact	-
+patches/xnu/fuxi-source-storage.patch	6dae2a77dc8a01f736d0fe755112f03eba27ccc3	tablet	scripts/build-sheng-dual-ufs.py	reference	A separate darwin partition is required to keep the Android volume intact.	100644	exact	-
+patches/xnu/fuxi-staged-apps-union.patch	c379b0d7bf0b7b2d916e7eca53eb3022b7acb7e9	tablet	package/BootLog.c	reference	The sheng startup code owns staged resources. The phone union is not selected.	100644	exact	-
+patches/xnu/fuxi-virtual-timebase-24m.patch	c808f5d0f034ba6667ac98707f897e2b1d5fee79	partial	patches/xnu/sheng-kernel-timebase.patch	reference	Only the tablet kernel timebase subset is selected. Do not import the whole phone clock patch.	100644	exact	-
+patches/xnu/fuxi-vmm-present-proc-filter.patch	76b914b541a79427632a47bfa31cac8e81039dd2	excluded	docs/apple-services.md	reference	The tablet preserves the system process and service policy.	100644	exact	-
+patches/xnu/fuxi-vt-kobj-grant.patch	646ab7e5973f0ce9f4c9700e0b04dd184c124e49	excluded	scripts/checks/check-tablet-io.py	reference	The tablet video path keeps the platform access policy. No phone grant is applied.	100644	exact	-
+patches/xnu/fuxi-watchdog-policy.patch	520b01889955a18d35f23e27ac76b2856cf73afc	tablet	package/BootWatchdogPolicy.c	reference	Use the existing tablet startup and service policy for this OS build.	100644	exact	-
+patches/xnu/fuxi-wifi-launchd-cache.patch	fd9c43c519e8159a31b5b9181607f1ff7449d999	tablet	patches/xnu/sheng-wifi-launchd-cache.patch	reference	The tablet owns Wi-Fi service staging through its sheng-specific cache patch.	100644	exact	-
+patches/xnu/fuxi-window-memory-excluded-ranges.patch	9c62e90d503f183e67b7613509344add97c3445a	same	patches/xnu/fuxi-window-memory-excluded-ranges.patch	selected	Use the original exclusion table logic with the tablet memory reservations.	100644	exact	-
+patches/xnu/series	886649438b95a13b9f205c39b2f5bc347faf3c87	tablet	patches/xnu/series	selected	J820AP uses the same device manifest path as fuxi. Its ordered list selects nine shared and 26 tablet patches.	100644	adapted	Keep sheng startup, power, display and separate storage. Exclude phone-only services. Preserve independent lists for the other tablet kernels.
+porting.toml	b0737a11f7903846cc215a006e2747f9d8e12be3	metadata	porting.toml	host	The tablet ownership and verification record documents sheng changes and remaining gaps.	100644	adapted	Keep device-specific findings and cover the newly tracked reference paths without counting phone observations as tablet tests.
+proprietary-files.txt	765e43bec50007e99962695ed5894844e93c8d2d	tablet	proprietary-files.txt	selected	The sheng extractor uses this board-specific file list and checksums.	100644	adapted	Keep sheng firmware fetch locations and optional entries to avoid loading phone calibration.
+scripts/build-appsync.py	ed0053133b98f8cec11545cf56615d0d08718b97	excluded	docs/fuxi-port.md	reference	The tablet uses the stock installation service and does not build the phone overlay.	100644	exact	-
+scripts/build-ath12k-wifi.py	8c40967f705ff94061193e9874377eea69ede2f8	tablet	scripts/build-ath12k-wifi.py	selected	The display builder invokes the shared radio compiler with sheng export and AWDL settings.	100644	adapted	Keep the tablet toolchain, private AWDL overlay and radio export list so the common module retains the sheng call surface.
+scripts/build-bluetooth-userspace.py	a62aada01ca995a30a68191cbdc186fd96e6cfa2	tablet	scripts/build-bluetooth-userspace.py	selected	The tablet runtime stages the selected controller and sheng firmware for its Data add-on.	100755	adapted	Keep tablet-specific Data staging, controller service setup and mount markers to match the sheng payload.
+scripts/build-debug-ssh.py	3da240cff3caea846bb93439cb15ba21850a4b4a	excluded	docs/fuxi-port.md	reference	The tablet release has no phone debug-server target or matching runtime service.	100644	exact	-
+scripts/build-fuxi-adreno740-accelerator.py	52ab8e4b38d04edb4a64b3f69c2e2a49ecb9caee	tablet	scripts/checks/check-tablet-gpu.py	reference	Use the core accelerator builder and tablet GPU checks for the sheng display ABI.	100644	exact	-
+scripts/build-fuxi-adreno740-kits.py	bc54ae1b26e99a5075ccb61042d022221dcb2fad	tablet	scripts/build-adreno740-kits.py	reference	Use sheng GPU votes, board tables and tablet kit paths.	100644	exact	-
+scripts/build-fuxi-camera.py	3292bb28471c6c1628bc80abef2d9911a2be489d	phone-only	board.toml	reference	The phone camera sensors and bring-up sequence do not describe sheng.	100755	exact	-
+scripts/build-fuxi-dtb.py	7dd16200dd109be41727012ed72ea70583df7b10	tablet	dts/sheng.dts	reference	Use the sheng DTS, SM8550 include and tablet memory handoff.	100755	exact	-
+scripts/build-fuxi-legacy-display-27.py	febe1665a7ad0307c09feadc0f02319819b31823	tablet	scripts/build-gop-legacy-display-27.py	reference	The tablet has its own display orientation, DPU, backlight and J820AP bindings.	100644	exact	-
+scripts/build-fuxi-runtime.py	c480bb728b81f9bc7a2c904761b36c49cbf7252e	partial	scripts/fuxi/metal.py	reference	Only the previously extracted Metal helpers are reused. Do not stage the full phone runtime.	100755	exact	-
+scripts/build-fuxi-touch-hid-27.py	a8c63cca7c48983e97165ddc8357c3268bf945ed	tablet	drivers/ShengNovatekTouch	reference	The tablet uses Novatek touch, lid, cover and keyboard integration rather than FTS.	100755	exact	-
+scripts/build-fuxi-usb-27.py	9f76fa99302e06c5f1ea0d200ce6badbb24ff3ab	tablet	scripts/build-gop-legacy-display-27.py	reference	The tablet controller is built by the display recipe against J820AP descriptors.	100755	exact	-
+scripts/build-fuxi-uvc.py	b0bc92be250f38c23a483bd3b373f36098dc8d99	tablet	scripts/builders/build-sheng-uvc.py	reference	Only the separate tablet UVC builder matches the sheng source and supported profiles.	100644	exact	-
+scripts/build-qca-bluetooth.py	b370e9dc643896053e326df8a4c1af7dd1b7b35c	tablet	scripts/builders/build-qca-bluetooth.py	reference	The sheng display builder calls the tablet implementation in scripts/builders explicitly.	100755	exact	-
+scripts/build-qcom-iris.py	9126ba343e3f034da53ca8156a03d57a4a13ddac	tablet	scripts/builders/build-qcom-iris.py	reference	Use the separate tablet Iris builder with sheng firmware and board votes.	100755	exact	-
+scripts/build-wifi-userspace.py	6552d5977f50b706c0b504e9ca77e4df98c9f97f	tablet	scripts/build-wifi-userspace.py	selected	The runtime uses the tablet board-file and Wi-Fi service staging contract.	100755	adapted	Keep the tablet board file, service staging and dual-profile add-on paths because phone calibration is incompatible.
+scripts/check-fuxi-pmgr-layout.py	ff969f1cce09b76605ce9f2b7864c71b798f5de3	tablet	board.toml	reference	The V57AP PMGR layout is not the J820AP memory and power map.	100644	exact	-
+scripts/data/ioaccelerator-base-abi-24A446-v57ap.json	87ea46f896a21a63fc44fa453333c467303d2bfa	phone-only	board.toml	reference	The application processor and graphics ABI are for the phone donor, even with the same OS build number.	100644	exact	-
+scripts/download-fuxi-firmware.py	c361675f07a2e88b84178abb9d089f54e3659c8e	tablet	scripts/download-sheng-firmware.py	reference	The phone download manifest targets different board firmware.	100755	exact	-
+scripts/extract-fuxi-firmware.py	56230812f90119dfa33b5e85553cf5d025a3cb63	tablet	scripts/extract-sheng-firmware.py	reference	The tablet has its own file list and checksum validation for sheng firmware.	100755	exact	-
+scripts/fetch-sheng-dts.py	55eccd27566a6a317a337023e0cf3646ca932b7b	same	scripts/fetch-sheng-dts.py	selected	The preflight step uses the same sheng device-tree fetcher on both boards.	100755	exact	-
+scripts/gen-usb-abi-v57ap.py	953b8c63fc45adea4169b131fb1e0b4cbc58cc74	phone-only	board.toml	reference	Use the sheng USB bindings for J820AP instead of generating V57AP layouts.	100755	exact	-
+scripts/hid-device-24A446-v57ap.json	ddd02aab6c54ad1687155d0631792d450724f244	phone-only	scripts/abi/hid-device-24A446.json	reference	Tablet HID uses a separate 24A446 device layout without the V57AP suffix.	100644	exact	-
+scripts/hid-event-service-24A446-v57ap.json	5536553464cfe39fbeba2b3321fc1775345cd073	phone-only	board.toml	reference	The sheng input service uses the tablet HID build and its own generated bindings.	100644	exact	-
+scripts/legacy-display-24A446-v57ap.json	0e67a2ce0abdad0cd2b321ee25b9cefe52f42b7e	phone-only	scripts/abi/legacy-display-24A446.json	reference	The panel and legacy display ABI must match the iPadOS donor.	100644	exact	-
+scripts/make-sparse-root-image.py	d1ebc5e0df1d19ab1a21cf566c9283501d3db3b5	tablet	scripts/pack-sheng-dual.py	reference	The phone image layout does not describe the separate darwin partition or the dual-boot selector.	100755	exact	-
+scripts/package.sh	8409bdbe68ab3cda69f358e9d1583d12c6e080a1	tablet	scripts/package.sh	alternate	This is the tablet packaging workflow entry for the inherited OS profiles. Use pack-sheng-dual.py for the dual menu.	100755	adapted	Keep tablet OS profiles, RAM-specific firmware and partition layout. The phone seed and packer are incompatible.
+scripts/policies/ios-27.0.1-24A446-v57ap/OS/manifest.header.bin	707eb269220f3312fd85d6a3affd2f1d8817fbdb	phone-only	board.toml	reference	Use the matching signed tablet header for OS. The phone header is bound to V57AP.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/OS/trusted-key.bin	07ce8a48051ad3b4f53f910836ca8f7983ab11c0	phone-only	board.toml	reference	The public V57AP OS verification fixture does not select the tablet trust input.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/OS/verification.json	4e9d9b0b9d3e06f161255bf1840421fcc2f7090e	phone-only	board.toml	reference	These OS verification results apply only to the phone donor.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/manifest.header.bin	d8d7c7ee9564b9a54627d4ec3995d881513f45c1	phone-only	board.toml	reference	Use the matching signed tablet header for SystemOS. The phone header is bound to V57AP.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/trusted-key.bin	07ce8a48051ad3b4f53f910836ca8f7983ab11c0	phone-only	board.toml	reference	The public V57AP SystemOS verification fixture does not select the tablet trust input.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/SystemOS/verification.json	8d3ff9ceb37f4e9d9bd1433d8b0d3e9542e71775	phone-only	board.toml	reference	These SystemOS verification results apply only to the phone donor.	100644	exact	-
+scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json	8d68edf2c3238e6e3e7e6fc8b80b76f4727a2311	phone-only	board.toml	reference	The expected V57AP prelink values are not valid for the J820AP target.	100644	exact	-
+scripts/pre-push-check.py	c713f28ee93280f74e5e115b484744925def8587	tablet	scripts/check-tablet-suite.py	reference	Use check-tablet-suite.py for sheng. The phone repository checks are not installed as a Git hook.	100755	exact	-
+scripts/prepare-fuxi-data-seed.py	184256f185cfeaff4c453a71671258a9d2d4c67d	tablet	scripts/pack-sheng-dual.py	reference	A phone Data seed carries a different target profile. Reuse only the matching tablet inputs.	100644	exact	-
+scripts/prepare-fuxi-gmu-votes.py	4cc9a051bc3ab1bead78bf9f4741c2ce50936377	tablet	scripts/prepare-sheng-gmu-votes.py	reference	Use the tablet clock and bandwidth tables for the sheng power profile.	100644	exact	-
+scripts/prepare-fuxi-gmu.py	9ae30020d688b6f7434b35d418ee0d82f87171a3	tablet	scripts/prepare-sheng-gmu.py	reference	Use the sheng GMU firmware selection and board-specific preparation.	100644	exact	-
+scripts/prepare-fuxi-gpu-smmu.py	4224fe434404085f66f07883b39b4655c8b5d21f	tablet	scripts/prepare-sheng-gpu-smmu.py	reference	The tablet memory aperture and GPU mappings are independent of the phone memory map.	100644	exact	-
+scripts/prepare-fuxi-root-policies.py	e7ec251e2b52fbe0832fdf7bc06d24a2ed7fac6b	tablet	scripts/pack-sheng-dual.py	reference	Select the J820AP root policy and matching system build. The phone policy is not an alternative.	100755	exact	-
+scripts/repack-fuxi-inplace-boot.py	b9b2cbfe36a1bfefeff8d4c1154ee32d18c62e49	tablet	scripts/pack-sheng-dual.py	reference	The sheng dual menu and B-slot packaging must preserve the independent Android boot path.	100644	exact	-
+scripts/software-aes-24A446-v57ap.json	1a39e8c939ad9e41e34c3360eecad18b409f1d2e	phone-only	board.toml	reference	The J820AP provider uses separate tablet ABI data.	100644	exact	-
+scripts/stage-bluetooth-firmware.py	e5d06a9c6a465e0a6a0496a192f8773241b6b93a	tablet	scripts/builders/stage-bluetooth-firmware.py	reference	The tablet runtime names the sheng staging helper under scripts/builders directly.	100755	exact	-
+scripts/stage-camera-firmware.py	db52ece3d533e5e430679b46d1cd2c907afd1dcf	phone-only	board.toml	reference	The phone camera firmware does not match tablet sensors.	100755	exact	-
+scripts/stage-cmcapture-v57.py	d312f9db5ae0d4e8e6e3ba853fe9c4514d565596	phone-only	board.toml	reference	The V57 camera stack lacks a matching tablet provider.	100755	exact	-
+scripts/stage-video-firmware.py	5bd3bf02c57cd08523651daa98d7942fe9a27532	tablet	scripts/stage-video-firmware.py	selected	The runtime stages sheng video firmware and checks its board digest.	100755	adapted	Use the sheng Iris manifest and digest. The phone firmware is not the input to this board.
+scripts/usb-uvc-24A446-v57ap.json	21bb8e6fe8449c6430a306292bc5a8c569817039	phone-only	board.toml	reference	The phone UVC binding does not match the sheng camera path.	100644	exact	-
+scripts/usb-xdci-24A446-v57ap.json	7ac16aca64dfc134a7cc480db5d711c47b39c869	phone-only	scripts/abi/usb-xdci-24A446.json	reference	The tablet controller uses the J820AP device-side binding.	100644	exact	-
+scripts/usb-xhci-24A446-v57ap.json	2e22b342bce9c061b999b55f88d5d847a67bb5d6	phone-only	scripts/abi/usb-xhci-24A446.json	reference	The tablet controller uses the J820AP host-side binding.	100644	exact	-
+tools/FuxiAssistant/FuxiAssistantApp.swift	46b7737b1f1b2afc4080e0875be7b0ea293c38d7	excluded	docs/fuxi-port.md	reference	The phone companion app is outside the tablet build and uses a phone-specific workflow.	100644	exact	-
+tools/FuxiAssistant/build.sh	c1ef6b4887962648418cac6029ed3f075ab1a56f	excluded	docs/fuxi-port.md	reference	No tablet workflow builds the separate FuxiAssistant app.	100755	exact	-
+tools/FuxiAssistant/generate_icon.swift	d6439ca1bb4a7b188151af3374989f6885bf9082	excluded	docs/fuxi-port.md	reference	The app icon generator is only an input to the unselected phone companion.	100644	exact	-
+tools/FuxiAssistant/usbmux_proxy.py	006c6cb59170e0e225f3cb4cbe913e101595402d	excluded	docs/fuxi-port.md	reference	The phone app transport helper is not started by the offline tablet suite.	100755	exact	-
+unixnu.lock	cb68ed8077c20e1dd859d8419feb83729bae7cb8	metadata	unixnu.lock	selected	Resolve pinned tablet source inputs using the generated lock.	100644	adapted	Keep the sheng fetch result to avoid changing the kernel and tool inputs. unixnu fetch rewrites this file, so the explanation lives here.

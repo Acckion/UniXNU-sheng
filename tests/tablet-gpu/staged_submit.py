@@ -9,15 +9,15 @@ import sys
 import tempfile
 
 device = Path(__file__).resolve().parents[2]
-board = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
+board = runpy.run_path(str(device / "scripts/sheng/sheng_tablet_drivers.py"))
 tree = Path(sys.argv[1]).resolve(strict=True)
 kit = tree / "drivers/Adreno740"
 with tempfile.TemporaryDirectory(prefix="sheng-submit-") as tmp:
     root = Path(tmp)
     (root / "kits").symlink_to(tree / "kits", target_is_directory=True)
-    (root / "scripts").mkdir()
-    checker = root / "scripts/check-native-adreno-scheduling.py"
-    shutil.copyfile(device / "scripts" / checker.name, checker)
+    checker = root / "scripts/checks/check-native-adreno-scheduling.py"
+    checker.parent.mkdir(parents=True)
+    shutil.copyfile(device / checker.relative_to(root), checker)
     private = root / "drivers/Adreno740"
     private.mkdir(parents=True)
     for item in kit.iterdir():

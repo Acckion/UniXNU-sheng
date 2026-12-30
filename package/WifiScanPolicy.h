@@ -75,3 +75,6 @@ static inline bool sheng_wifi_scan_on_air(const struct sheng_wifi_air *air, enum
     return false;
 }
 #endif
+
+// sheng vs fuxi: Use 15 s settling and 20 s rescan windows for the legacy tablet policy. The shared
+// state machine resolves its own local header.

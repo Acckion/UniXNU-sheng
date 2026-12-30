@@ -298,7 +298,7 @@ run([str(backlight_class_cpp) if str(arg)==str(source) else str(backlight_class_
 run([str(battery_cpp) if str(arg)==str(source) else str(battery_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
 run([str(battery_class_cpp) if str(arg)==str(source) else str(battery_class_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
 run([str(audio_class_cpp) if str(arg)==str(source) else str(audio_class_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
-print(run(['python3',ROOT/'scripts/gen-touch-firmware.py'],text=True),end='')
+print(run(['python3',ROOT/'scripts/generators/gen-touch-firmware.py'],text=True),end='')
 touch_c=[ROOT/'drivers/QcomGeniSpi/GeniSpi.c',ROOT/'drivers/ShengNovatekTouch/NvtProtocol.c',
          ROOT/'drivers/ShengNovatekTouch/NvtTouchCore.c',ROOT/'build/native-touch/NvtFirmware.c']
 touch_objs=[]

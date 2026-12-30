@@ -24,9 +24,9 @@ path reviewed against [the Xiaomi 13 changes](https://github.com/Kerfand/NativeM
 need separate validation for resource barriers and overlapping framebuffer
 fetch. R24 retains the measured control's ordering.
 
-[The board patch](../patches/tablet-gpu/sheng-state.patch) runs after the
-[viewport patch](r23-viewport.md). The exporter checks both the patch digest
-and the five resulting source file digests. Its implementation follows these rules.
+The [compositor patch](../patches/tablet-gpu/runtime/a740-compositor.patch)
+includes the [viewport work](r23-viewport.md) and state replay. The exporter
+checks the patch digest and the full expanded source tree. Replay follows these rules.
 
 - Enable reuse only after compositor identification and only for A740 SYSMEM
   passes with one valid color target, a single sample, no extra layers and no
@@ -85,8 +85,8 @@ The driver still emits the same GPU work.
    windows in one process. Example offline commands follow.
 
 ```sh
-python3 -B scripts/sheng_state_windows.py "$R24_COUNTERS" "$FIRST_N" "$LAST_N"
-python3 -B scripts/sheng_state_windows.py "$CONTROL_COUNTERS" 1024 1536 --baseline
+python3 -B scripts/sheng/sheng_state_windows.py "$R24_COUNTERS" "$FIRST_N" "$LAST_N"
+python3 -B scripts/sheng/sheng_state_windows.py "$CONTROL_COUNTERS" 1024 1536 --baseline
 ```
 
 The reader joins size, render target, state, encoding and general pass

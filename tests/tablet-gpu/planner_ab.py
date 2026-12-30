@@ -15,7 +15,7 @@ RUST = "rust/metal-plan/src/"
 FILE = RUST + "batch_builder.rs"
 TABLET = "9cadae2e53fa887fc9c467f6562dac84e0dc77a555210895e56d89a7b470cd28"
 DEVICE = Path(__file__).resolve().parents[2]
-PATCH = DEVICE / "patches/tablet-gpu/fuxi-first-slot.patch"
+PATCH = DEVICE / "patches/tablet-gpu/runtime/fuxi-first-slot.patch"
 
 
 def loop(name, path):

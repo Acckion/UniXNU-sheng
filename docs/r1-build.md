@@ -2,6 +2,8 @@
 
 The branch is for an existing Wi-Fi Xiaomi Pad 6S Pro 12.4 with 16 GiB RAM, 1 TB UFS, a matching HyperOS 4.0.4.0.XNXCNXM boot image and a separate 256 GiB darwin partition. The reference uses logical blocks 190636800 through 257745663 at 4096 bytes each. The legacy configuration key `userdata` supplies sizing to the core. Android userdata is **never** the iPadOS root or a destination for this branch. Stop if the device or layout differs. This is not a first-install procedure.
 
+See [project layout and host checks](project-layout.md) for the current script locations and the six graphics profiles. For the R26E graphics selection, export `SHENG_GRAPHICS_PROFILE=transitions` before running the kernel, runtime and packaging steps. Keep version-specific commands below with their matching source revisions.
+
 ## Inputs
 
 Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, arm64 cross tools, Python 3.12 or newer, Pillow, lz4, Git, mtools, dtc, CMake, Ninja, a compatible Rust toolchain and the [UniXNU prerequisites](https://unixnu.com/building). Set the following to absolute paths. Keep the output, build caches, local system volumes and all owner-specific files outside the Git checkout. Use a fresh output directory for every run. No step here flashes a device.
@@ -10,7 +12,7 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | --- | --- |
 | D | This device checkout with its submodules at the committed gitlinks |
 | U | [UniXNU e839161](https://github.com/UniXNU/UniXNU/tree/e839161d2405ef2fcb4bea26ba72e6203aabc1bf) with the selected SoC, drivers, kits, board firmware inputs and build caches |
-| F | [Kerfand fuxi 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c), used only for comparisons |
+| F | [Kerfand fuxi 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69), with its pinned driver objects available for offline comparison |
 | M | Independent [NativeMetal 19d7e705](https://github.com/UniXNU/NativeMetal/tree/19d7e705ad716b3659908a7bc2eb7536de0b65e0) checkout |
 | UEFI, EDK2, FD | [R18A firmware inputs](r3-handoff.md#firmware-inputs-and-checks), including the matching panic font, approved 3 MiB sheng FD and the 32 MiB placement rule for 16 KiB XNU. |
 | KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |
@@ -30,7 +32,7 @@ Read [the source index](fuxi-port.md) for the boundaries of this migration. Buil
 For an existing dual installation, give the kernel build the same preserved
 Data seed as the runtime and EFI package. The seed is private. Keep the
 generated configuration, header and system images outside Git. The
-[Data check](../scripts/sheng_data_volume.py) rejects a default-volume
+[Data check](../scripts/sheng/sheng_data_volume.py) rejects a default-volume
 kernel even when the EFI seed digest matches. See the [R4 record](r3-handoff.md#r4-data-binding).
 
 For the macOS host regressions, leave the system `/usr/bin/clang` and `/usr/bin/clang++` wrappers first in the compiler search path so they supply the macOS SDK. The device compiler still uses the selected iOS SDK. On this build, Homebrew Clang 23 diagnosed unused counters in three host fixtures with warnings treated as errors. Direct Xcode toolchain binaries without an SDK path missed system headers. The system wrappers passed without suppressing warnings.
@@ -95,7 +97,7 @@ The [NativeIOA2Audio driver](https://github.com/UniXNU/NativeIOA2Audio/tree/7811
 carries different bindings for 24A446 and V57AP. Neither layout matches
 the J820AP kernelcache. The [fuxi build](https://github.com/Kerfand/UniXNU-fuxi/blob/5449614/scripts/build-fuxi-touch-hid-27.py)
 selects its own V57AP bindings. The sheng build uses the same upstream
-driver and BSD-2-Clause-Patent thunk macro with a [J820AP table](../scripts/sheng_ioa2.py).
+driver and BSD-2-Clause-Patent thunk macro with a [J820AP table](../scripts/sheng/sheng_ioa2.py).
 Keep the decompressed kernelcache available during assembly. The prelink
 also checks it independently, including when the cache variable is absent.
 
@@ -379,7 +381,7 @@ floor, temperature policy, panel-off and low-power gates apply. A short
 interaction may consume a little more energy. Constant touch and saturated
 rendering can already request the highest permitted level.
 
-Run `python3 scripts/check-tablet-gpu.py`. With a 16 ms sample period,
+Run `python3 scripts/checks/check-tablet-gpu.py`. With a 16 ms sample period,
 4% synthetic GPU busy time and no new input, the first lower vote moves
 from 112 to 208 ms. A 128 ms gap between reports no longer drops a level
 in this trace. The test also checks pending input under thermal pressure,
@@ -453,7 +455,7 @@ AirDrop even though the tablet registered awdl0 and ran the sharing services.
 
 Only the iPadOS 27.0.1 build receives these 21 typed properties from the
 matching DeviceTree.j820ap on the local 24A446 restore image. The
-[profile verifier](../scripts/sheng_ipad_features.py) checks every value
+[profile verifier](../scripts/sheng/sheng_ipad_features.py) checks every value
 and the compact image is checked again. A zero-length marker occupies zero
 bytes, including no terminator.
 

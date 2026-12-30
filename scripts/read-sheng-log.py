@@ -75,13 +75,13 @@ def unpack_export(blob, run, name='export'):
     print(f'{out}: {count} files, {sum(f["size"] for f in files)} bytes from {root}')
     if (out / 'files/gpu.trace.bin').exists():
         import subprocess
-        subprocess.run([sys.executable, str(Path(__file__).with_name('decode-gpu-trace.py')),
+        subprocess.run([sys.executable, str((Path(__file__).resolve().parent / 'diagnostics/decode-gpu-trace.py')),
                         str(out / 'files'), '--out', str(out / 'gpu')], check=True)
 
 
     if (out/'files/kernel.latency.bin').exists():
         import subprocess
-        command=[sys.executable,str(Path(__file__).with_name('decode-sheng-latency.py')),
+        command=[sys.executable,str((Path(__file__).resolve().parent / 'diagnostics/decode-sheng-latency.py')),
                  str(out/'files/kernel.latency.bin'),'--out',str(out/'latency.jsonl')]
         for rel in ('private/var/tmp/NativeAdrenoMetal.trace/frames.trace',
                     'private/var/mobile/Library/Caches/com.apple.backboardd/m2v/frames.trace',

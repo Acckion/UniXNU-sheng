@@ -21,7 +21,7 @@ The tablet guard checks the store identity, limits, ordering and all segments be
 Use a resolved R1 tree with the original clean driver checkouts and Git, Python 3.12+ and a C++17 compiler with sanitizers. In the device repository run
 
 ```sh
-python3 -B scripts/check-tablet-ufs-queue.py --tree "$T" --tsan
+python3 -B scripts/checks/check-tablet-ufs-queue.py --tree "$T" --tsan
 ```
 
 - Six executables ran with AddressSanitizer and UndefinedBehaviorSanitizer. The concurrency test ran a second time with ThreadSanitizer. The register model covers eight simultaneous one-page commands, slot pressure, FUA, cached writes, retry, release, invalid batches and the two independent windows. Its DMA model has no zero-copy path.

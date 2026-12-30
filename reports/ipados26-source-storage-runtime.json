@@ -7,7 +7,7 @@
   "implementation": [
     "package/SourceStorage.cpp",
     "package/SourceRootPolicies.cpp",
-    "patches/xnu-12377/source-storage-runtime.patch",
+    "patches/xnu/sheng-source-storage-runtime.patch",
     "../UniXNU/scripts/build-sheng-source-storage.py",
     "../UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c"
   ],

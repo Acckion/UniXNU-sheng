@@ -34,12 +34,12 @@ existing wake policy and the station's teardown and rejoin handling.
 Run these checks from the device repository.
 
 ```sh
-python3 -B scripts/check-tablet-network.py
-python3 -B scripts/check-wifi-link-host.py
-python3 -B scripts/check-wifi-scan-host.py
-python3 -B scripts/check-wifi-scan-result-host.py
-python3 -B scripts/check-wifi-scan-policy-host.py
-python3 -B scripts/check-sheng-sleep-host.py
+python3 -B scripts/checks/check-tablet-network.py
+python3 -B scripts/host/check-wifi-link-host.py
+python3 -B scripts/host/check-wifi-scan-host.py
+python3 -B scripts/host/check-wifi-scan-result-host.py
+python3 -B scripts/host/check-wifi-scan-policy-host.py
+python3 -B scripts/host/check-sheng-sleep-host.py
 ```
 
 The tablet runner exercises the production MTU branch under address and
@@ -83,4 +83,4 @@ Disconnected samples do not read the radio frame counters. To narrow the
 failure, distinguish requests at each entry point and their first returned
 status while keeping the existing access checks and receiver policy.
 
-Run `scripts/check-wcn-power.py`, `scripts/check-tablet-network.py`, `scripts/check-wifi-association.py`, `scripts/check-wifi-awdl-host.py` and `scripts/check-tablet-awdl.py` with Python. [verify-awdl-transport.py](../scripts/verify-awdl-transport.py) checks the generated AArch64 symbols and effective payload setting. Keep the original station, radio firmware and Bluetooth clocks together.
+Run `scripts/checks/check-wcn-power.py`, `scripts/checks/check-tablet-network.py`, `scripts/checks/check-wifi-association.py`, `scripts/host/check-wifi-awdl-host.py` and `scripts/checks/check-tablet-awdl.py` with Python. [verify-awdl-transport.py](../scripts/lab/verify-awdl-transport.py) checks the generated AArch64 symbols and effective payload setting. Keep the original station, radio firmware and Bluetooth clocks together.
