@@ -28,6 +28,39 @@ class Preflight(unittest.TestCase):
         with self.assertRaises(ValueError):
             CHECK["check_patches"]([a, b], receipt)
 
+    def test_renames_need_the_full_reviewed_series(self):
+        file = self.root / "new.patch"
+        file.write_bytes(b"same contents")
+        sha = CHECK["digest"](file)
+        before = [{"path": "old.patch", "sha256": sha}]
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            CHECK["check_patches"]([file], before)
+
+        check = CHECK["check_patches"]
+        source = CHECK["series_digest"]([("old.patch", sha)])
+        target = CHECK["series_digest"]([("new.patch", sha)])
+        namespace = check.__globals__
+        original = namespace["REVIEWED_NAMES"]
+        try:
+            namespace["REVIEWED_NAMES"] = (source, target)
+            self.assertEqual(check([file], before), target)
+            for wrong in ("other.patch", "Old.patch"):
+                with self.assertRaisesRegex(ValueError, "unreviewed"):
+                    check([file], [dict(before[0], path=wrong)])
+            other = self.root / "alias.patch"
+            other.write_bytes(file.read_bytes())
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                check([other], before)
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                check([file, other], before * 2)
+            file.write_bytes(b"edited content")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                check([file], before)
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                check([file], [dict(before[0], sha256=CHECK["digest"](file))])
+        finally:
+            namespace["REVIEWED_NAMES"] = original
+
     def test_wrong_kernel_version(self):
         profile = {"os": {"xnu_revision": "original"}}
         self.assertEqual(CHECK["check_revision"](profile, {"commit": "original"}), "original")

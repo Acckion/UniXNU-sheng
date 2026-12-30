@@ -59,7 +59,7 @@ def stage(tree, work):
     ufs = source(tree, board, "ShengUfs")
     ram = source(tree, board, "RamBlock")
     for name in ("board.toml", "package/ShengDualLayout.h", "package/SourceStorage.cpp",
-                 "package/BootTime.h", "patches/ipados27-dual/ufs.patch"):
+                 "package/BootTime.h", "patches/tablet-ufs/dual-root.patch"):
         (board / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(BOARD / name, board / name)
     root = work / "trial"

@@ -7,6 +7,7 @@
 - [目录与开发入口](docs/project-layout.md)列出各模块、补丁顺序和离线检查。运行 `python3 -B scripts/check-tablet-suite.py --list` 可以查看测试列表。
 - [图形配置](patches/tablet-gpu/series.toml)按功能分六级。R26E 全部图形功能选择 `SHENG_GRAPHICS_PROFILE=transitions`，已有连续版本开关仍可用。
 - [小米 13 对齐规则](docs/fuxi-port.md)以 `58bfdad` 为基准。[290 个同名路径](docs/fuxi-files.tsv)和[驱动内部 1,194 个文件](docs/fuxi-driver-files.tsv)分别标明用途与差异。
+- 板级内核补丁统一放在 [patches/xnu](patches/README.md)。iPadOS 27 使用与小米 13 同名的 [series](patches/xnu/series)，按平板原顺序加载 9 个共用补丁和 26 个平板补丁。其他系统在同一目录中保留各自的清单。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
 - [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。

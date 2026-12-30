@@ -16,17 +16,34 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+# The existing 24A446 receipt predates the unified XNU directory. Only this
+# full, ordered pair of (basename, SHA-256) inventories permits a rename.
+# New builds with matching names need no historical mapping.
+REVIEWED_NAMES = (
+    "c77f49090717b637c405664f3ff2a12536246ec6dce965190fd2990058caa510",
+    "b6c103761a72d529d1abd2acd47d8728fab552b9156680d03cbdf3f7b072cc8d",
+)
+
+
+def series_digest(entries):
+    return sha256(json.dumps(entries, separators=(",", ":")).encode()).hexdigest()
+
+
 def check_patches(paths, saved):
-    """The prebuilt kernel can have a different root, never a different series."""
+    """Match every patch by position and content, including pre-move receipts."""
     if not paths or len(paths) != len(saved):
         raise ValueError(f"kernel input counts differ: status={len(paths)} receipt={len(saved)}")
-    ordered = []
+    original, ordered = [], []
     for number, (path, item) in enumerate(zip(paths, saved, strict=True), 1):
-        name, checksum = path.name, digest(path)
-        if name != Path(item["path"]).name or checksum != item["sha256"]:
-            raise ValueError(f"kernel patch #{number} changed: {name}; regenerate kernel inputs")
-        ordered.append((name, checksum))
-    return sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+        checksum = digest(path)
+        if checksum != item["sha256"]:
+            raise ValueError(f"kernel patch #{number} changed: {path.name}, regenerate kernel inputs")
+        original.append((Path(item["path"]).name, checksum))
+        ordered.append((path.name, checksum))
+    current = series_digest(ordered)
+    if original != ordered and (series_digest(original), current) != REVIEWED_NAMES:
+        raise ValueError("unreviewed kernel patch rename, regenerate kernel inputs")
+    return current
 
 
 def inputs(root):

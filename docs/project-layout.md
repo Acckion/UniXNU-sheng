@@ -22,7 +22,7 @@ Keep commands invoked directly by the board profile, UniXNU or a release recipe 
 
 ## Patch ordering
 
-* [The dual series](../patches/ipados27-dual/series) selects 24 existing [XNU 12377 patches](../patches/xnu-12377/) and 11 local entries. Their positions matter. The [UFS builder](../scripts/build-sheng-dual-ufs.py) consumes `ufs.patch` separately. The framework and SoC supply more entries in `unixnu status`.
+* [The iPadOS 27 device list](../patches/xnu/series) selects 9 original fuxi files and 26 tablet changes. Use [one XNU directory](../patches/README.md) for every board profile. Only the external SoC feed keeps its versioned path. The [UFS builder](../scripts/build-sheng-dual-ufs.py) consumes [dual-root.patch](../patches/tablet-ufs/dual-root.patch) separately.
 * [Driver patches](../patches/tablet-gpu/driver/) affect the GPU kit. [Runtime patches](../patches/tablet-gpu/runtime/) change the pinned NativeMetal sources. [The comparison patch](../patches/tablet-gpu/comparison/) belongs to a separate experiment.
 * [series.toml](../patches/tablet-gpu/series.toml) orders patches and header copies together. The existing [MSL transform](../scripts/tablet-graphics/metal_cache.py) and headers keep their source locations. Validate each input digest and the complete expanded tree after each step. [equivalence.toml](../patches/tablet-gpu/equivalence.toml) binds the reviewed old and current ordered receipts to the corresponding output digest. Rerun the expansion test before recording a new equivalence. A deliberately different output needs its own review.
 

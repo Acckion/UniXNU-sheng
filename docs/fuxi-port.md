@@ -6,16 +6,16 @@ The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a l
 
 ## How to compare files
 
-The reviewed snapshot is [Kerfand/UniXNU-fuxi at 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69). The [path register](fuxi-files.tsv) has all 290 Git entries at the same relative path, spelling, case and mode. Of these, 206 have the same Git object, 81 retain tablet-specific contents and 3 use a different pin. Additional sheng paths are allowed.
+The reviewed snapshot is [Kerfand/UniXNU-fuxi at 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69). The [path register](fuxi-files.tsv) has all 290 Git entries at the same relative path, spelling, case and mode. Of these, 205 have the same Git object, 82 retain tablet-specific contents and 3 use a different pin. Additional sheng paths are allowed.
 
 | Directory | What to check |
 | --- | --- |
 | [drivers](../drivers/README.md) | 21 gitlinks. The [nested register](fuxi-driver-files.tsv) covers 1,194 files, including 38 with different blobs in the tablet kits. |
-| [patches](../patches/README.md) | 31 unchanged patches and one list. A tablet copy of a change may already be active under another name. |
+| [patches](../patches/README.md) | 31 unchanged patches and one adapted device list. iPadOS 27 directly uses nine of the shared XNU files. |
 | [scripts](../scripts/README.md) | 49 paths. Follow the tablet caller when the same basename appears in two locations. |
 | [package](../package/) | 141 shared paths. The tablet keeps 62 hardware and OS adaptations, with notes after the source to preserve existing line numbers. |
 
-**Read the columns independently.** `usage` describes the same path on sheng. `selected` means a declared input or recipe dependency, `partial` means a subset of the component, `alternate` means another profile or workflow, `host` covers host tools, tests and documentation, and `reference` means the phone file is outside the tablet path. `resolution` and `local_reference` describe how the corresponding feature is handled. `comparison` and `change_note` explain structural differences. For example, the reference [AMP patch](../patches/xnu/fuxi-amp-edge.patch) has an identical, active [tablet counterpart](../patches/xnu-12377/zzyf-sheng-amp.patch).
+**Read the columns independently.** `usage` describes the same path on sheng. `selected` means a declared input or recipe dependency, `partial` means a subset of the component, `alternate` means another profile or workflow, `host` covers host tools, tests and documentation, and `reference` means the phone file is outside the tablet path. `resolution` and `local_reference` describe how the corresponding feature is handled. `comparison` and `change_note` explain structural differences. For example, the [AMP scheduler patch](../patches/xnu/fuxi-amp-edge.patch) is shared by three targets. The [older iPadOS 17 version](../patches/xnu/sheng-ipados17-amp-edge.patch) differs and has a separate name.
 
 The nested register distinguishes compiler input (`source`), dependency receipt (`dependency`), object basename (`object`), tracked build input (`tracked`), declared source (`declared`), potentially conditional header (`include`) and recipe helper (`builder`). Saved build evidence comes from the earlier `7f6bdc6` tablet tree. Other files are host or support tools, metadata, reference material or alternate paths. `kit` identifies a NativeMetal kit path supplied separately for the dual runtime. `sheng_object` and `runtime_object` name the two pre-overlay source objects. No source row certifies a final link or a device test.
 
@@ -70,7 +70,7 @@ The former comparison used 291 entries from `6f0cb0d`. The present target has 29
 
 ## Kernel, clocks and memory
 
-The [ordered series](../patches/ipados27-dual/series) contains identical AMP, Edge matrix, CCIDX, Prime, overhead removal and memory exclusion changes. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
+The [ordered series](../patches/xnu/series) selects the original fuxi CPU idle, AMP, pager release, Edge matrix, Prime, PSCI idle, CCIDX, overhead removal and memory exclusion diffs in the existing tablet order. See [kernel manifests](../patches/README.md) for other profiles. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
 
 AS1 through R17 used a 4.75 GiB window. [R18A](r18-monitoring.md) adopts the [fuxi handoff fields](https://github.com/Kerfand/UniXNU-fuxi/blob/911327155c262359f58d28c087629714cbea505e/board.toml#L272-L279) with the sheng 16 GiB firmware map and a fixed 10 GiB XNU window. Both tables hold 64 entries. XNU can exclude holes. Neither XNU nor the GPU probe claims the outside entries on this build. Keep the audio, display and FastRPC DMA owners intact.
 

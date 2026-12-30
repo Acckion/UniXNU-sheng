@@ -1,29 +1,40 @@
-# Board patch paths, one per line in application order.
-fuxi-platform-sleep.patch
-fuxi-psci-idle.patch
-fuxi-source-storage.patch
-fuxi-ios27-bringup.patch
-fuxi-dyld-pager-source-release.patch
-fuxi-watchdog-policy.patch
-fuxi-adreno-sandbox.patch
+# sheng vs fuxi: keep the device:patches/xnu/series entry, but apply the tablet's 35 patches in the tested order.
+# The nine fuxi-* entries are byte-identical to previously selected tablet copies.
+# Use sheng-* for J820AP startup, independent darwin storage, power, display and diagnostics.
+# Omit V57AP-only providers and alternate account and installation overlays.
+# The UFS driver overlay is applied separately by build-sheng-dual-ufs.py.
 fuxi-cpu-idle.patch
-fuxi-staged-apps-union.patch
 fuxi-amp-edge.patch
+sheng-source-storage-runtime.patch
+sheng-ipados27-bringup.patch
+fuxi-dyld-pager-source-release.patch
+sheng-latency-trace.patch
+sheng-exit-latency.patch
+sheng-unnest-trace.patch
+sheng-wifi-launchd-cache.patch
+sheng-bluetooth-runtime.patch
+sheng-main-thread-profile.patch
+sheng-cache-input-diagnostic.patch
+sheng-bluetooth-exit-diagnostic.patch
+sheng-sigp-reinit-assert.patch
 fuxi-edge-matrix.patch
 fuxi-edge-prime-cpu.patch
+sheng-bsd-checkpoints.patch
+sheng-bootstrap-checkpoints.patch
+sheng-headless-startup-checkpoints.patch
+sheng-startup-failure-log.patch
+sheng-process-exit-log.patch
+sheng-platform-sleep.patch
+fuxi-psci-idle.patch
 fuxi-cpu-sched-ccidx.patch
-fuxi-jetsam-floor.patch
-fuxi-dataprotect-create.patch
-fuxi-wifi-launchd-cache.patch
-fuxi-vt-kobj-grant.patch
-fuxi-bluetooth-runtime.patch
-fuxi-appsync-user-trust.patch
-fuxi-appsync-runtime.patch
-fuxi-apple-auth-store-mount.patch
-fuxi-apple-auth-store-inject.patch
-fuxi-vmm-present-proc-filter.patch
-fuxi-virtual-timebase-24m.patch
-fuxi-window-memory-excluded-ranges.patch
-fuxi-jetpack-cache-sandbox.patch
-fuxi-cmcapture-v57-overlay.patch
+sheng-tmp-dyld-initial-page-workaround.patch
 fuxi-perf-strip-dev-overhead.patch
+sheng-ipados27-wallpaper-834.patch
+sheng-jetsam-floor.patch
+fuxi-window-memory-excluded-ranges.patch
+sheng-kernel-timebase.patch
+sheng-display-only.patch
+sheng-job-visibility.patch
+sheng-tablet-sleep.patch
+sheng-unsupported-proposal.patch
+sheng-perf-interrupts.patch

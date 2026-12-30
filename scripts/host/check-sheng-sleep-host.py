@@ -21,7 +21,7 @@ print(result.stdout.strip())
 sleep_src = (PACKAGE / 'ShengSleep.cpp').read_text()
 # In XNU, options=0 asks if sleep is enabled before the panel goes dark.
 # The last gated transition (options=1) must still check all wake sources.
-tablet_patch = (ROOT / 'patches/ipados27-dual/sheng-tablet-sleep.patch').read_text()
+tablet_patch = (ROOT / 'patches/xnu/sheng-tablet-sleep.patch').read_text()
 if tablet_patch.count('if (ready == NULL || (options != 0 && !ready()))') != 1:
     raise SystemExit('FAIL: sheng sleep admission or final cable and key guard changed')
 
@@ -33,13 +33,13 @@ if sleep_src.index('sheng_dp_sleep_quiesce()') > sleep_src.index('sheng_display_
     raise SystemExit('FAIL: ShengSleep.cpp must call sheng_dp_sleep_quiesce() BEFORE sheng_display_standby_sleep_quiesce_gen()')
 if sleep_src.index('sheng_dp_sleep_quiesce()') > sleep_src.index('sheng_display_standby_sleep_quiesce()'):
     raise SystemExit('FAIL: ShengSleep.cpp legacy weak fallback must appear after sleepWake()')
-psci_patch = (ROOT / 'patches/xnu-12377/sheng-psci-idle.patch').read_text()
+psci_patch = (ROOT / 'patches/xnu/fuxi-psci-idle.patch').read_text()
 for marker in ('+\t\t\tsheng_clean_poc(cpu_data_ptr, sizeof(cpu_data_t));',
                '+\t\t\tsheng_clean_poc(CpuDataEntries, sizeof(CpuDataEntries));',
                '+\t\t\tsheng_clean_poc(&cpu_ttep, sizeof(cpu_ttep));',
                '+\t\t\tsheng_clean_poc(&wake_abstime, sizeof(wake_abstime));'):
     if marker not in psci_patch:
-        raise SystemExit(f'FAIL: sheng-psci-idle.patch missing sleep-hook PoC clean: {marker!r}')
+        raise SystemExit(f'FAIL: fuxi-psci-idle.patch missing sleep-hook PoC clean: {marker!r}')
 
 MOCK_HEADERS = {
     'IOKit/IOLib.h': r'''

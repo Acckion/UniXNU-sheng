@@ -44,7 +44,9 @@
   "build-fileset-release-reference.py --tree . --lto",
 ]
 "config_fragments" = ["arch:configs/common.config", "os:configs/ipados.config"]
-"patch_series" = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu-12377/series"]
+# sheng vs fuxi: keep the SoC feed on its kernel-specific list. The tablet uses one
+# device patch directory, with a shared legacy order for iPadOS 26 and macOS 27.3.
+"patch_series" = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/sheng-ipados26-macos27.series"]
 
 ["kernel"."embedded_components"]
 # Compiled against the 24A446/26C5035r ABI inside build-gop-legacy-display-27.py.
@@ -237,8 +239,7 @@ ramdisk_max_bytes = 199229440
 ["os_overrides"."ipados-17.7.11-21H461"."components"]
 "include" = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "ShengUfs", "VirtioMmioBlock", "RamBlock", "Adreno740", "AdrenoMetal", "GopFramebuffer", "ShengHidInput", "ShengNovatekTouch", "QcomGeniSpi", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "ShengPreflight", "AirNir", "Ath12kWifi"]
 
-# sheng: name this older tablet series explicitly. The upstream xnu/series now holds
-# the phone's iOS 27 reference and must never supply iPadOS 17 kernel patches.
+# sheng: earlier XNU interfaces need separate iPadOS 17 audio, idle and AMP changes.
 ["os_overrides"."ipados-17.7.11-21H461"."kernel"]
 "archives" = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "component:SoftwareAES", "build-software-aes-bindings.py", "component:ShengUfs", "component:VirtioMmioBlock", "component:RamBlock", "build-virtio-mmio-bindings.py --component RamBlock --directory build/ram-block", "build-virtio-mmio-bindings.py --component VirtioMmioBlock", "build-mockfs-fixture.py", "build-sheng-platform-power.py", "build-boot-progress.py", "build-libpthread-kernel.py", "component:Adreno740", "build-adreno740-kits.py", "build-adreno740-accelerator.py", "component:ShengHidInput", "component:AppleKeyStoreState", "build-gop-legacy-display.py"]
 "config_fragments" = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
@@ -365,7 +366,8 @@ appsync = false
 apple_auth_compat = false
 
 ["os_overrides"."ipados-27.0.1-24A446"."kernel"]
-patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/ipados27-dual/series"]
+# sheng vs fuxi: use the same device series entry for the J820AP dual target.
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
 
 ["os_overrides"."ipados-27.0.1-24A446"."kernel"."embedded_components"]
 ShengUfs = "build-sheng-dual-ufs.py"

@@ -1,7 +1,7 @@
 # macOS sleep and wake
 
 The sheng integration uses the ArmCpu platform-sleep interface and
-`patches/xnu-12377/sheng-platform-sleep.patch`. Select `platform-sleep=1` to
+`patches/xnu/sheng-platform-sleep.patch`. Select `platform-sleep=1` to
 register the board wake sources. ArmCpu reads `platform-sleep-wake-after=N`,
 which adds a timer wake after N seconds.
 

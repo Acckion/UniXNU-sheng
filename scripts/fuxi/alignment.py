@@ -203,6 +203,70 @@ def check_drivers(root, top, children, fuxi=None, metal=None):
             compare_files(runtime, tracked(metal, RUNTIME), 'NativeMetal runtime')
 
 
+# One board directory, three manifest orders. External SoC patches have
+# their own namespace and may still use a kernel-version-specific directory.
+XNU = 'patches/xnu/'
+DUAL = XNU + 'series'
+LEGACY = XNU + 'sheng-ipados26-macos27.series'
+IPADOS17 = XNU + 'sheng-ipados17.series'
+SHARED = frozenset((
+    'amp-edge', 'cpu-idle', 'cpu-sched-ccidx', 'dyld-pager-source-release',
+    'edge-matrix', 'edge-prime-cpu', 'perf-strip-dev-overhead', 'psci-idle',
+    'window-memory-excluded-ranges',
+))
+LEGACY_SHARED = SHARED.difference({
+    'edge-prime-cpu', 'perf-strip-dev-overhead', 'window-memory-excluded-ranges',
+}) | {'appsync-user-trust'}
+
+
+def series_paths(root, name):
+    """Only accept unique, direct children of patches/xnu in a board list."""
+    manifest = root / name
+    require(manifest.is_file() and not manifest.is_symlink(), 'missing board list: ' + name)
+    files = []
+    for line in manifest.read_text().splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith('#'):
+            continue
+        require(re.fullmatch(r'(?:fuxi|sheng)-[a-z0-9-]+\.patch', entry),
+                'invalid XNU filename: ' + entry)
+        path = manifest.parent / entry
+        require(path.is_file() and not path.is_symlink(), 'missing XNU patch: ' + entry)
+        files.append(path)
+    require(files and len(files) == len(set(files)), 'empty or duplicate board series: ' + name)
+    return files
+
+
+def check_kernel_layout(root, rows):
+    base = root / XNU
+    require(not base.is_symlink() and set(base.parent.glob('xnu*')) == {base},
+            'keep one device patches/xnu directory')
+    referenced = set()
+    for manifest, shared in ((DUAL, SHARED), (LEGACY, LEGACY_SHARED), (IPADOS17, set())):
+        patches = series_paths(root, manifest)
+        selected = {p.stem[5:] for p in patches if p.name.startswith('fuxi-')}
+        require(selected == shared, 'unexpected shared patches in ' + manifest)
+        referenced.update(patches)
+    for key, row in rows.items():
+        if not key.startswith('patches/'):
+            continue
+        usage = 'reference'
+        if key == DUAL:
+            usage = 'selected'
+        elif key.startswith(XNU + 'fuxi-'):
+            path = root / key
+            referenced.add(path)
+            label = path.stem[5:]
+            if label in SHARED:
+                usage = 'selected'
+            elif label in LEGACY_SHARED:
+                usage = 'alternate'
+        require(row['usage'] == usage, 'incorrect patch selection: ' + key)
+    actual = set(base.rglob('*.patch'))
+    require(actual == referenced, 'unlisted or misplaced XNU patch')
+    require(len(actual) == len({blob(path) for path in actual}), 'duplicate XNU patch content')
+
+
 def check_routes(root, rows):
     selected = {key for key, row in rows.items() if key.startswith('scripts/') and row['usage'] == 'selected'}
     require(selected == ACTIVE_SCRIPTS, 'review the shared script selection')
@@ -213,8 +277,7 @@ def check_routes(root, rows):
             relative = 'scripts/builders/' + tool
             require(relative in literals and (root / relative).is_file() and 'scripts/' + tool not in literals,
                     'tablet builder must use ' + relative)
-    require(all(row['usage'] == 'reference' for k, row in rows.items() if k.startswith('patches/')),
-            'the phone patch list must not be selected')
+    check_kernel_layout(root, rows)
     workflow = (root / '.github/workflows/symbolicate.yml').read_text()
     require('    if: ${{ false }}' in workflow.splitlines(),
             'the V57AP-only workflow must remain disabled')
@@ -240,7 +303,11 @@ def check_selection(root, rows, report):
             report['board']['os']['name'] == 'ipados-27.0.1-24A446', 'expected local sheng iPadOS 27 status')
     modules = {x['name']: x for x in report['modules'] if x['kind'] == 'driver'}
     selected = {x['id'] for x in report['components']}
-    patches = {Path(p).resolve() for p in report['patch_order']}
+    selectors = report['board']['kernel']['patch_series']
+    require([s for s in selectors if s.startswith('device:')] == ['device:' + DUAL]
+            and selectors[-1] == 'device:' + DUAL, 'wrong device series')
+    ordered = [Path(p).resolve() for p in report['patch_order']]
+    patches = set(ordered)
     paths = set(device_paths(report['board']))
     for key, row in rows.items():
         if row['mode'] == '160000':
@@ -250,10 +317,14 @@ def check_selection(root, rows, report):
                 require(modules[name]['revision'] == GRAPHICS.get(key, row['git_object']), 'wrong module ' + name)
             else:
                 require(name not in selected and name not in modules, 'unexpected full phone component ' + name)
-        elif row['usage'] == 'reference':
+        elif row['usage'] == 'reference' or (key.startswith('patches/') and row['usage'] == 'alternate'):
             require((root / key).resolve() not in patches, 'phone patch selected directly: ' + key)
             require(key not in paths and (not key.startswith('scripts/') or key[8:] not in paths),
                     'reference selected by board: ' + key)
+    expected = [p.resolve() for p in series_paths(root, DUAL)]
+    device = [p for p in ordered if p.is_relative_to(root / 'patches')]
+    require(device == expected and ordered[-len(expected):] == expected,
+            'unexpected device XNU patch paths or order')
     require('v57ap' not in json.dumps(report['board']).lower(), 'phone OS settings in tablet recipe')
 
 

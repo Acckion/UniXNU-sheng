@@ -56,7 +56,7 @@ def stage(device, target):
     shutil.copyfile(device / "package/BootTime.h", target / "package/BootTime.h")
     # An enclosing Git repository can silently skip paths for an out-of-index
     # apply in a subdirectory. Bound repository discovery to the scratch tree.
-    patch = device / "patches/ipados27-dual/ufs.patch"
+    patch = device / "patches/tablet-ufs/dual-root.patch"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(target.resolve().parent)
     subprocess.run(["git", "apply", "--no-index", "--whitespace=error", str(patch.resolve())],

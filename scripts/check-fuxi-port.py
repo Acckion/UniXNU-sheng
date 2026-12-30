@@ -17,8 +17,7 @@ HERE = Path(__file__).resolve().parents[1]
 CORE = 'e839161d2405ef2fcb4bea26ba72e6203aabc1bf'
 METAL = alignment.RUNTIME
 REF = alignment.TOP
-DUAL = 'patches/ipados27-dual/'
-XNU = 'patches/xnu-12377/'
+XNU = alignment.XNU
 EXACT = set('ArmCpu AppleKeyStoreState NativeIOA2Audio Ath12kWifi QcaBluetooth QcomDwc3 '
             'QcomIris ShengHidInput ShengUfs'.split())
 LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': METAL}
@@ -38,25 +37,17 @@ SUBSTITUTES = {
 # The reference's 28 XNU diffs. Source equivalence and reverse-applicability
 # are separate checks. Overlapping patches can prevent a clean reverse apply.
 PATCH = {
-    'amp-edge': ('same', XNU+'zzyf-sheng-amp.patch'),
-    'edge-matrix': ('same', XNU+'zzzzzzzzzzz-sheng-edge-matrix.patch'),
-    'cpu-sched-ccidx': ('same', XNU+'sheng-cpu-sched-ccidx.patch'),
-    'edge-prime-cpu': ('same', DUAL+'fuxi-edge-prime-cpu.patch'),
-    'perf-strip-dev-overhead': ('same', DUAL+'fuxi-perf-strip-dev-overhead.patch'),
-    'window-memory-excluded-ranges': ('same', DUAL+'fuxi-window-memory-excluded-ranges.patch'),
-    'cpu-idle': ('included', XNU+'zzye-sheng-cpu-idle.patch'),
-    'psci-idle': ('included', XNU+'sheng-psci-idle.patch'),
-    'dyld-pager-source-release': ('included', XNU+'vmwait-dyld-pager-source-release.patch'),
+    **{name: ('same', XNU + 'fuxi-' + name + '.patch') for name in alignment.SHARED},
     'platform-sleep': ('tablet', XNU+'sheng-platform-sleep.patch'),
     'source-storage': ('tablet', 'scripts/build-sheng-dual-ufs.py'),
-    'ios27-bringup': ('tablet', XNU+'zzzz-sheng-ipados27-bringup.patch'),
+    'ios27-bringup': ('tablet', XNU+'sheng-ipados27-bringup.patch'),
     'watchdog-policy': ('tablet', 'package/BootWatchdogPolicy.c'),
     'staged-apps-union': ('tablet', 'package/BootLog.c'),
     'wifi-launchd-cache': ('tablet', XNU+'sheng-wifi-launchd-cache.patch'),
     'bluetooth-runtime': ('tablet', XNU+'sheng-bluetooth-runtime.patch'),
     'dataprotect-create': ('tablet', 'package/BootWatchdogPolicy.c'),
-    'jetsam-floor': ('adapted', DUAL+'fuxi-jetsam-floor.patch'),
-    'virtual-timebase-24m': ('partial', DUAL+'fuxi-kernel-timebase.patch'),
+    'jetsam-floor': ('adapted', XNU+'sheng-jetsam-floor.patch'),
+    'virtual-timebase-24m': ('partial', XNU+'sheng-kernel-timebase.patch'),
     'cmcapture-v57-overlay': ('phone-only', 'package/CameraProbe.cpp'),
     'vt-kobj-grant': ('excluded', 'scripts/checks/check-tablet-io.py'),
     'adreno-sandbox': ('excluded', 'docs/tablet-graphics.md'),
@@ -146,9 +137,7 @@ def main():
          and not board['payload']['runtime']['apple_auth_compat'],
          'unexpected install or account override')
     order = [Path(p).name for p in report['patch_order']]
-    rules = [Path(s).name for s in (HERE/DUAL/'series').read_text().splitlines()
-             if s.strip() and not s.startswith('#')]
-    need(rules == order[-len(rules):], 'wrong device patch order')
+    rules = set(alignment.series_paths(HERE, alignment.DUAL))
     modules = {e['name']: e for e in report['modules'] if e['kind'] == 'driver'}
     device_pins = {line.split('\t')[1]: line.split()[1]
                    for line in git(HERE, 'ls-files', '--stage', 'drivers').splitlines()
@@ -193,11 +182,11 @@ def main():
             how, dst = target(src, inventory[src])
             if src.startswith('patches/xnu/fuxi-'):
                 patches.add(Path(src).stem.removeprefix('fuxi-'))
-                if how == 'included':
+                if Path(src).stem[5:] in {'cpu-idle', 'psci-idle', 'dyld-pager-source-release'}:
                     need(blob(fx/src) == sha, 'modified source ' + src)
                     matches_patch(opts.tree/'.cache/xnu-work', fx/src)
                 if dst.startswith('patches/'):
-                    need(Path(dst).name in rules, 'inactive board patch ' + dst)
+                    need(HERE / dst in rules, 'inactive board patch ' + dst)
             if src == 'patches/adreno740/cpu-table-replay.patch':
                 need(blob(fx/src) == sha, 'modified Adreno patch')
                 matches_patch(opts.unixnu/'drivers/Adreno740', fx/src)
