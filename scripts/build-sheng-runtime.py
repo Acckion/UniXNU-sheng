@@ -321,6 +321,18 @@ def metal_sources(tree, work):
         ):
             if hashlib.sha256((source / relative).read_bytes()).hexdigest() != signature:
                 raise ValueError("different R26D source " + relative)
+    edge = os.environ.get("SHENG_R26E", "0")
+    if edge not in ("0", "1") or (edge == "1" and use_portrait != "1"):
+        raise ValueError("R26E requires R26D")
+    if edge == "1":
+        patch = HERE.parent / "patches/tablet-gpu/sheng-fs-uv-r26edge.patch"
+        if hashlib.sha256(patch.read_bytes()).hexdigest() != "e6734a14ab8d0c0913cbb6b0c6731ee8a7a7550b80a370eccc7e109f2662e891":
+            raise ValueError("unreviewed R26E transition patch")
+        apply_checked(patch)
+        patches.append(patch)
+        unit = source / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
+        if hashlib.sha256(unit.read_bytes()).hexdigest() != "12ab66ef7ef42aa1b33ad6bc2f8cfcae23d2ea15cd8909383d244a8d4d91e409":
+            raise ValueError("different R26E source")
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

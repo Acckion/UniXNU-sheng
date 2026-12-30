@@ -180,6 +180,12 @@ def verify(directory, tree, ipsw, seed):
     for marker in (b"nmv2-sheng-fsmix-v1 ", b"nmv2-sheng-fsemit-v1 ", b"nmv2-sheng-rotcost-v1 ",
                    b"__nm_r26_no_", b"fixed_frag_lph_cph", b"simple_rim_lph"):
         check((marker in driver) == portrait, "mismatched R26D sampler")
+    edge = "sheng-fs-uv-r26edge.patch" in report["graphics"]["patches"]
+    if edge:
+        check(portrait, "R26E needs R26D")
+        expected.append(device / "patches/tablet-gpu/sheng-fs-uv-r26edge.patch")
+    for marker in (b"nmv2-sheng-fsedge-v1 ", b"nmv2-sheng-fsdrop-v1 "):
+        check((marker in driver) == edge, "mismatched R26E sampler")
     for marker in (b"nmv2-sheng-fsuv-v2 ", b"build-tag=dual-c26", b"build-tag=dual-b26", b"build-tag=dual-r26", b"__nm_r26_uv_"):
         check((marker in driver) == interaction, "mismatched R26 paired sampler")
     for marker in refresh.ROTATION_MARKERS:
@@ -231,7 +237,8 @@ def verify(directory, tree, ipsw, seed):
                 trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}),
                 **({"texture_probe": True} if textures else {}),
                 **({"interaction_probe": True} if interaction else {}),
-                **({"portrait_probe": True} if portrait else {}))
+                **({"portrait_probe": True} if portrait else {}),
+                **({"edge_probe": True} if edge else {}))
 
 
 def main():

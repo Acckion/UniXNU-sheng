@@ -75,6 +75,12 @@ class Burst(unittest.TestCase):
         self.assertIsNone(steps[0]['cpu_bo_free_tables'])
         self.assertIsNone(steps[0]['saved_delta']['queue_create'])
         self.assertFalse(summary['cause_known'])
+        self.assertEqual(burst.kernel_tag("R25G"), refresh.RELEASES["R25G"].encode())
+        for label in ("R26D", "R26E"):
+            self.assertIn(label, burst.RELEASES)
+            variant, steps_v = burst.analyze([a, b], label)
+            self.assertEqual(steps_v, steps)
+            self.assertEqual(variant["version_requested"], label)
         self.assertIsNone(burst.interval(a, dict(b, lost=[0, 0, 1]))['all_ge90'])
         self.assertIsNone(burst.interval(a, dict(b, us=a['us']+4700000))['all_ge90'])
         self.assertFalse(burst.interval(a, dict(b, idle_us=[900000]+[0]*7))['all_ge90'])
@@ -296,6 +302,23 @@ class UVSelection(unittest.TestCase):
         self.assertEqual(out["portrait_detail"]["fsemit"]["bound_descriptors"], 2)
         self.assertEqual(out["portrait_detail"]["rotcost"]["seals"], 2)
         self.assertEqual(out["visual_confirmation"], "required")
+        self.assertEqual(review.kernel_tag("R26E"), review.kernel_tag("R26"))
+        with self.assertRaises(ValueError):
+            review.geometry_span(rows, "R26E", True)
+        for group in ("fsedge", "fsdrop"):
+            for n in (256,512):
+                data = dict.fromkeys(metal.SCHEMAS[group][1].split(), 0)
+                if group == "fsedge":
+                    data.update(okWH=3072*65536+2048 if n==256 else 2048*65536+3025)
+                    if n == 512:
+                        data.update(draw=3, emit=1, panel=2, strip=1)
+                data["n"] = n
+                rows.append([n, group, data])
+        edge = review.geometry_span(rows, "R26E", True)
+        self.assertEqual(edge["portrait_detail"]["fsedge"]["delta"]["draw"], 3)
+        rows[-1][2].update(miss=1, target=1)
+        with self.assertRaises(ValueError):
+            review.geometry_span(rows, "R26E", True)
         inconsistent = next(row[2] for row in rows if row[1] == "fsemit" and row[0] == 512)
         inconsistent["drawFixed"] = 4
         with self.assertRaises(ValueError):

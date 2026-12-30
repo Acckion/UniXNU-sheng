@@ -12,21 +12,22 @@ import sheng_refresh as display
 import sheng_rotation_paths as rotation
 from sheng_addon import require
 
-LABELS = ("R25T", "R26B", "R26C", "R26", "R26D")
+LABELS = ("R25T", "R26B", "R26C", "R26", "R26D", "R26E")
+EDGE_STREAMS = {"fsedge": metal.edge_valid, "fsdrop": metal.drop_valid}
 PORTRAIT_STREAMS = {"fsemit": metal.emitted_valid, "fsmix": metal.mix_valid,
                     "rotcost": metal.cost_valid}
 
 
 def kernel_tag(label):
-    # R26D deliberately uses R26's unmodified kernel and scheduling policy.
-    # A performance log alone cannot distinguish the two graphics builds.
-    return display.RELEASES["R26" if label == "R26D" else label].encode("ascii")
+    # Only the graphics plugin changes in R26D and R26E.
+    return display.RELEASES["R26" if label in ("R26D", "R26E") else label].encode("ascii")
 
 
-def portrait_detail(rows, start, end, delta, geometry):
-    """Strictly align the new channels to fsuv; never equate a commit to a displayed frame."""
+def portrait_detail(rows, start, end, delta, geometry, *, edge=False):
+    """Align channels to fsuv. A command buffer may contain multiple draws."""
     detail = {}
-    for group, valid in PORTRAIT_STREAMS.items():
+    streams = {**PORTRAIT_STREAMS, **EDGE_STREAMS} if edge else PORTRAIT_STREAMS
+    for group, valid in streams.items():
         matched = []
         prior = None
         keys = set(metal.SCHEMAS[group][1].split())
@@ -35,22 +36,28 @@ def portrait_detail(rows, start, end, delta, geometry):
                 continue
             require(type(ms) is int and ms >= 0 and type(data) is dict and set(data) == keys and
                     all(type(x) is int and 0 <= x < 2**64 for x in data.values()) and
-                    0 < data["n"] < 2**32 and valid(data), "invalid R26D counters")
+                    0 < data["n"] < 2**32 and valid(data), f"invalid {group} counters")
             if prior is not None:
                 earlier_ms, before = prior
                 require(ms >= earlier_ms and before["n"] < data["n"] and
-                        all(before[k] <= data[k] for k in data), "R26D epoch mismatch")
+                        all(before[k] <= data[k] for k in data if k not in metal.CURRENT), f"{group} epoch mismatch")
             if start <= data["n"] <= end:
                 if matched:
-                    require(valid({k: data[k]-matched[-1][2][k] for k in keys}), "torn R26D counters")
+                    require(valid({k: data[k]-matched[-1][2][k] for k in keys - metal.CURRENT}),
+                            f"torn {group} counters")
                 matched.append((ms, family, data))
             prior = ms, data
         require(len(matched) >= 2 and matched[0][2]["n"] == start and matched[-1][2]["n"] == end,
-                "missing R26D endpoints")
+                f"missing {group} endpoints")
         info = metal.summarize(matched)[group]
-        require(info["status"] == "observed", "invalid R26D interval")
+        require(info["status"] == "observed", f"invalid {group} interval")
         detail[group] = info
     emit = detail["fsemit"]["delta"]
+    if edge:
+        transitions = detail["fsedge"]["delta"]
+        require(detail["fsdrop"]["delta"]["miss"] == emit["fixed"] - emit["bFixed"] and
+                transitions["emit"] <= emit["bFixed"] and transitions["draw"] <= emit["drawFixed"],
+                "transition counters disagree with the fixed-family counts")
     mix = detail["fsmix"]["delta"]
     require(emit["read"] == delta["slot3"] and emit["bound"] <= delta["tagged"] and
             detail["fsemit"]["selected_draws"] == delta["active"] and
@@ -182,11 +189,11 @@ def uv(rows, start, end, label, *, portrait=None):
     require(info["status"] == "observed", "incomplete UV counters")
     delta = info["delta"]
     require(delta["reads"] == values["read"], "compositor and geometry samples have different bounds")
-    balanced = label in ("R26", "R26D")
+    balanced = label in ("R26", "R26D", "R26E")
     require((delta["active"] == delta["ready"] if balanced else z[-1][2]["active"] == 0),
             "unexpected shader selection")
-    if label == "R26D":
-        result["portrait_detail"] = portrait_detail(rows, start, end, delta, values)
+    if label in ("R26D", "R26E"):
+        result["portrait_detail"] = portrait_detail(rows, start, end, delta, values, edge=label == "R26E")
     if portrait is False and (values["read"] or delta["ready"]):
         state = "unexpected-rotation-in-landscape"
     elif not values["read"]:
@@ -243,8 +250,10 @@ def motions(rows, label):
 def geometry_span(rows, label, portrait):
     """Take common submission endpoints from one fixed-orientation capture."""
     needed = ("blur", *rotation.GROUPS) + (() if label == "R25T" else ("fsuv",))
-    if label == "R26D":
+    if label in ("R26D", "R26E"):
         needed += tuple(PORTRAIT_STREAMS)
+    if label == "R26E":
+        needed += tuple(EDGE_STREAMS)
     groups = {name: set() for name in needed}
     for _, family, obj in rows:
         if family in groups:

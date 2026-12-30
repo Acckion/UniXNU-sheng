@@ -8,11 +8,11 @@ import re
 from statistics import median
 
 import sheng_perf as perf
-import sheng_refresh as display
 import sheng_ui_tail as tail
 from sheng_addon import require
+from sheng_r26_review import LABELS, kernel_tag
 
-RELEASES = ("R25G", "R25T", "R26B", "R26C", "R26")
+RELEASES = ("R25G", *LABELS)
 
 
 def plugin_activity(lines):
@@ -81,7 +81,7 @@ def owner_changes(prior, current):
 def saved_counters(blob, row, label, *, owners=None):
     """Extract fixed numeric fields only. No names or addresses in the report."""
     slot = row["seq"] % 509
-    require(label in RELEASES and perf.read_slot(blob, slot, display.RELEASES[label].encode()) == row,
+    require(label in RELEASES and perf.read_slot(blob, slot, kernel_tag(label)) == row,
             "saved row does not belong to this slot and version")
     at = (33 + slot*16)*4096
     lines = blob[at:at+65536].partition(b"\0")[0].splitlines()
@@ -172,7 +172,7 @@ def analyze(rows, label, *, blob=None):
     """Groups are descriptive only. A final observed interval is not necessarily the failure."""
     require(label in RELEASES and len(rows) >= 2, "need at least two samples")
     perf.summarize(rows)
-    require(all(perf.policy.matches_release(r, display.RELEASES[label].encode()) for r in rows),
+    require(all(perf.policy.matches_release(r, kernel_tag(label)) for r in rows),
             "unexpected governor layout")
     owners = []
     extra = [saved_counters(blob, r, label, owners=owners) if blob is not None else {} for r in rows]
@@ -221,7 +221,7 @@ def main():
         rows, data = usb, None
         if args.window:
             data, header = perf.read_window(args.window)
-            require(header["tag"].rstrip(b"\0") == display.RELEASES[args.release].encode(),
+            require(header["tag"].rstrip(b"\0") == kernel_tag(args.release),
                     "not the requested boot")
             rows, meta = perf.window_rows(args.window)
             matched = perf.compare(rows, usb, meta["slots_written"])

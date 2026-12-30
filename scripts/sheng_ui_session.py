@@ -19,7 +19,7 @@ MOUNT = ("display-rotation", "display-scale", "surface-type")
 CHOSEN = ("display-rotation", "display-boot-rotation", "display-scale", "dot-pitch", "dot-pitch-float")
 GESTALT = ("SupportsPerseus", "MainScreenScale", "MainScreenWidth", "MainScreenHeight")
 SOURCES = {"backboardd": ("blur", "compose", "rotpath", "rotpack", "rotsample", "rotflow", "fsuv",
-                          "fsmix", "rotcost", "fsemit"),
+                          "fsmix", "rotcost", "fsemit", "fsedge", "fsdrop"),
            "SpringBoard": ("screen",), "Preferences": ("screen",)}
 
 

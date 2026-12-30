@@ -1,0 +1,281 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -3402,6 +3402,48 @@
+         drawSdf{0}, drawOther{0}, skipSlot{0}, identical{0};
+ };
+ static ShengEmitCounts shengEmit;
++// Diagnostic only. A rejection is attributed to an emitted descriptor,
++// not to each recorded draw and not to each frame.
++enum class ShengFSDrop : uint8_t { stale, noPair, state, mask, source, target, attachments, srcShape, dstShape, rect, full, padUnsafe, padRender, padView, padOther, area, later, probe };
++struct ShengFSDrops {
++    std::atomic<unsigned long long> miss{0}, noPair{0}, state{0}, mask{0}, source{0},
++        target{0}, attachments{0}, srcShape{0}, dstShape{0}, rect{0},
++        full{0}, padUnsafe{0}, padRender{0}, padView{0}, padOther{0},
++        area{0}, later{0}, probe{0}, stale{0};
++};
++static ShengFSDrops shengDrop;
++// Last sizes are unsigned packed widths and heights. No object identifiers.
++struct ShengFSEdges {
++    std::atomic<unsigned long long> draw{0}, emit{0}, clip{0}, viewport{0}, panel{0}, strip{0}, landscape{0}, okWH{0}, lostWH{0}, drawWH{0}, clipWH{0};
++};
++static ShengFSEdges shengEdge;
++static inline unsigned long long shengEdgeWH(uint64_t w, uint64_t h) {
++    return w && h && w<=16384u && h<=16384u ? (w<<16u)|h : 0u;
++}
++[[maybe_unused]] static inline void shengFSCountDrop(ShengFSDrop reason) {
++    shengBlurIncrement(shengDrop.miss);
++    switch (reason) {
++    case ShengFSDrop::noPair: shengBlurIncrement(shengDrop.noPair); break;
++    case ShengFSDrop::state: shengBlurIncrement(shengDrop.state); break;
++    case ShengFSDrop::mask: shengBlurIncrement(shengDrop.mask); break;
++    case ShengFSDrop::source: shengBlurIncrement(shengDrop.source); break;
++    case ShengFSDrop::target: shengBlurIncrement(shengDrop.target); break;
++    case ShengFSDrop::attachments: shengBlurIncrement(shengDrop.attachments); break;
++    case ShengFSDrop::srcShape: shengBlurIncrement(shengDrop.srcShape); break;
++    case ShengFSDrop::dstShape: shengBlurIncrement(shengDrop.dstShape); break;
++    case ShengFSDrop::rect: shengBlurIncrement(shengDrop.rect); break;
++    case ShengFSDrop::full: shengBlurIncrement(shengDrop.full); break;
++    case ShengFSDrop::padUnsafe: shengBlurIncrement(shengDrop.padUnsafe); break;
++    case ShengFSDrop::padRender: shengBlurIncrement(shengDrop.padRender); break;
++    case ShengFSDrop::padView: shengBlurIncrement(shengDrop.padView); break;
++    case ShengFSDrop::padOther: shengBlurIncrement(shengDrop.padOther); break;
++    case ShengFSDrop::area: shengBlurIncrement(shengDrop.area); break;
++    case ShengFSDrop::later: shengBlurIncrement(shengDrop.later); break;
++    case ShengFSDrop::probe: shengBlurIncrement(shengDrop.probe); break;
++    case ShengFSDrop::stale: shengBlurIncrement(shengDrop.stale); break;
++    }
++}
++
+ 
+ // Only the private PSO writes a binding name to identify the sampler indices actually
+ // referenced by the lowered samples. It survives AIR serialization and cloning.
+@@ -3488,6 +3530,38 @@
+                shengEmit.drawOther.load(std::memory_order_relaxed),
+                shengEmit.skipSlot.load(std::memory_order_relaxed),
+                shengEmit.identical.load(std::memory_order_relaxed));
++        os_log(nm_v2_os_log(), "nmv2-sheng-fsedge-v1 n=%{public}u draw=%{public}llu emit=%{public}llu clip=%{public}llu viewport=%{public}llu panel=%{public}llu strip=%{public}llu landscape=%{public}llu okWH=%{public}llu lostWH=%{public}llu drawWH=%{public}llu clipWH=%{public}llu",
++               n, shengEdge.draw.load(std::memory_order_relaxed),
++               shengEdge.emit.load(std::memory_order_relaxed),
++               shengEdge.clip.load(std::memory_order_relaxed),
++               shengEdge.viewport.load(std::memory_order_relaxed),
++               shengEdge.panel.load(std::memory_order_relaxed),
++               shengEdge.strip.load(std::memory_order_relaxed),
++               shengEdge.landscape.load(std::memory_order_relaxed),
++               shengEdge.okWH.load(std::memory_order_relaxed),
++               shengEdge.lostWH.load(std::memory_order_relaxed),
++               shengEdge.drawWH.load(std::memory_order_relaxed),
++               shengEdge.clipWH.load(std::memory_order_relaxed));
++        os_log(nm_v2_os_log(), "nmv2-sheng-fsdrop-v1 n=%{public}u miss=%{public}llu noPair=%{public}llu state=%{public}llu mask=%{public}llu source=%{public}llu target=%{public}llu attachments=%{public}llu srcShape=%{public}llu dstShape=%{public}llu rect=%{public}llu full=%{public}llu padUnsafe=%{public}llu padRender=%{public}llu padView=%{public}llu padOther=%{public}llu area=%{public}llu later=%{public}llu probe=%{public}llu stale=%{public}llu",
++               n, shengDrop.miss.load(std::memory_order_relaxed),
++               shengDrop.noPair.load(std::memory_order_relaxed),
++               shengDrop.state.load(std::memory_order_relaxed),
++               shengDrop.mask.load(std::memory_order_relaxed),
++               shengDrop.source.load(std::memory_order_relaxed),
++               shengDrop.target.load(std::memory_order_relaxed),
++               shengDrop.attachments.load(std::memory_order_relaxed),
++               shengDrop.srcShape.load(std::memory_order_relaxed),
++               shengDrop.dstShape.load(std::memory_order_relaxed),
++               shengDrop.rect.load(std::memory_order_relaxed),
++               shengDrop.full.load(std::memory_order_relaxed),
++               shengDrop.padUnsafe.load(std::memory_order_relaxed),
++               shengDrop.padRender.load(std::memory_order_relaxed),
++               shengDrop.padView.load(std::memory_order_relaxed),
++               shengDrop.padOther.load(std::memory_order_relaxed),
++               shengDrop.area.load(std::memory_order_relaxed),
++               shengDrop.later.load(std::memory_order_relaxed),
++               shengDrop.probe.load(std::memory_order_relaxed),
++               shengDrop.stale.load(std::memory_order_relaxed));
+         os_log(nm_v2_os_log(), "nmv2-sheng-fsmix-v1 n=%{public}u mixed=%{public}llu tagged=%{public}llu inlineOnly=%{public}llu both=%{public}llu multiple=%{public}llu unknown=%{public}llu hasPx=%{public}llu ineligible=%{public}llu failed=%{public}llu missing=%{public}llu mismatch=%{public}llu query=%{public}llu read=%{public}llu op=%{public}llu texture=%{public}llu sampler=%{public}llu offset=%{public}llu gradient=%{public}llu other=%{public}llu",
+                n, shengMix.mixed.load(std::memory_order_relaxed),
+                shengMix.tagged.load(std::memory_order_relaxed),
+@@ -15239,6 +15313,8 @@
+     __unsafe_unretained NMV2Texture *_colorAttachments[8];
+     bool _shengR3Target;
+     NMV2RenderPipelineState *_shengUVBase; // requested state while a peer exists
++    bool _shengUVEdge;
++    ShengFSDrop _shengUVLastDrop; // per encoder, overwritten before the current descriptor is emitted
+     __unsafe_unretained NMV2Texture *_resolveAttachments[8];
+     __unsafe_unretained NMV2Texture *_depthAttachment;
+     __unsafe_unretained NMV2Texture *_stencilAttachment;
+@@ -15841,7 +15917,22 @@
+             switch (p->_shengUVFamily) {
+             case 1:
+                 shengBlurIncrement(shengEmit.fixed);
+-                if (bound) shengBlurIncrement(shengEmit.bFixed);
++                if (bound) {
++                    shengBlurIncrement(shengEmit.bFixed);
++                    if (e->_shengUVEdge) shengBlurIncrement(shengEdge.emit);
++                } else {
++                    shengFSCountDrop(e->_shengUVBase ? e->_shengUVLastDrop : ShengFSDrop::noPair);
++                    if (dst && dst->_desc) {
++                        shengEdge.lostWH.store(shengEdgeWH(dst->_desc.width, dst->_desc.height), std::memory_order_relaxed);
++                        shengEdge.drawWH.store(shengEdgeWH(e->_renderWidth, e->_renderHeight), std::memory_order_relaxed);
++                        unsigned long long clip = 0;
++                        if (e->_scissorCount == 1u && e->_slots) {
++                            const auto &r = e->_slots->scissors[0];
++                            clip = shengEdgeWH(r.width, r.height);
++                        }
++                        shengEdge.clipWH.store(clip, std::memory_order_relaxed);
++                    }
++                }
+                 break;
+             case 2:
+                 shengBlurIncrement(shengEmit.rim);
+@@ -40432,47 +40523,96 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+ // This runs only for specially compiled fragment shaders. When any fact is
+ // ambiguous the unmodified shader stays bound. s and d refer to distinct images.
++// One pixel of padding can cross the old area cutoff during animation.
++// The coordinates belong to the source. For a fixed slot-3 draw to a separate
++// offscreen allocation, keep them stable up to the next 64-pixel boundary.
++// Panel-sized targets, views and unrelated programs stay on the original path.
++static inline bool shengEdgeDisjoint(const NmV2ResourceInfo &a, const NmV2ResourceInfo &b) {
++    if (!a.token_id || !b.token_id || a.token_id == b.token_id ||
++        !a.gpu_va || !b.gpu_va || !a.size_bytes || !b.size_bytes ||
++        a.size_bytes > UINT64_MAX - a.gpu_va || b.size_bytes > UINT64_MAX - b.gpu_va) return false;
++    return a.gpu_va + a.size_bytes <= b.gpu_va || b.gpu_va + b.size_bytes <= a.gpu_va;
++}
++static inline ShengFSDrop shengFSInspectSize(__unsafe_unretained NMV2RenderCommandEncoder *e,
++                                             __unsafe_unretained NMV2Texture *d) {
++    __unsafe_unretained MTLTextureDescriptor *b = d->_desc;
++    const NSUInteger w = b.width, h = b.height;
++    if (!w || !h || e->_renderWidth > w || e->_renderHeight > h) return ShengFSDrop::rect;
++    const bool portrait = w < h;
++    const NSUInteger sx = portrait ? w:h, sy = portrait ? h:w;
++    if (sx == 2032u && sy == 3048u) return ShengFSDrop::full;
++    if (sx > 2048u || sy > 3072u) return ShengFSDrop::area;
++    if (b.mipmapLevelCount != 1u || b.storageMode == MTLStorageModeMemoryless ||
++        d->_rotation || e->_singleSampleResolveCount) return ShengFSDrop::padUnsafe;
++    const NSUInteger cw = portrait ? 2032u:3048u, ch = portrait ? 3048u:2032u;
++    if (e->_renderWidth == cw && e->_renderHeight == ch) return ShengFSDrop::padRender;
++    // The clip and viewport only classify work and never control the transform.
++    if (e->_viewportCount == 1u && e->_scissorCount == 1u &&
++        e->_renderWidth >= cw && e->_renderHeight >= ch) {
++        const auto &v = e->_slots->viewports[0];
++        const auto &r = e->_slots->scissors[0];
++        if (v.originX == 0 && v.originY == 0 && v.width == cw && v.height == ch &&
++            r.x == 0 && r.y == 0 && r.width == cw && r.height == ch)
++            return ShengFSDrop::padView;
++    }
++    return ShengFSDrop::padOther;
++}
+ static inline bool shengUVSelect(__unsafe_unretained NMV2RenderCommandEncoder *e,
+         __unsafe_unretained NMV2RenderPipelineState *p, unsigned mode, uint64_t lo, uint64_t hi, unsigned activeSamplers) {
+-    if (!mode || !e || !p || !e->_slots || !p->_shengUVPeer || e->_shengR3Target) return false;
++    if (e) e->_shengUVEdge = false;
++    auto reject = [&](ShengFSDrop why) {
++        if (e) e->_shengUVLastDrop = why;
++        return false;
++    };
++    if (!mode || !e || !p || !e->_slots || !p->_shengUVPeer || e->_shengR3Target) return reject(ShengFSDrop::state);
+     __unsafe_unretained NMV2Function *f = p->_shengUVPeer->_fragmentFunction;
+-    if (!f || !f->_shengUVTag || !shengPairEligible(p)) return false;
++    if (!f || !f->_shengUVTag || !shengPairEligible(p)) return reject(ShengFSDrop::state);
+     const unsigned slot=f->_shengUVTag>>16u;
+-    if (slot==0u || slot>=128u) return false;
++    if (slot==0u || slot>=128u) return reject(ShengFSDrop::mask);
+     const uint64_t bit=1ULL<<(slot & 63u);
+     if (lo != (slot<64u ? bit : 0u) || hi != (slot<64u ? 0u : bit) ||
+-        p->_fsUsedTexSlotMaskLo != lo || p->_fsUsedTexSlotMaskHi != hi) return false;
++        p->_fsUsedTexSlotMaskLo != lo || p->_fsUsedTexSlotMaskHi != hi) return reject(ShengFSDrop::mask);
+     __unsafe_unretained NMV2Texture *s = e->_slots->fragmentTextures[slot];
+     __unsafe_unretained NMV2Texture *d = e->_colorAttachments[0];
+     if (!s || !d || s==d || s->_rotation!=3u || s->_gpuRotMode!=3u ||
+         !s->_hasIosurfaceBacking || !s->_iosurface || !s->_gpuRotPhysView.token_id ||
+         s->_shengR3Init.load(std::memory_order_relaxed)!=1u ||
+         s->_iosurfacePlane || s->_parentTexture || s->_parentBuffer || s->_iosurfaceShadowRoot ||
+-        s->_plane1ShadowRoot || s->_bytesPerRow!=16256u || !shengBlurIsFrame(s) ||
+-        d->_hasIosurfaceBacking || d->_gpuRotMode || d->_iosurface ||
++        s->_plane1ShadowRoot || s->_bytesPerRow!=16256u || !shengBlurIsFrame(s)) return reject(ShengFSDrop::source);
++    if (d->_hasIosurfaceBacking || d->_gpuRotMode || d->_iosurface ||
+         d->_parentTexture || d->_parentBuffer || d->_iosurfaceShadowRoot || d->_plane1ShadowRoot ||
+-        !e->_renderWidth || !e->_renderHeight) return false;
++        !e->_renderWidth || !e->_renderHeight) return reject(ShengFSDrop::target);
+     for (unsigned i=0;i<8u;++i)
+-        if ((i && e->_colorAttachments[i]) || e->_resolveAttachments[i]) return false;
++        if ((i && e->_colorAttachments[i]) || e->_resolveAttachments[i]) return reject(ShengFSDrop::attachments);
+     __unsafe_unretained MTLTextureDescriptor *a=s->_desc, *b=d->_desc;
+     if (!a || !b || a.width!=2032u || a.height!=3048u ||
+         a.textureType!=MTLTextureType2D || a.depth!=1u || a.arrayLength!=1u ||
+-        a.pixelFormat!=MTLPixelFormatRGBA16Float || a.sampleCount!=1u || a.mipmapLevelCount!=1u ||
+-        b.textureType!=MTLTextureType2D || b.sampleCount!=1u || b.depth!=1u || b.arrayLength!=1u ||
+-        !b.width || !b.height || b.width>3048u || b.height>3048u ||
+-        b.width*b.height >= 2032u*3048u || e->_renderWidth>b.width || e->_renderHeight>b.height)
+-        return false;
++        a.pixelFormat!=MTLPixelFormatRGBA16Float || a.sampleCount!=1u || a.mipmapLevelCount!=1u)
++        return reject(ShengFSDrop::srcShape);
++    if (b.textureType!=MTLTextureType2D || b.sampleCount!=1u || b.depth!=1u || b.arrayLength!=1u)
++        return reject(ShengFSDrop::dstShape);
++    const NSUInteger w = b.width, h = b.height;
++    const bool edge = !w || !h || w > 3048u || h > 3048u ||
++        w*h >= 2032u*3048u || e->_renderWidth > w || e->_renderHeight > h;
++    ShengFSDrop sizeClass = ShengFSDrop::stale;
++    if (edge) {
++        sizeClass = shengFSInspectSize(e,d);
++        if (p->_shengUVFamily != 1u || slot != 3u || (f->_shengUVTag & 0xffffu) != 1u ||
++            (sizeClass != ShengFSDrop::padRender && sizeClass != ShengFSDrop::padView &&
++             sizeClass != ShengFSDrop::padOther))
++            return reject(sizeClass);
++    }
+     shengBlurIncrement(shengUV.shape);
+     const unsigned required=f->_shengUVTag & 0xffffu;
+     if (required) shengBlurIncrement(shengUV.dynamic);
+     else shengBlurIncrement(shengUV.embedded);
+     if ((activeSamplers & required) != required) {
+-        shengBlurIncrement(shengUV.noSampler); return false;
++        shengBlurIncrement(shengUV.noSampler); return reject(ShengFSDrop::later);
+     }
+     for (uint32_t m=required; m; m &= m-1u) {
+         __unsafe_unretained NMV2SamplerState *sm = e->_slots->fragmentSamplers[__builtin_ctz(m)];
+         if (!sm || !sm->_hasParams || sm->_params.unnormalized_coords) {
+-            shengBlurIncrement(shengUV.badSampler); return false;
++            shengBlurIncrement(shengUV.badSampler); return reject(ShengFSDrop::later);
+         }
+     }
+     // Reuse the existing backing-generation guard. Never read the physical view.
+@@ -40485,10 +40625,34 @@
+         (dw[1]&0x7fffu)!=2032u || ((dw[1]>>15u)&0x7fffu)!=3048u ||
+         ((dw[2]&0x1fffff80u)>>7u)!=16256u ||
+         ((uint64_t(dw[5]&0x1ffffu)<<32u)|dw[4])!=snap.gpu_va) {
+-        shengBlurIncrement(shengUV.badPack); return false;
++        shengBlurIncrement(shengUV.badPack); return reject(ShengFSDrop::later);
++    }
++    if (edge) {
++        // The encoder retains the attachment. Snapshot its backing under the
++        // texture lock without nesting source or compositor resource locks.
++        NmV2ResourceInfo target{};
++        NMV2_LOCK_RAW(d->_purgeLock) {
++            if (!d->_backingPurged && !d->_iosurfaceRoot) target = d->_res;
++        }
++        if (!shengEdgeDisjoint(target, snap) || !shengEdgeDisjoint(target, s->_gpuRotPhysView)) {
++            shengBlurIncrement(shengUV.badPack);
++            return reject(ShengFSDrop::padUnsafe);
++        }
+     }
+     shengBlurIncrement(shengUV.ready);
+-    if (mode!=2u) return false;
++    if (mode!=2u) return reject(ShengFSDrop::probe);
++    if (edge) {
++        e->_shengUVEdge = true;
++        shengBlurIncrement(shengEdge.draw);
++        if (sizeClass == ShengFSDrop::padRender) shengBlurIncrement(shengEdge.clip);
++        else if (sizeClass == ShengFSDrop::padView) shengBlurIncrement(shengEdge.viewport);
++        else if ((w >= 2032u && h >= 3048u) || (w >= 3048u && h >= 2032u))
++            shengBlurIncrement(shengEdge.panel);
++        else shengBlurIncrement(shengEdge.strip);
++        if (w > h) shengBlurIncrement(shengEdge.landscape);
++        shengEdge.okWH.store(shengEdgeWH(w,h), std::memory_order_relaxed);
++    }
++    e->_shengUVLastDrop = ShengFSDrop::stale;
+     shengBlurIncrement(shengUV.active);
+     switch (p->_shengUVFamily) {
+     case 1: shengBlurIncrement(shengEmit.drawFixed); break;
+@@ -44074,6 +44238,8 @@
+     _lastRecordedReadIbEnd = 0ULL;
+     _pipeline = nil;
+     _shengUVBase = nil;
++    _shengUVLastDrop = ShengFSDrop::stale;
++    _shengUVEdge = false;
+     _depthStencil = nil;
+     if (_slots) {
+         _slots->resetBindSlots();

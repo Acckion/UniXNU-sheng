@@ -509,6 +509,10 @@ def verify_r25t(a, meta, work, new, actual, receipt):
     portrait_probe = b'nmv2-sheng-fsemit-v1 ' in right
     for marker in (b'nmv2-sheng-fsmix-v1 ', b'nmv2-sheng-rotcost-v1 ', b'__nm_r26_no_'):
         require((marker in right) == portrait_probe and marker not in left, 'partial R26D compositor')
+    edge_probe = b'nmv2-sheng-fsedge-v1 ' in right
+    require(not edge_probe or portrait_probe, 'R26E requires R26D')
+    for marker in (b'nmv2-sheng-fsedge-v1 ', b'nmv2-sheng-fsdrop-v1 '):
+        require((marker in right) == edge_probe and marker not in left, 'partial R26E compositor')
     prior_kernel, kernel = entry(payload.KERNEL), actual[payload.KERNEL]
     require(ui.INTERACTION not in prior_kernel and b'dual-r26\0' in kernel and b'dual-c26\0' in kernel,
             'missing R26 scheduler selection')
@@ -519,6 +523,7 @@ def verify_r25t(a, meta, work, new, actual, receipt):
     return dict(image=verified['file_sha256'], tag=tag, **metal, schema=schema,
                 controls={'adaptive': tag != refresh.BASELINE, 'correct_uv': tag == refresh.BALANCED},
                 portrait_probe=portrait_probe,
+                **({"edge_probe": True} if edge_probe else {}),
                 display_degrees=[mount.NATIVE, mount.BOOT], supports_apt=True, vsync_hz=120,
                 gpu_input_ms=200, common_tree_except_seed=True, window_gib=10,
                 performance='needs-device', portrait='needs-device', temperature='needs-device')
@@ -1295,6 +1300,8 @@ def main():
         if a.reference_r25t:
             require(bool(runtime.get('portrait_probe')) == control25['portrait_probe'],
                     'R26D evidence differs between runtime and payload')
+            require(bool(runtime.get('edge_probe')) == bool(control25.get('edge_probe')),
+                    'R26E evidence differs between runtime and payload')
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'

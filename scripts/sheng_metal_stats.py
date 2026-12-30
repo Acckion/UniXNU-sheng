@@ -16,6 +16,10 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "fsdrop": ("nmv2-sheng-fsdrop-v1", "n miss noPair state mask source target attachments srcShape "
+               "dstShape rect full padUnsafe padRender padView padOther area later probe stale"),
+    "fsedge": ("nmv2-sheng-fsedge-v1", "n draw emit clip viewport panel strip landscape "
+               "okWH lostWH drawWH clipWH"),
     "rotcost": ("nmv2-sheng-rotcost-v1", "n cb present offscreen followers segmented wait reverse "
                 "loadFull loadPart forward phys conflict signal cpuBlit eventWait shadow"),
     "fsemit": ("nmv2-sheng-fsemit-v1", "n read fixed rim sdf other bound bFixed bRim bSdf bOther "
@@ -42,7 +46,8 @@ SCHEMAS = {
     "passes": ("nmv2-pass-emit", "submits gmem sysmem a740_demote msaa_gmem fb_gmem fb_sysmem "
                "pool_h pool_m stage_a ios_h ios_ah ios_m ios_e ios_rej nc_h nc_m th tm sa"),
 }
-CURRENT = {"entries", "bytes", "on", "policy"}
+EDGE_SIZES = ("okWH", "lostWH", "drawWH", "clipWH")
+CURRENT = {"entries", "bytes", "on", "policy", *EDGE_SIZES}
 REJECTIONS = ("no_ext", "volatile", "overlap", "budget")
 UINT = re.compile("[0-9]{1,20}")
 
@@ -83,6 +88,10 @@ def decode(text):
             return None
         if group == "fsemit" and not emitted_valid(data):
             return None
+        if group == "fsdrop" and not drop_valid(data):
+            return None
+        if group == "fsedge" and not edge_valid(data):
+            return None
         if group == "screen":
             if (sorted([data["pw"], data["ph"]]) != [2032, 3048] or
                     any(not 0 < data[k] <= 16384 for k in "fw fh cw ch sw sh ww wh".split()) or
@@ -96,6 +105,26 @@ def decode(text):
             return None
         return group, data
     return None
+
+
+def drop_valid(d):
+    return d["miss"] == sum(d[k] for k in SCHEMAS["fsdrop"][1].split()[2:])
+
+
+def edge_valid(d):
+    if d["draw"] != sum(d[k] for k in ("clip", "viewport", "panel", "strip")) or d["landscape"] > d["draw"]:
+        return False
+    for key in EDGE_SIZES:
+        value = d.get(key, 0)
+        if value:
+            w, h = value >> 16, value & 65535
+            if not (0 < w <= 16384 and 0 < h <= 16384):
+                return False
+            if key == "okWH" and (min(w, h) > 2048 or max(w, h) > 3072 or
+                                  sorted((w, h)) == [2032, 3048] or
+                                  (max(w, h) <= 3048 and w*h < 2032*3048)):
+                return False
+    return True
 
 
 def emitted_valid(d):
@@ -214,6 +243,14 @@ def summarize(records):
             continue
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
+        if kind in ("fsdrop", "fsedge"):
+            valid = drop_valid if kind == "fsdrop" else edge_valid
+            if not valid(delta) or not all(valid(row) for _, row in rows):
+                out[kind] = dict(samples=len(rows), status="incomplete")
+                continue
+            if kind == "fsedge":
+                # Last dimensions are snapshots. They can be older than this interval.
+                result["last_sizes"] = {k: [b[k] >> 16, b[k] & 65535] for k in EDGE_SIZES if b[k]}
         if kind in ("rotcost", "fsemit"):
             valid = cost_valid if kind == "rotcost" else emitted_valid
             if not valid(delta) or not all(valid(row) for _, row in rows):

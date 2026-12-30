@@ -24,10 +24,13 @@ static int fromFixture(const char *name, void *out, size_t *size, void *, size_t
 #undef sysctlbyname
 
 #define MTLTextureDescriptor ShengR26MockDescriptor
-struct NmV2ResourceInfo { uint64_t token_id, gpu_va; };
+struct NmV2ResourceInfo { uint64_t token_id, gpu_va, size_bytes=65536u; };
+#define NMV2_LOCK_RAW(guard) if (true)
+enum {MTLStorageModeMemoryless=3};
 enum {MTLPixelFormatRGBA16Float=115, MTLTextureType2D=2};
 @interface MTLTextureDescriptor : NSObject
 @property NSUInteger width,height,depth,arrayLength,textureType,pixelFormat,sampleCount,mipmapLevelCount;
+@property NSUInteger storageMode;
 @end
 @implementation MTLTextureDescriptor @end
 @interface NMV2Texture : NSObject {
@@ -41,6 +44,9 @@ enum {MTLPixelFormatRGBA16Float=115, MTLTextureType2D=2};
   MTLTextureDescriptor *_desc;
   const void *_iosurface,*_parentBuffer,*_iosurfaceShadowRoot,*_plane1ShadowRoot;
   NmV2ResourceInfo _fakeSnap;
+  NmV2ResourceInfo _res;
+  bool _backingPurged;
+  const void *_iosurfaceRoot;
   uint32_t _fakeDW[16];
   BOOL _packed;
 }
@@ -80,7 +86,9 @@ enum {MTLPixelFormatRGBA16Float=115, MTLTextureType2D=2};
 @end
 @implementation NMV2RenderPipelineState @end
 struct Slots { __unsafe_unretained NMV2Texture *fragmentTextures[128];
-               __unsafe_unretained NMV2SamplerState *fragmentSamplers[16]; };
+               __unsafe_unretained NMV2SamplerState *fragmentSamplers[16];
+               struct { double originX, originY, width, height; } viewports[1];
+               struct { size_t x,y,width,height; } scissors[1]; };
 @interface NMV2RenderCommandEncoder : NSObject {
 @public
  NMV2RenderPipelineState *_pipeline;
@@ -89,6 +97,11 @@ struct Slots { __unsafe_unretained NMV2Texture *fragmentTextures[128];
  bool _shengR3Target;
  Slots *_slots;
  size_t _renderWidth,_renderHeight;
+#if SHENG_TEST_EDGE
+ bool _shengUVEdge;
+ ShengFSDrop _shengUVLastDrop;
+ unsigned _viewportCount, _scissorCount, _singleSampleResolveCount;
+#endif
  __unsafe_unretained NMV2Texture *_colorAttachments[8], *_resolveAttachments[8];
 }
 @end
@@ -224,6 +237,72 @@ static void test(unsigned expected) {
         q->_shengUVFamily=group;
         p->_shengUVPeer=q;
         assert(!run(0u,1u) && !run(1u,1u) && run(2u,1u));
+#if SHENG_TEST_EDGE
+        d->_res={3,0x20000000000ULL};
+        auto target=[&](size_t width,size_t height) {
+            e->_renderWidth=b.width=width;
+            e->_renderHeight=b.height=height;
+        };
+        target(2048,3072);
+        if (group!=1u) {
+            assert(!run(2,1) && !e->_shengUVEdge);
+        } else {
+            // The target grows and shrinks without changing the source.
+            for (bool transpose : {false,true}) {
+                for (unsigned w=2016; w<=2052; ++w) {
+                    for (unsigned h=3008; h<=3076; ++h) {
+                        target(transpose?h:w,transpose?w:h);
+                        const bool old = h<=3048 && w*h<2032u*3048u;
+                        const bool widened = !old && w<=2048 && h<=3072 &&
+                                             !(w==2032 && h==3048);
+                        assert(run(2,1)==(old || widened));
+                        assert(e->_shengUVEdge==widened);
+                    }
+                }
+            }
+            target(2048,3024);
+            assert(run(2,1) && !e->_shengUVEdge);
+            target(2048,3025);
+            assert(run(2,1) && e->_shengUVEdge);
+            target(2048,3072);
+            assert(!run(0,1));
+            assert(!run(1,1) && !e->_shengUVEdge);
+            assert(!run(2,0) && !e->_shengUVEdge);
+            assert(run(2,1) && e->_shengUVEdge);
+            e->_renderWidth=2032; e->_renderHeight=3048;
+            const auto clipped=shengEdge.clip.load();
+            assert(run(2,1) && shengEdge.clip==clipped+1);
+            target(2048,3072);
+            e->_viewportCount=e->_scissorCount=1;
+            slots.viewports[0]={0,0,2032,3048}; slots.scissors[0]={0,0,2032,3048};
+            const auto viewed=shengEdge.viewport.load();
+            assert(run(2,1) && shengEdge.viewport==viewed+1);
+            slots.scissors[0].width=2031;
+            assert(run(2,1) && shengEdge.viewport==viewed+1);
+            e->_viewportCount=e->_scissorCount=0;
+            auto refuse=[&](auto &v, auto bad) {
+                auto saved=v; v=bad;
+                assert(!run(2,1) && !e->_shengUVEdge);
+                v=saved;
+            };
+            refuse(d->_res.token_id,1u); refuse(d->_res.token_id,2u);
+            refuse(d->_res.gpu_va,s->_fakeSnap.gpu_va+8);
+            refuse(d->_res.gpu_va,s->_gpuRotPhysView.gpu_va-128);
+            refuse(d->_res.gpu_va,UINT64_MAX-8);
+            refuse(d->_res.size_bytes,0u); refuse(d->_backingPurged,true);
+            refuse(d->_iosurfaceRoot,&n); refuse(d->_rotation,3u);
+            refuse(e->_renderWidth,2049); refuse(e->_renderHeight,3073);
+            refuse(e->_singleSampleResolveCount,1u);
+            refuse(d->_hasIosurfaceBacking,true); refuse(s->_rotation,0u);
+            refuse(s->_gpuRotMode,1u); refuse(s->_packed,NO);
+            refuse(sampler->_params.unnormalized_coords,true);
+            b.storageMode=MTLStorageModeMemoryless; assert(!run(2,1)); b.storageMode=0;
+            b.mipmapLevelCount=2; assert(!run(2,1)); b.mipmapLevelCount=1;
+            f->_shengUVTag=0x30000; assert(!run(2,1)); f->_shengUVTag=0x30001;
+            assert(shengEdge.draw==shengEdge.clip+shengEdge.viewport+shengEdge.panel+shengEdge.strip);
+        }
+        target(1016,1524);
+#endif
         assert(run(2u,0u)==(group!=1u));
         s->_rotation=0;
         assert(!run(2u,1u));
