@@ -78,7 +78,16 @@ def policy(work):
     require(pins["unixnu"]["commit"] == CORE and pins["nativemetal"]["commit"] == METAL, "companion pin changed")
     probe = (DEVICE / "package/GpuPowerProbe.cpp").read_text()
     verify_targets(probe)
-    for snippet in ("sheng_gpu_dcvs_span_init(&dcvsSpan, span);", "sheng_gpu_dcvs_span_reset(&dcvsSpan);",
+    # A complete sleep and a brief quiesce have independent reset sites.
+    reset = "sheng_gpu_dcvs_span_reset(&dcvsSpan);"
+    wake = probe.index("if (wasSleeping) {", probe.index("sheng_gpu_dcvs_span_init(&dcvsSpan, span);"))
+    wait = probe.index("(void)waitForGpuDemand(", wake)
+    resync = probe.index("if (sheng_interaction::syncLevel(", wait)
+    sample = probe.index("const uint64_t busy = gpuBusyTicks()", resync)
+    require(probe.count(reset) == 2 and probe[wake:wait].count(reset) == 1
+            and probe[resync:sample].count(reset) == 1,
+            "expected one DCVS reset on wake and one in R26 level resync")
+    for snippet in ("sheng_gpu_dcvs_span_init(&dcvsSpan, span);",
                     "sheng_gpu_dcvs_span_record(&dcvsSpan, busyNs, ns, kGpuMHz[cur], active);",
                     "const uint64_t need = spanSample.need_mhz;", "sheng_gpu_busy_pm, spanSample.busy_pm,"):
         require(probe.count(snippet) == 1, "check DCVS integration: " + snippet)

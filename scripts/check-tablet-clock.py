@@ -18,8 +18,12 @@ def extract(body, start, end):
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--tree", type=Path, required=True)
-    tree = args.parse_args().tree.resolve(strict=True)
-    kernel = tree / ".cache/xnu-work"
+    args.add_argument("--xnu-work", type=Path, help="already patched kernel sources for this configuration")
+    a = args.parse_args()
+    tree = a.tree.resolve(strict=True)
+    kernel = a.xnu_work or tree / ".cache/xnu-work"
+    if not (kernel / "osfmk/kern/sched_prim.c").is_file():
+        args.error("provide --xnu-work pointing to the matching patched XNU tree")
     driver = tree / "drivers/NativeIOA2Audio"
     cpus = DEVICE / "tests/tablet-cpu"
     source = (kernel / "osfmk/kern/sched_prim.c").read_text()
