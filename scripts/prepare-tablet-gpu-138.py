@@ -15,7 +15,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 
 DEVICE = Path(__file__).resolve().parents[1]
-PATCH = DEVICE / "patches/tablet-gpu/native-metal-138.patch"
+PATCH = DEVICE / "patches/tablet-gpu/comparison/native-metal-138.patch"
 PATH = "cpp/pm4-a740/src/emitter.cpp"
 BASE = "6e484f522ef620d1fa93a58a32f3f27ea054b43e"
 MERGED = "19d7e705ad716b3659908a7bc2eb7536de0b65e0"

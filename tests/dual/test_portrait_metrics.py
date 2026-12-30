@@ -25,8 +25,8 @@ def result(kind, start, end):
 
 class Checks(unittest.TestCase):
     def test_emitter_field_names_and_order(self):
-        patches = ROOT / "patches/tablet-gpu"
-        names = ("sheng-fs-uv-r26" + k + ".patch" for k in ("mix", "emit", "edge"))
+        patches = ROOT / "patches/tablet-gpu/runtime"
+        names = ("portrait-sampling.patch", "sheng-fs-uv-r26edge.patch")
         code = "\n".join(line[1:] for file in names for line in
                          (patches / file).read_text().splitlines() if line.startswith('+'))
         for kind in ("fsmix", "rotcost", "fsemit", "fsedge", "fsdrop"):

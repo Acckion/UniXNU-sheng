@@ -359,8 +359,13 @@ def compile_cpp_asm(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
-interaction = os.environ.get("SHENG_R26", "0")
-if interaction not in ("0", "1") or (interaction == "1" and (MACOS or BUILD != "24A446")):
+# Incremental local assemblies also expose the board via UNIXNU_DEVICE.
+if os.environ.get("UNIXNU_DEVICE"):
+    sys.path.append(str(Path(os.environ["UNIXNU_DEVICE"]) / "scripts"))
+from sheng_graphics import kernel_interaction
+
+interaction = "1" if kernel_interaction(os.environ) else "0"
+if interaction == "1" and (MACOS or BUILD != "24A446"):
     raise ValueError("SHENG_R26 requires the 24A446 sheng build")
 interaction_extra = ("-DSHENG_R26=1",) if interaction == "1" else ()
 ui_extra = interaction_extra + ('-DSHENG_UI_POLICY=1',) if not MACOS and BUILD == '24A446' else ()

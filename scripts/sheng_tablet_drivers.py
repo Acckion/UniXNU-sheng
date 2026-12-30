@@ -15,11 +15,11 @@ SUBMIT = "NativeAdrenoSubmit.cpp"
 USERCLIENT = "NativeAdrenoUserClient.cpp"
 PROFILES = {
     USERCLIENT: ("ddb6fb1c21ebbbc2a5334a2d907f12742bfb3ea236d6f835ccd337481c2aa441",
-                 "tablet-gpu/a740-dpu-query.patch"),
+                 "tablet-gpu/driver/a740-dpu-query.patch"),
     SUBMIT: ("42778c8bd47f5b51a8a8a9642a0d9b642babfb1aa10aae01244ff71fc40ba2ec",
-             "tablet-gpu/a740-phase-timing.patch"),
+             "tablet-gpu/driver/a740-phase-timing.patch"),
     MEMORY: ("12faa5a22331f716fa7a3a045c1fc604dfb64fd90e0ce8f72b1b504266c30d35",
-             "tablet-gpu/a740-owned-spans.patch"),
+             "tablet-gpu/driver/a740-owned-spans.patch"),
     AWDL: ("094bd6cccfee915d433c26cf99c5cbd5d43b3c13f4e25835e2ab3a4462c20631",
            "tablet-awdl/cn-discovery.patch"),
     DISPLAY: ("0b68e10cb4eafb8ab71b130fcefe479017b37faea72118f8edab29f410c6b1a7",

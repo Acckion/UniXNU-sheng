@@ -1,5 +1,16 @@
+Combined from the following sheng inputs at 7f6bdc6:
+  sheng-functions.patch
+  sheng-air.patch
+  air-empty-blocks.patch
+
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Base: https://github.com/UniXNU/NativeMetal/commit/19d7e705ad716b3659908a7bc2eb7536de0b65e0
+Keep the intended control flow when a NIR block has no instructions.
+The upstream license and disclaimer are in LICENSE.
+
 diff --git a/cpp/air-to-nir/src/air_metadata.cpp b/cpp/air-to-nir/src/air_metadata.cpp
-index 1af7269..311f632 100644
+index 1af726965798ed3c5d203ec46eea2c61c3223c5c..311f6323bb8d7cfb415bc3f449676a4f1e4b181f 100644
 --- a/cpp/air-to-nir/src/air_metadata.cpp
 +++ b/cpp/air-to-nir/src/air_metadata.cpp
 @@ -523,6 +523,37 @@ void parse_entry_list(AirModule &mod, const std::string &named_key, AirStage sta
@@ -41,7 +52,7 @@ index 1af7269..311f632 100644
      (void)err;
      mod.entries.clear();
 diff --git a/cpp/air-to-nir/src/air_to_nir.cpp b/cpp/air-to-nir/src/air_to_nir.cpp
-index 360e292..30256c8 100644
+index a5bb98b5b28429752bb761a1a824b5b3a3ce095a..2d2056a3025152ddaf5387f37b936fa39c1dd47d 100644
 --- a/cpp/air-to-nir/src/air_to_nir.cpp
 +++ b/cpp/air-to-nir/src/air_to_nir.cpp
 @@ -16,6 +16,8 @@
@@ -53,7 +64,7 @@ index 360e292..30256c8 100644
  #ifdef NM_AIR_HAS_MESA
  
  namespace {
-@@ -4150,6 +4152,59 @@ private:
+@@ -4184,6 +4186,59 @@ private:
          return true;
      }
  
@@ -113,7 +124,7 @@ index 360e292..30256c8 100644
      bool bind_entry_args(const AirFunction &fn, std::unordered_map<uint32_t, AirVal> &vals) {
          uint32_t next_frag_var = 0;
          uint32_t next_vert_attr = 0;
-@@ -4244,6 +4299,44 @@ private:
+@@ -4278,6 +4333,44 @@ private:
          // and reserves all fixed bindless buffer/array slots before compacting scalar samplers/textures).
          // Pass 1: scalar samplers (highest priority for <16 CAT5_BINDLESS_IMM).
          // Pass 2: scalar textures (second priority for <16 CAT5_BINDLESS_IMM).
@@ -158,7 +169,7 @@ index 360e292..30256c8 100644
          for (uint8_t cur_pass = 0u; cur_pass <= 2u; ++cur_pass) {
              for (const auto &ra : resolved_args) {
                  if (ra.pass != cur_pass) continue;
-@@ -9605,7 +9698,36 @@ private:
+@@ -10151,7 +10244,36 @@ private:
          };
  
          if (ret_val.is_agg) {
@@ -195,7 +206,7 @@ index 360e292..30256c8 100644
                  if (om.struct_elem_index < ret_val.agg.size()) {
                      if (!emit_one(om, ret_val.agg[om.struct_elem_index])) return false;
                  }
-@@ -10284,6 +10406,57 @@ private:
+@@ -10887,6 +11009,57 @@ private:
                  return true;
              }
              case InstKind::Load: {
@@ -253,7 +264,7 @@ index 360e292..30256c8 100644
                  AirVal pv = get_val(fn, vals, inst.operands[0]);
                  if (!pv.is_ptr) return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "Load from non-pointer");
                  if (!lower_load(pv.ptr, inst.type_id, inst.alignment, res, inst.value_id)) return false;
-@@ -10501,16 +10674,6 @@ private:
+@@ -11104,16 +11277,6 @@ private:
                      if (inst.value_id != 0) vals[inst.value_id] = make_zero_val(inst.type_id);
                      return true;
                  }
@@ -270,7 +281,7 @@ index 360e292..30256c8 100644
                  struct VftResolved {
                      const AirModule *mod = nullptr;
                      const AirFunction *fn = nullptr;
-@@ -10519,30 +10682,76 @@ private:
+@@ -11122,30 +11285,76 @@ private:
                      bool is_empty = false;
                  };
                  std::vector<VftResolved> targets;
@@ -366,7 +377,7 @@ index 360e292..30256c8 100644
                  }
                  auto invoke_vft_target = [&](const VftResolved &t, AirVal &ret_out) -> bool {
                      if (t.is_empty) {
-@@ -10554,7 +10763,8 @@ private:
+@@ -11157,7 +11366,8 @@ private:
                      }
                      return inline_call_target(*t.mod, *t.fn, cargs, inst.type_id, ret_out, t.fcs);
                  };
@@ -377,10 +388,10 @@ index 360e292..30256c8 100644
                  if (targets.size() == 1 || (eval_const_u64(idx_def, const_idx) && const_idx < targets.size())) {
                      const size_t pick = (targets.size() == 1) ? 0u : static_cast<size_t>(const_idx);
 diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
-index 716e402..6441bed 100644
+index 8f29c632e4555f4dd3034ab9679241608b31790c..6a3b50f3d5f93ce4c62cf27d5f3d3e4b6d69efbd 100644
 --- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
 +++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
-@@ -691,6 +691,7 @@ const char *nm_air_compiler_revision(void) {
+@@ -699,6 +699,7 @@ const char *nm_air_compiler_revision(void) {
          if (early_preamble_disabled()) tag += "-noep";
          if (a740_early_preamble_enabled() && !early_preamble_disabled()) tag += "-a740ep";
          if (a740_preamble_consts_enabled() && !no_pre) tag += "-a740pre";
@@ -389,10 +400,70 @@ index 716e402..6441bed 100644
          return (pos != std::string::npos) ? (tag + base.substr(pos)) : (tag + "-" + base);
      }();
 diff --git a/cpp/air-to-nir/src/ir3_pipeline.cpp b/cpp/air-to-nir/src/ir3_pipeline.cpp
-index a9f979b..42d165e 100644
+index 98011050ac5a15ae135c9bff0cce8e1195f4af5e..b80cd68a5903b33c50c66335e16656b8583a0ec7 100644
 --- a/cpp/air-to-nir/src/ir3_pipeline.cpp
 +++ b/cpp/air-to-nir/src/ir3_pipeline.cpp
-@@ -5785,6 +5785,31 @@ bool run_frontend_nir_passes(nir_shader *nir, std::string &budget_err,
+@@ -35,6 +35,13 @@ namespace nm::air {
+ #ifdef NM_AIR_HAS_MESA
+ namespace {
+ 
++// Mesa's nir_after_block_before_jump queries the last instruction before
++// checking it. An empty latch or predecessor has no instruction node.
++inline nir_cursor after_block_before_jump_or_empty(nir_block *block) {
++    if (exec_list_is_empty(&block->instr_list)) return nir_after_block(block);
++    return nir_after_block_before_jump(block);
++}
++
+ std::string nir_to_string(nir_shader *s) {
+     char *buf = nullptr;
+     size_t len = 0;
+@@ -2889,7 +2896,7 @@ bool canonicalize_toggle_phi_loops(nir_shader *nir) {
+             nir_phi_instr *iv = nir_phi_instr_create(nir);
+             nir_def_init(&iv->instr, &iv->def, 1, 32);
+ 
+-            b.cursor = nir_after_block_before_jump(latch_blk);
++            b.cursor = after_block_before_jump_or_empty(latch_blk);
+             nir_def *iv_next = nir_iadd_imm(&b, &iv->def, 1);
+ 
+             nir_phi_instr_add_src(iv, pre_blk, zero);
+@@ -3597,7 +3604,7 @@ bool opt_loop_strength_reduction(nir_shader *nir) {
+                         acc_def = it->second;
+                     } else {
+                         if (new_phi_count >= 2u) continue;
+-                        b.cursor = nir_after_block_before_jump(pre_blk);
++                        b.cursor = after_block_before_jump_or_empty(pre_blk);
+                         nir_def *base = c.off_def ? nir_iadd(&b, c.init_def, c.off_def) : c.init_def;
+                         nir_def *acc_init = nir_imul(&b, base, c.stride_def);
+                         nir_def *acc_step = nir_imul(&b, c.step_def, c.stride_def);
+@@ -3666,6 +3673,7 @@ bool check_unroll_loop_safety(nir_loop *loop, nir_if *&out_exit_if,
+                     nir_cf_node *n = exec_node_data(nir_cf_node, exec_list_get_head(bl), node);
+                     if (n->type != nir_cf_node_block) return false;
+                     nir_block *b = nir_cf_node_as_block(n);
++                    if (exec_list_is_empty(&b->instr_list)) return false;
+                     nir_instr *first = nir_block_first_instr(b);
+                     nir_instr *last = nir_block_last_instr(b);
+                     return first && first == last && first->type == nir_instr_type_jump &&
+@@ -4080,7 +4088,7 @@ bool opt_partial_unroll_4x(nir_shader *nir) {
+ 
+             // Build dynamic trip count in pre_blk with 64-bit overflow guard when step_val > 1
+             // and reject ieq/ine on bottom-tested post-increment loops (wraparound hazard).
+-            b.cursor = nir_after_block_before_jump(pre_blk);
++            b.cursor = after_block_before_jump_or_empty(pre_blk);
+             auto ceil_div_pow2_step = [&](nir_def *span32) -> nir_def * {
+                 if (step_shift == 0u) return span32;
+                 nir_def *num64 = nir_iadd_imm(&b, nir_u2u64(&b, span32), static_cast<int64_t>(step_val - 1u));
+@@ -4160,7 +4168,9 @@ bool opt_partial_unroll_4x(nir_shader *nir) {
+             }
+ 
+             nir_lower_phis_to_regs_block(header_blk, true);
+-            nir_instr *last_j = nir_block_last_instr(nir_loop_last_block(loop));
++            nir_block *last_block = nir_loop_last_block(loop);
++            nir_instr *last_j = exec_list_is_empty(&last_block->instr_list)
++                ? nullptr : nir_block_last_instr(last_block);
+             if (last_j && last_j->type == nir_instr_type_jump) {
+                 nir_instr_remove(last_j);
+             }
+@@ -5788,6 +5798,31 @@ bool run_frontend_nir_passes(nir_shader *nir, std::string &budget_err,
      mark_readonly_global_loads(nir);
      nir_lower_global_vars_to_local(nir);
      nir_opt_deref(nir);
@@ -424,7 +495,34 @@ index a9f979b..42d165e 100644
      nir_opt_find_array_copies(nir);
      nir_opt_copy_prop_vars(nir);
      nir_opt_dead_write_vars(nir);
-@@ -12653,6 +12678,16 @@ LoweringResult compile_air_entry_to_ir3(void *mesa_ir3_compiler,
+@@ -9981,7 +10016,7 @@ void loop_iv_strength_reduce(nir_shader *nir) {
+                     return nir_imul_imm(&b, sum, common_stride);
+                 };
+ 
+-                b.cursor = nir_after_block_before_jump(preheader);
++                b.cursor = after_block_before_jump_or_empty(preheader);
+                 nir_def *addr_init = emit_scaled(init_def);
+                 std::unordered_map<nir_def *, nir_def *> bound_to_end;
+                 for (const ExitCmp &ec : exit_cmps) {
+@@ -10465,7 +10500,7 @@ bool promote_f2f32_loop_phis(nir_shader *nir) {
+                     if (mit != edge_memo.end()) {
+                         conv = mit->second;
+                     } else {
+-                        b.cursor = nir_after_block_before_jump(psrc->pred);
++                        b.cursor = after_block_before_jump_or_empty(psrc->pred);
+                         if (dins && dins->type == nir_instr_type_undef) {
+                             conv = nir_undef(&b, 1u, 32u);
+                         } else {
+@@ -11041,7 +11076,7 @@ bool promote_fp16_subnormal_chains(nir_shader *nir) {
+                 if (it != f32_map.end()) {
+                     f32v = it->second;
+                 } else {
+-                    b.cursor = nir_after_block_before_jump(psrc->pred);
++                    b.cursor = after_block_before_jump_or_empty(psrc->pred);
+                     f32v = convert_to_f32(b, sv);
+                 }
+                 nir_phi_instr_add_src(nphi, psrc->pred, f32v);
+@@ -12692,6 +12727,16 @@ LoweringResult compile_air_entry_to_ir3(void *mesa_ir3_compiler,
          }
      }
  
@@ -441,3 +539,81 @@ index a9f979b..42d165e 100644
      res.ir3_bytes.resize(v->info.size);
      std::memcpy(res.ir3_bytes.data(), v->bin, v->info.size);
  
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 7e0f3c5677d259cdfbd8c0d570aa75a212757479..c6c6a70acf3b5d54ed8b674fce6063cfb3d14f9e 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -319,9 +319,10 @@ public:
+         const char *name,
+         bool adoptRtPolicy = true,
+         qos_class_t qos = QOS_CLASS_USER_INTERACTIVE,
+-        int32_t fixedImportance = -1) {
++        int32_t fixedImportance = -1,
++        size_t minimumStack = 0) {
+         std::shared_ptr<RealtimeExecutor> e(new RealtimeExecutor(name, adoptRtPolicy, qos, fixedImportance));
+-        if (!e->start()) return nullptr;
++        if (!e->start(minimumStack)) return nullptr;
+         return e;
+     }
+ 
+@@ -379,9 +380,17 @@ private:
+           qos_(qos),
+           fixedImportance_(fixedImportance) {}
+ 
+-    bool start() {
++    bool start(size_t minimumStack) {
+         pthread_attr_t attr;
+         if (pthread_attr_init(&attr) != 0) return false;
++        // Only the submit worker enters Rust's nested batch builder. Darwin's
++        // default pthread stack can hit its guard there in debug builds.
++        size_t stackBytes = 0;
++        if (minimumStack && (pthread_attr_getstacksize(&attr, &stackBytes) != 0 ||
++            (stackBytes < minimumStack && pthread_attr_setstacksize(&attr, minimumStack) != 0))) {
++            pthread_attr_destroy(&attr);
++            return false;
++        }
+         (void)pthread_attr_set_qos_class_np(&attr, qos_, 0);
+         (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+ #if NM_V2_HOST_TEST
+@@ -25442,6 +25451,10 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
+     fn->_stitchData = src->_stitchData;
+     fn->_constantValuesSnapshot = src->_constantValuesSnapshot;
+     NMV2_LOCK(src) {
++#if NM_V2_HAS_AIR_COMPILER
++        fn->_binningVariant = src->_binningVariant;
++        fn->_binningVariantAttempted = src->_binningVariantAttempted;
++#endif
+         fn->_appleFunction = src->_appleFunction;
+         fn->_glirData = src->_glirData;
+         fn->_glirPluginData = src->_glirPluginData;
+@@ -25517,6 +25530,11 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
+     fn->_argbufTpPtrCount = src->_argbufTpPtrCount;
+     memcpy(fn->_directUbos, src->_directUbos, sizeof(fn->_directUbos));
+     fn->_directUboCount = src->_directUboCount;
++    // A cached compiled function must carry the same specialization as a cold compile.
++    fn->_uboSpecCount = src->_uboSpecCount;
++    memcpy(fn->_uboSpecSlots, src->_uboSpecSlots, sizeof(fn->_uboSpecSlots));
++    memcpy(fn->_uboSpecOffsets, src->_uboSpecOffsets, sizeof(fn->_uboSpecOffsets));
++    memcpy(fn->_uboSpecValues, src->_uboSpecValues, sizeof(fn->_uboSpecValues));
+     fn->_directUboRefBufMask = src->_directUboRefBufMask;
+     fn->_uboSlotMask = src->_uboSlotMask;
+     memcpy(fn->_uboSlotSizes, src->_uboSlotSizes, sizeof(fn->_uboSlotSizes));
+@@ -48417,7 +48435,8 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+     }
+     dispatch_queue_set_specific(q->_submitQueue, &kNMV2SubmitQueueKey, (__bridge void *)q, nullptr);
+     if (st && st->_useRealtimeExecutors) {
+-        q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create("org.blu-sharky.NativeAdrenoMetalV2.rt-submit");
++        q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create(
++            "org.blu-sharky.NativeAdrenoMetalV2.rt-submit", true, QOS_CLASS_USER_INTERACTIVE, -1, 2u << 20);
+         q->_rtCallbackExecutor = nm_v2_rt_sync::RealtimeExecutor::create("org.blu-sharky.NativeAdrenoMetalV2.rt-callback");
+     } else {
+         // v413: Dedicated fixed-priority non-decaying submit pthread (base 31 + 17 = PRI 48R)
+@@ -48433,7 +48452,7 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+         }();
+         if (sSubmitFixedImp >= -1) {
+             q->_rtSubmitExecutor = nm_v2_rt_sync::RealtimeExecutor::create(
+-                "org.blu-sharky.NativeAdrenoMetalV2.submit", false, QOS_CLASS_USER_INTERACTIVE, sSubmitFixedImp);
++                "org.blu-sharky.NativeAdrenoMetalV2.submit", false, QOS_CLASS_USER_INTERACTIVE, sSubmitFixedImp, 2u << 20);
+         }
+     }
+     q->_maxCommandBufferCount = 64;

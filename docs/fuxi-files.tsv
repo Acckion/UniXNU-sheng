@@ -163,7 +163,7 @@ package/VideoToolboxProbe.cpp	6ba48aeb6d06b21b8b37d502db42175ce69950fa	tablet	pa
 package/WcnPower.h	175fbfef06028cb9708aaf6efa66817884cb3880	same	package/WcnPower.h
 package/WifiAwdl.cpp	6c1801d093504bdc06bed217053b28a52d87c14d	adapted	package/WifiAwdl.cpp
 package/WifiAwdl.h	fcfb299615254f31ed51d7ffa8ee230b8a0bf3bb	same	package/WifiAwdl.h
-package/WifiAwdlCore.h	5ddf80e3ff12e41239c552479d42ca469bb9362e	same	package/WifiAwdlCore.h
+package/WifiAwdlCore.h	5ddf80e3ff12e41239c552479d42ca469bb9362e	tablet	package/WifiAwdlCore.h
 package/WifiAwdlIoucRing.h	5c968aacd002521829f67a28bc7c2e1f704b14ff	same	package/WifiAwdlIoucRing.h
 package/WifiFirmware.c	5161d78eeca8b329ca8dd2471c0f069f1b92bf48	tablet	package/WifiFirmware.c
 package/WifiFirmware.h	da5fd457f72f1bdc2f8e78882d1177c8c4d72c77	same	package/WifiFirmware.h

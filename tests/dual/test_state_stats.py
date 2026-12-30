@@ -52,7 +52,7 @@ class StateStats(unittest.TestCase):
         self.assertEqual(parse(self.TIME,self.TIME2.replace("ns=8000000","ns=7250000"))["status"],"observed")
 
     def test_format(self):
-        text=(ROOT/'patches/tablet-gpu/sheng-state.patch').read_text()
+        text=(ROOT/'patches/tablet-gpu/runtime/a740-compositor.patch').read_text()
         for group in ("state","encode"):
             prefix,keys=stats.SCHEMAS[group]
             raw=re.findall('"('+re.escape(prefix)+' [^"]+)"',text)

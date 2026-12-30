@@ -100,7 +100,7 @@ def build(label):
     path.parent.mkdir(parents=True)
     shutil.copyfile(emitter,path)
     if label=='single':
-        patch=Path(__file__).resolve().parents[1]/'patches/tablet-gpu/optional-a740-single-tile.patch'
+        patch=Path(__file__).resolve().parents[1]/'patches/tablet-gpu/runtime/optional-a740-single-tile.patch'
         subprocess.run(['git','apply','--no-index',str(patch)],cwd=d,env=env,check=True)
     if label=='broad':
         # Isolate the two changed lines of Kerfand/NativeMetal d747d5b. No unrelated edits.

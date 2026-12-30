@@ -14,6 +14,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 import sheng_addon
+from sheng_graphics import Profile
+from sheng_graphics.recipe import verify_receipt
 from tablet_runtime import DISPLAY_ABI, ENDPOINT, digest, layout_version, temp_observer, type_observer, validate
 
 HERE = Path(__file__).resolve().parent
@@ -139,56 +141,22 @@ def verify(directory, tree, ipsw, seed):
     check(b"-earlyu32v1-relshuf1-poster2" in entries[PLUGIN + "/NativeAdrenoMetal"][1],
           "unchanged AIR cache namespace")
     info = json.loads(entries[PLUGIN + "/gpu-build.json"][1])
-    expected = [device / "patches/tablet-gpu" / name for name in
-                ("sheng-functions.patch", "sheng-air.patch", "air-empty-blocks.patch")]
-    expected.append(device / "scripts/tablet-graphics/native-metal-msl.patch")
-    expected.extend(device / "patches/tablet-gpu" / name for name in
-                    ("optional-a740-single-tile.patch", "a740-private-sampling.patch"))
-    expected.extend([device / "scripts/tablet-graphics/ShengRetireScratch.h",
-                     device / "patches/tablet-gpu/a740-retire-scratch.patch",
-                     device / "patches/tablet-gpu/fuxi-first-slot.patch",
-                     device / "patches/tablet-gpu/sheng-pass-index.patch",
-                     device / "scripts/tablet-graphics/ShengFetchRegions.h",
-                     device / "patches/tablet-gpu/sheng-compositor-coverage.patch",
-                     device / "scripts/tablet-graphics/ShengAirCache.h",
-                     device / "patches/tablet-gpu/fuxi-air-cache.patch",
-                     device / "scripts/tablet-graphics/ShengPassStats.h",
-                     device / "patches/tablet-gpu/sheng-viewport.patch",
-                     device / "patches/tablet-gpu/sheng-state.patch",
-                     device / "patches/tablet-gpu/a740-overlap-1a15702.patch",
-                     device / "patches/tablet-gpu/sheng-compose.patch"])
+    from sheng_refresh import ROTATION_MARKERS
+    profile = verify_receipt(device, report["graphics"], info["driver_rev"])
     driver = entries[PLUGIN + "/NativeAdrenoMetal"][1]
-    ui_probe = "sheng-ui-geometry.patch" in report["graphics"]["patches"]
-    import sheng_refresh as refresh
-    textures = "sheng-rotation-g3.patch" in report["graphics"]["patches"]
-    check(not textures or ui_probe, "the texture observer requires the UI variant")
-    if ui_probe:
-        expected.append(device / "patches/tablet-gpu/sheng-ui-geometry.patch")
-    if textures:
-        expected.append(device / "patches/tablet-gpu/sheng-rotation-g3.patch")
-    interaction = "sheng-fs-uv-paired.patch" in report["graphics"]["patches"]
-    if interaction:
-        check(textures, "R26 needs texture observation")
-        expected.extend(device / "patches/tablet-gpu" / p for p in (
-            "sheng-fs-uv-paired.patch", "a740-barriers.patch", "sheng-retained-scissor.patch",
-            "sheng-paired-clone.patch"))
-    portrait = "sheng-fs-uv-r26emit.patch" in report["graphics"]["patches"]
-    if portrait:
-        check(interaction, "R26D needs R26")
-        expected.extend(device / "patches/tablet-gpu" / ("sheng-fs-uv-r26" + stage + ".patch")
-                        for stage in ("mix", "query", "rim", "fixed", "emit"))
+    ui_probe = profile >= Profile.UI
+    textures = profile >= Profile.TEXTURES
+    interaction = profile >= Profile.INTERACTION
+    portrait = profile >= Profile.PORTRAIT
+    edge = profile >= Profile.TRANSITIONS
     for marker in (b"nmv2-sheng-fsmix-v1 ", b"nmv2-sheng-fsemit-v1 ", b"nmv2-sheng-rotcost-v1 ",
                    b"__nm_r26_no_", b"fixed_frag_lph_cph", b"simple_rim_lph"):
         check((marker in driver) == portrait, "mismatched R26D sampler")
-    edge = "sheng-fs-uv-r26edge.patch" in report["graphics"]["patches"]
-    if edge:
-        check(portrait, "R26E needs R26D")
-        expected.append(device / "patches/tablet-gpu/sheng-fs-uv-r26edge.patch")
     for marker in (b"nmv2-sheng-fsedge-v1 ", b"nmv2-sheng-fsdrop-v1 "):
         check((marker in driver) == edge, "mismatched R26E sampler")
     for marker in (b"nmv2-sheng-fsuv-v2 ", b"build-tag=dual-c26", b"build-tag=dual-b26", b"build-tag=dual-r26", b"__nm_r26_uv_"):
         check((marker in driver) == interaction, "mismatched R26 paired sampler")
-    for marker in refresh.ROTATION_MARKERS:
+    for marker in ROTATION_MARKERS:
         check(driver.count(marker) == int(textures), "mismatched texture observer")
     for marker in (b"nmv2-sheng-screen-v1 ", b"nmv2-sheng-blur-v1 ", b"CA_DISABLE_BACKDROP_COMPUTE",
                    b"build-tag=dual-b25"):
@@ -198,9 +166,6 @@ def verify(directory, tree, ipsw, seed):
                    b"nmv2-sheng-compose-v1 ", b"NATIVE_METAL_DISABLE_SHENG_COMPOSE",
                    b"NATIVE_METAL_SHENG_TILE_TRIAL"):
         check(marker in driver, "compositor statistics or viewport switch missing")
-    check(report["graphics"] == {"original": info["driver_rev"],
-                                 "patches": {p.name: digest(p) for p in expected}},
-          "NativeMetal sources changed since packaging")
     version = layout_version(entries["wifi-bin/sheng-selfcheck"][1])
     check(report.get("service_layout", 1) == version, "selfcheck receipt mismatch")
     probe = temp_observer(entries["wifi-bin/sheng-selfcheck"][1])

@@ -53,7 +53,7 @@ def prepare(root, out):
         src.parent.mkdir(parents=True)
         shutil.copyfile(base, src)
         if j != "base":
-            patch = (HERE.parents[2] / "patches/tablet-gpu/a740-private-sampling.patch"
+            patch = (HERE.parents[2] / "patches/tablet-gpu/runtime/a740-private-sampling.patch"
                      if j == "private" else HERE.parent / "pr147-upstream.patch")
             expect(digest(patch) == PATCHES[j], f"unexpected patch {patch}")
             subprocess.run(["git", "apply", "--no-index", "--whitespace=error", patch], cwd=d, check=True)
