@@ -1,3 +1,4 @@
+# sheng vs fuxi: Use sheng board firmware and checksums. Phone calibration and panel data are not interchangeable.
 # Firmware paths and SHA-256 digests for scripts/extract-files.py.
 # Files are written under .cache/firmware/.
 # Format: path|sha256. Prefix a path with - for an optional file.

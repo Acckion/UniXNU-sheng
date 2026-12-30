@@ -2,13 +2,15 @@
 
 [中文](README.zh-CN.md)
 
+<!-- sheng vs fuxi: keep the tablet dual-boot guide here. The phone image layout is incompatible with the sheng darwin partition. -->
+
 **ipados27-dual** is for a Wi-Fi Xiaomi Pad 6S Pro 12.4 with a separate `darwin` partition. Its B-slot menu starts iPadOS 27 after five seconds. To start HyperOS, select **Android** with Volume Up and confirm with Power. The [earlier R3 builds](docs/r3-handoff.md) used the wrong Data volume identity. Never install those images.
 
 | Need | Start here |
 | --- | --- |
 | Locate scripts and tests | [Project layout and offline checks](docs/project-layout.md) · [Test runner](scripts/check-tablet-suite.py) |
 | Choose graphics features | [Cumulative profiles](patches/tablet-gpu/series.toml) · Use `SHENG_GRAPHICS_PROFILE=transitions` for R26E. Existing flag sets remain supported. |
-| What changed from Xiaomi 13 | [Feature map](docs/fuxi-port.md) · [291 source entries](docs/fuxi-files.tsv) |
+| What changed from Xiaomi 13 | [Feature map](docs/fuxi-port.md) · [290 source entries](docs/fuxi-files.tsv) |
 | Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
 | Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
 | Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |

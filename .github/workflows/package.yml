@@ -1,3 +1,4 @@
+# sheng vs fuxi: Keep sheng firmware and RAM variants. The phone workflow targets V57AP and a different release layout.
 name: package
 
 # scripts/package.sh of this repository on a macOS runner, with UniXNU, NativeMetal

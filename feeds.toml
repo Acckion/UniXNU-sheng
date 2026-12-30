@@ -1,3 +1,4 @@
+# sheng vs fuxi: Pin the SM8550 feed used by the tablet component graph. Do not advance it implicitly with the phone snapshot.
 [[source]]
 kind = "soc"
 name = "sm8550"

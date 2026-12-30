@@ -1,3 +1,4 @@
+# sheng vs fuxi: Keep tablet inputs, local builds and device records out of Git. Tracked public reference fixtures stay explicit.
 # Build outputs and caches (re-derivable; nothing important lives here)
 /build/
 /Build/

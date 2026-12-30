@@ -6,7 +6,7 @@
 
 - [目录与开发入口](docs/project-layout.md)列出各模块、补丁顺序和离线检查。运行 `python3 -B scripts/check-tablet-suite.py --list` 可以查看测试列表。
 - [图形配置](patches/tablet-gpu/series.toml)按功能分六级。R26E 全部图形功能选择 `SHENG_GRAPHICS_PROFILE=transitions`，已有连续版本开关仍可用。
-- [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)记录了复用、平板替代、关闭和缺失的项目。
+- [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)按小米 13 的 `58bfdad` 核对 290 个同名路径，区分平板使用的代码与只供对照的文件。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
 - [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
