@@ -59,9 +59,17 @@ struct MemoryState {
 enum Index : unsigned {
     Profile, Valid, Windows, Frames, Boosted, Headroom, GoldPossible,
     GoldRequested, GoldRaised, Contacts, BcmReady, MemoryPossible,
-    MemoryRequested, MemorySent, TierOne, TierTwo, Limited, Failures, GpuBusy, Count
+    MemoryRequested, MemorySent, TierOne, TierTwo, Limited, Failures, GpuBusy,
+#if defined(SHENG_R26)
+    Adaptive, Sustained, ReleasedTail, ReducedLittle, ReducedGold, ReducedPrime, Eligible, LightIdle,
+#endif
+    Count
 };
+#if defined(SHENG_R26)
+static_assert(Count == 27u, "sync with sheng_perf.py");
+#else
 static_assert(Count == 19u, "sync with sheng_perf.py");
+#endif
 struct Counters {
     uint32_t v[Count];
 };

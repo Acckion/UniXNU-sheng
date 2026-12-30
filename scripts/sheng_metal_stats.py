@@ -16,6 +16,7 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "fsuv": ("nmv2-sheng-fsuv-v2", "n programs skipped reads tagged shape dynamic embedded noSampler badSampler badPack ready active slot1 slot2 slot3 later"),
     "rotpath": ("nmv2-sheng-rotpath-v1", "n target0 target1 target3 tGpu tShadow tPlain tLogical tPhysical tCrop fetch dirty barrier blit src0 src1 src3 anonymous cs0 cs1 cs3 csWrite csCap"),
     "rotpack": ("nmv2-sheng-rotpack-v1", "n vertex shared unknown write read view gpu shadow plain cold reversed covered copied physVA checked badVA badPitch badWH logical physical hwWH"),
     "rotsample": ("nmv2-sheng-rotsample-v1", "n same alias surface offPort offLand offPart absent slot0 one norm texel mixed none coord fb capture blur glass copy layer other"),
@@ -68,6 +69,8 @@ def decode(text):
             return None
         if group == "air" and (data["entries"] > 512 or data["bytes"] > 4194304):
             return None
+        if group == "fsuv" and not uv_valid(data):
+            return None
         if group == "screen":
             if (sorted([data["pw"], data["ph"]]) != [2032, 3048] or
                     any(not 0 < data[k] <= 16384 for k in "fw fh cw ch sw sh ww wh".split()) or
@@ -81,6 +84,16 @@ def decode(text):
             return None
         return group, data
     return None
+
+
+def uv_valid(d):
+    # Reads count bindings, shape counts draws. One binding may feed many draws.
+    # Atomic counters are individually sampled, so a torn sample is unusable.
+    return (d["tagged"] <= d["reads"] and
+            d["slot1"] + d["slot2"] + d["slot3"] + d["later"] <= d["reads"] and
+            d["active"] <= d["ready"] <= d["shape"] and
+            d["ready"] + d["noSampler"] + d["badSampler"] + d["badPack"] <= d["shape"] and
+            d["dynamic"] + d["embedded"] <= d["shape"])
 
 
 def blur_valid(d):
@@ -166,6 +179,12 @@ def summarize(records):
             continue
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
+        if kind == "fsuv":
+            if not uv_valid(delta):
+                out[kind] = dict(samples=len(rows), status="incomplete")
+                continue
+            result.update(read_bindings=delta["reads"], eligible_draws=delta["ready"],
+                          switched_draws=delta["active"])
         if kind == "blur":
             if any(r["policy"] != a["policy"] for _, r in rows) or not blur_valid(delta):
                 out[kind] = dict(samples=len(rows), status="incomplete")

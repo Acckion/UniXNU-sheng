@@ -264,7 +264,7 @@ def compare_metal(left, right):
                 plugin_sha256=hashlib.sha256(right[program][1]).hexdigest(), shader_pack_equal=True)
 
 
-def verify_perf_schema(kernel, *, governor=False):
+def verify_perf_schema(kernel, *, governor=False, interaction=False):
     """Match the linked format string to the host parser and replay a full row."""
     import sheng_perf as perf
 
@@ -276,13 +276,17 @@ def verify_perf_schema(kernel, *, governor=False):
         ui.kernel_tag(kernel)
         keys.extend(ui.LAYOUT)
         layout |= ui.LAYOUT
+    if interaction:
+        require(governor and kernel.count(ui.INTERACTION) == 1, "missing R26 controller")
+        keys.extend(ui.ECO_LAYOUT)
+        layout |= ui.ECO_LAYOUT
     require(set(keys) | {'lost'} == set(layout) and layout['lost'] == 3, 'unexpected telemetry columns')
     fields = [k + '=' + ','.join(perf.number_format(k, i) for i in range(layout[k])) for k in keys]
     expected = perf.LINE2 + ' '.join(fields).encode() + b' frames='
     require(kernel.count(perf.LINE2 + b'seq=') == 1 and expected + b'\0' in kernel
             and b' lost=%u,%u,%u\n\0' in kernel, 'linked telemetry format mismatch')
     widest = expected.replace(b'%llu', b'18446744073709551615').replace(b'%u', b'4294967295')
-    require(len(widest.replace(b'%d', b'-2147483648')) < 2900, 'telemetry prefix may be cut off')
+    require(len(widest.replace(b'%d', b'-2147483648')) < (2992 if interaction else 2900), 'telemetry prefix may be cut off')
     # A synthetic probe, never presented as a captured frame count.
     values = {k: [0]*layout[k] for k in keys}
     if governor:
@@ -298,7 +302,7 @@ def verify_perf_schema(kernel, *, governor=False):
                 numeric_fields=sum(layout.values()))
 
 
-def verify_producer_wake(previous, current):
+def verify_producer_wake(previous, current, *, retained=False):
     """Require the producer call at confirmed release in the linked arm64 binary."""
     from kc_image import Image, scan
 
@@ -321,7 +325,7 @@ def verify_producer_wake(previous, current):
         return dict(released=targets('dpu9ScanoutReleased'), early_poll=targets('dpu9PollLatched'))
 
     r19, r20 = calls(previous), calls(current)
-    require(r19 == dict(released=0, early_poll=0) and r20 == dict(released=1, early_poll=0),
+    require(r19 == dict(released=int(retained), early_poll=0) and r20 == dict(released=1, early_poll=0),
             'unexpected direct wakeup edge in the packed display driver')
     return dict(r19=r19, r20=r20)
 
@@ -375,8 +379,8 @@ def verify_tablet(a, work, inputs, label):
     image, source = inputs
     require(image != a.image and image.stat().st_size == menu.SLOT, 'independent menu required for ' + label)
     reference = argparse.Namespace(**vars(a))
-    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C", "R23", "R23P", "R24") else a.reference_uefi_fd
-    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C", "R23", "R23P", "R24") else "android"
+    reference.uefi_fd = a.uefi_fd if label in ("R18A", "R19", "R20", "R22", "R22C", "R23", "R23P", "R24", "R25T") else a.reference_uefi_fd
+    reference.default_os = "ipados" if label in ("R9I", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18A", "R19", "R20", "R22", "R22C", "R23", "R23P", "R24", "R25T") else "android"
     reference.image, reference.payload, reference.report = image, source, source.with_suffix('.json')
     work.mkdir()
     previous = json.loads(reference.report.read_text())
@@ -434,6 +438,87 @@ def compare_policy(before, after, target):
     require(set(old) == set(new) == set(payload.FILES) and {k for k in old if old[k] != new[k]} ==
             {payload.CONFIG, payload.KERNEL, payload.KERNEL + '.adt',
              payload.KERNEL + '.crypto-hmac.json'}, 'unexpected policy EFI change')
+
+
+def compare_interaction(before, after):
+    """R26 and its controls preserve the R25T display, memory and storage contract."""
+    def args(record, base):
+        tokens = record['kernel_args'].split()
+        tag = refresh.profile(tokens)
+        require(tag == refresh.TEXTURES if base else tag in refresh.PAIRED, 'incorrect interaction profile')
+        require(len({v.partition('=')[0] for v in tokens}) == len(tokens)
+                and any(x.startswith('epoch=') and x[6:].isdecimal() for x in tokens)
+                and len(record['kernel_args'].encode('ascii')) <= 1000, 'invalid interaction arguments')
+        return [x for x in tokens if not x.startswith(('epoch=', 'build-tag='))]
+    require(args(before, True) == args(after, False) and
+            before['tablet_model'] == after['tablet_model'], 'different R26 board or binding')
+    old, new = before['firmware_files'], after['firmware_files']
+    require(set(old) == set(new) == set(payload.FILES) and
+            {k for k in old if old[k] == new[k]} == {payload.SEED, payload.KERNEL + '.vroot'},
+            'unexpected R26 EFI changes')
+
+
+def verify_r25t(a, meta, work, new, actual, receipt):
+    """Re-extract both images, anchoring the check at the per-unit R25T archive."""
+    import sheng_display_mount as mount
+
+    image, source, report, repeated = a.reference_r25t
+    prior = json.loads(report.read_bytes())
+    require(report != repeated and not report.samefile(repeated)
+            and prior == json.loads(repeated.read_bytes()), 'R25T check receipts differ')
+    previous, verified, old = verify_tablet(a, work, (image, source), 'R25T')
+    require(verified == prior['image'] and prior['reference_r24']['tag'] == refresh.TEXTURES
+            and prior['reference_r24']['texture_probe']
+            and previous['kernel_sha256'] == prior['prelink']['candidate_sha256']
+            and prior['prelink']['independent_prelink']
+            and prior['storage']['required_partition'] == 'darwin'
+            and prior['storage']['compiled_data_volume_matches_seed']
+            and prior['storage']['previous_root_policy_equal'], 'unqualified R25T control')
+    compare_interaction(previous, meta)
+    for field in ('uefi_sha256', 'runtime_sha256', 'firmware_fd_sha256', 'bootshim_sha256',
+                  'qualified_driver_sha256', 'entries', 'timeout_ms', 'default', 'stock_kernel_equal'):
+        require(receipt[field] == verified[field], 'different menu input ' + field)
+    for tree in (old, new):
+        refresh.check_display({}, tree)
+        pack['check_memory'](tree)
+        chosen = pack['chosen'](tree)
+        require(len(chosen['random-seed']) == 256 and mount.ROTATION not in chosen and
+                int.from_bytes(chosen[mount.BOOT_KEY], 'little') == mount.BOOT and
+                int.from_bytes(tree[mount.PANEL][mount.ROTATION], 'little') == mount.NATIVE,
+                'unexpected R26 mounted orientation')
+    def normalized(tree):
+        return {p: {k: v for k, v in obj.items() if p != ('device-tree', 'chosen') or k != 'random-seed'}
+                for p, obj in tree.items()}
+    require(normalized(old) == normalized(new) and pack['chosen'](old)['random-seed'] !=
+            pack['chosen'](new)['random-seed'], 'R26 device tree drift or reused seed')
+    def entry(name):
+        data = subprocess.check_output(['mtype', '-i', work / 'verify.fat', '::/' + name])
+        require(hashlib.sha256(data).hexdigest() == previous['firmware_files'][name], 'R25T entry mismatch')
+        return data
+    addon = payload.KERNEL + '.gpuaddon'
+    before, after = read_addon(entry(addon)), read_addon(actual[addon])
+    metal = compare_metal(before, after)
+    path = 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal'
+    left, right = before[path][1], after[path][1]
+    require(hashlib.sha256(left).hexdigest() == prior['reference_r24']['plugin_sha256'], 'R25T Metal')
+    for marker in (*refresh.ROTATION_MARKERS, b'nmv2-sheng-compose-v1 ', b'nmv2-sheng-state-v1 ',
+                   b'nmv2-sheng-encode-v1 ', b'nmv2-sheng-screen-v1 ', b'nmv2-sheng-blur-v1 '):
+        require(left.count(marker) == right.count(marker) == 1, 'lost compositor signal')
+    for marker in (b'nmv2-sheng-fsuv-v2 ', b'build-tag=dual-c26', b'build-tag=dual-b26', b'build-tag=dual-r26', b'__nm_r26_uv_'):
+        require(marker in right and marker not in left, 'R26 compositor unavailable')
+    prior_kernel, kernel = entry(payload.KERNEL), actual[payload.KERNEL]
+    require(ui.INTERACTION not in prior_kernel and b'dual-r26\0' in kernel and b'dual-c26\0' in kernel,
+            'missing R26 scheduler selection')
+    check_gpu_tail(prior_kernel, kernel, 200)
+    verify_producer_wake(prior_kernel, kernel, retained=True)
+    schema = verify_perf_schema(kernel, governor=True, interaction=True)
+    tag = refresh.profile(meta['kernel_args'].split())
+    return dict(image=verified['file_sha256'], tag=tag, **metal, schema=schema,
+                controls={'adaptive': tag != refresh.BASELINE, 'correct_uv': tag == refresh.BALANCED},
+                display_degrees=[mount.NATIVE, mount.BOOT], supports_apt=True, vsync_hz=120,
+                gpu_input_ms=200, common_tree_except_seed=True, window_gib=10,
+                performance='needs-device', portrait='needs-device', temperature='needs-device')
+
 
 
 def verify_r24(a, meta, work, new, actual):
@@ -864,29 +949,32 @@ def main():
                    type=lambda v: Path(v).resolve(strict=True),
                    help='verify the R5 control built with the original R4 runtime')
     p.add_argument('--reference-uefi-fd', type=Path, help='pre-R18 32 MiB loader if absent from donor')
+    p.add_argument('--reference-r25t', nargs=4, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT', 'REPEAT'),
+                   type=lambda v: Path(v).resolve(strict=True),
+                   help='R26 only. Unpack an independently checked R25T control and compare its two receipts.')
     p.add_argument('--reference-r22c', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='R23 requires the R22C AIR and region control')
     p.add_argument('--reference-r22', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='R22C requires the region-only R22 control')
-    p.add_argument('--reference-r20', nargs=3, required=True, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
+    p.add_argument('--reference-r20', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
                    type=lambda v: Path(v).resolve(strict=True),
                    help='R22 requires the qualified R20 image, FAT payload and host receipt')
     p.add_argument('--reference-r19', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='verified 16 GiB R19 image, FAT payload and host receipt')
     p.add_argument('--reference-r18a', nargs=3, metavar=('IMAGE', 'PAYLOAD', 'RECEIPT'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='verified 16 GiB R18A image, FAT payload and host receipt')
     p.add_argument('--reference-r17', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='check the 16 GiB handoff against the R17 firmware and kernel')
     p.add_argument('--reference-r16', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='compare the input boost with the R16 panel release')
     p.add_argument('--reference-r15', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
-                   type=lambda v: Path(v).resolve(strict=True), required=True,
+                   type=lambda v: Path(v).resolve(strict=True),
                    help='check the four interface fields against the unchanged R15 kernel and runtime')
     p.add_argument('--reference-r14', nargs=2, metavar=('IMAGE', 'PAYLOAD'),
                    type=lambda v: Path(v).resolve(strict=True),
@@ -946,9 +1034,15 @@ def main():
             'different J820AP tree or speaker tuning')
     kernel = a.tree.parent / 'kernel/kernel.macho'
     native_path = a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
-    require(bool(a.policy_trial) == bool(a.reference_r23), 'missing or extraneous R23 control')
-    require(bool(a.policy_trial) == bool(a.reference_r23p), 'missing or extraneous R23P control')
-    require(not a.reference_r24 or a.policy_trial, 'extraneous R24 control')
+    if a.reference_r25t:
+        require(a.policy_trial and not any(v for k, v in vars(a).items()
+                if k.startswith('reference_r') and k != 'reference_r25t'), 'ambiguous R26 references')
+    else:
+        require(all((a.reference_r15, a.reference_r16, a.reference_r17, a.reference_r18a,
+                     a.reference_r19, a.reference_r20, a.reference_r22, a.reference_r22c)), 'missing reference')
+        require(bool(a.policy_trial) == bool(a.reference_r23), 'missing or extraneous R23 control')
+        require(bool(a.policy_trial) == bool(a.reference_r23p), 'missing or extraneous R23P control')
+        require(not a.reference_r24 or a.policy_trial, 'extraneous R24 control')
     if a.query_trial or a.policy_trial:
         control = hashfile(kernel)
         kernel, native_path = a.query_trial or a.policy_trial
@@ -1052,7 +1146,8 @@ def main():
         new = pack['read_adt'](actual[payload.KERNEL + '.adt'])
         require(meta.get('tablet_model') == pack['TABLET_MODEL'], 'unknown tablet model')
         comparison = pack['compare'](old, new, meta['tablet_model'], ipad_features=16, memory=True,
-                                     apt=bool(a.reference_r24), mounted=bool(a.reference_r24) and
+                                     apt=bool(a.reference_r24 or a.reference_r25t),
+                                     mounted=bool(a.reference_r24 or a.reference_r25t) and
                                      refresh.profile(meta['kernel_args'].split()) in refresh.MOUNTED)
         require(comparison == meta['adt_comparison'], 'different ADT')
         require(all(k in actual[payload.KERNEL] for k in (b'dot-pitch\0', b'dot-pitch-float\0',
@@ -1080,112 +1175,119 @@ def main():
                      '_native_adreno_scanout_waits', '_native_adreno_fence_wake',
                      '_native_adreno_submit_us', '_sheng_cpu_idle_mach',
                      '_native_adreno_scanout_released'} <= names, 'missing R20 performance counters')
-        r23_meta, r23_tree, files23 = meta, new, actual
-        if a.policy_trial:
-            require({'_sheng_ui_policy_read', '_sheng_ui_policy_stamp'} <= names, 'missing policy symbols')
-            state_meta, state_tree, state_files = meta, new, actual
-            if a.reference_r24:
+        if a.reference_r25t:
+            require({'_sheng_interaction_stamp', '_sheng_gpu_level_resyncs', '_sheng_ui_policy_read',
+                     '_sheng_ui_policy_stamp'} <= names, 'missing R26 scheduling telemetry')
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                control25 = verify_r25t(a, meta, Path(ref) / 'control25', new, actual, receipt)
+        else:
+            r23_meta, r23_tree, files23 = meta, new, actual
+            if a.policy_trial:
+                require({'_sheng_ui_policy_read', '_sheng_ui_policy_stamp'} <= names, 'missing policy symbols')
+                state_meta, state_tree, state_files = meta, new, actual
+                if a.reference_r24:
+                    with tempfile.TemporaryDirectory(dir=w) as ref:
+                        state_meta, state_tree, state_files, control24 = verify_r24(
+                            a, meta, Path(ref) / 'control24', new, actual)
                 with tempfile.TemporaryDirectory(dir=w) as ref:
-                    state_meta, state_tree, state_files, control24 = verify_r24(
-                        a, meta, Path(ref) / 'control24', new, actual)
+                    p_meta, p_tree, p_files, control23p = verify_r23p(
+                        a, state_meta, Path(ref) / 'control23p', state_tree, state_files)
+                with tempfile.TemporaryDirectory(dir=w) as ref:
+                    r23_meta, r23_tree, files23, control23 = verify_r23(
+                        a, p_meta, Path(ref) / 'control23', p_tree, p_files)
             with tempfile.TemporaryDirectory(dir=w) as ref:
-                p_meta, p_tree, p_files, control23p = verify_r23p(
-                    a, state_meta, Path(ref) / 'control23p', state_tree, state_files)
+                c22_meta, c22_tree, filesc22, controlc22 = verify_r22c(
+                    a, r23_meta, Path(ref) / 'controlc22', r23_tree, files23)
             with tempfile.TemporaryDirectory(dir=w) as ref:
-                r23_meta, r23_tree, files23, control23 = verify_r23(
-                    a, p_meta, Path(ref) / 'control23', p_tree, p_files)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            c22_meta, c22_tree, filesc22, controlc22 = verify_r22c(
-                a, r23_meta, Path(ref) / 'controlc22', r23_tree, files23)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r22_meta, r22_tree, files22, control22 = verify_r22(
-                a, c22_meta, Path(ref) / 'control22', c22_tree, filesc22)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r20_meta, r20_tree, files20, control20 = verify_r20(
-                a, r22_meta, Path(ref) / 'control20', r22_tree, files22)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r19_meta, r19_tree, files19, control19 = verify_r19(
-                a, r20_meta, Path(ref) / 'control19', r20_tree, files20)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r18_meta, r18_tree, prior18, addon, control18 = verify_r18a(a, r19_meta, Path(ref) / 'control18', r19_tree, files19)
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r17_meta, r17_tree, control17 = verify_usb_control(
-                a, r18_meta, Path(ref) / 'control17', r18_tree, addon, a.reference_r17, 'R17', compare_r17)
-            control19['schema'] = verify_perf_schema(actual[payload.KERNEL], governor=bool(a.policy_trial))
-            prior17 = subprocess.check_output(['mtype', '-i', Path(ref) / 'control17/verify.fat', '::/' + payload.KERNEL])
-            require(hashlib.sha256(prior17).hexdigest() == r17_meta['firmware_files'][payload.KERNEL],
-                    'R17 control kernel mismatch')
-            check_gpu_tail(prior17, prior18, 200)
-            del prior18
-            control17.update(guest_window_bytes=10 << 30, firmware_gib=16, excluded_slots=64, outside_slots=64,
-                             outside_use='handoff-only', telemetry='ShengPerfV1', cpu_interrupts=True, unsupported_proposal='ENOTSUP', gpu_input_ms=200,
-                             metadata=['epoch', 'build-tag', 'window-auto'], performance='needs-device')
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r16_meta, r16_tree, control16 = verify_usb_control(
-                a, r17_meta, Path(ref) / 'control16', r17_tree, addon, a.reference_r16, 'R16', compare_r16)
-            prior = subprocess.check_output(['mtype', '-i', Path(ref) / 'control16/verify.fat', '::/' + payload.KERNEL])
-            require(hashlib.sha256(prior).hexdigest() == r16_meta['firmware_files'][payload.KERNEL],
-                    'R16 control kernel mismatch')
-            check_gpu_tail(prior, prior17)
-            control16.update(gpu_input_ms=[100, 200], other_builtin_args_equal=True,
-                             panel_unchanged=True, service_overrides=[], performance='needs-device')
-        with tempfile.TemporaryDirectory(dir=w) as ref:
-            r15_meta, r15_tree, control15 = verify_usb_control(
-                a, r16_meta, Path(ref) / 'control15', r16_tree, addon, a.reference_r15, 'R15', compare_r15)
-            control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
-                             service_overrides=[], activation='needs-device')
-        control = control14 = None
-        if a.reference_r14:
-            r14_meta, r14_tree, control14 = verify_usb_control(
-                a, r15_meta, w / 'control14', r15_tree, addon, a.reference_r14, 'R14', compare_r14)
-            control14.update(capabilities=pack['features'].R15_CHANGES, service_overrides=[],
-                             radio='awdl-discovery', activation='needs-device')
-        require(not a.reference_r4 or control14, 'the historical comparison also needs R14')
-        require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
-                == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
-                == bool(a.reference_r10) == bool(a.reference_r11)
-                == bool(a.reference_r12)
-                == bool(a.reference_r13), 'supply the full historical chain or only the recent controls')
-        if a.reference_r4:
-            r13_meta, r13_tree, control13 = verify_usb_control(
-                a, r14_meta, w / 'control13', r14_tree, addon, a.reference_r13, 'R13', compare_r13)
-            r13_kernel = subprocess.check_output(
-                ['mtype', '-i', w / 'control13/verify.fat', '::/' + payload.KERNEL])
-            require(hashlib.sha256(r13_kernel).hexdigest() == r13_meta['firmware_files'][payload.KERNEL],
-                    'R13 control kernel mismatch')
-            control13.update(awdl='enabled', als='system-only', services_changed=[],
-                             tablet_model=meta['tablet_model'], display_name=pack['TABLET_NAME'], peer_discovery='untested',
-                             data_transfer='untested')
-            r12_meta, r12_tree, control12 = verify_usb_control(
-                a, r13_meta, w / 'control12', r13_tree, addon, a.reference_r12, 'R12', compare_r12)
-            r12_kernel = subprocess.check_output(
-                ['mtype', '-i', w / 'control12/verify.fat', '::/' + payload.KERNEL])
-            require(hashlib.sha256(r12_kernel).hexdigest() == r12_meta['firmware_files'][payload.KERNEL],
-                    'R12 control kernel mismatch')
-            control12.update(ipi_defaults='both-on', loader_opt_ins=['als=2', 'dp=1', 'platform-sleep=1'],
-                             platform_sleep='WFI-test', external_display='link-probe', services_changed=[])
-            r11_meta, r11_tree, control11 = verify_usb_control(
-                a, r12_meta, w / 'control11', r12_tree, addon, a.reference_r11, 'R11', compare_r11)
-            prior_kernel = subprocess.check_output(
-                ['mtype', '-i', w / 'control11/verify.fat', '::/' + payload.KERNEL])
-            require(hashlib.sha256(prior_kernel).hexdigest() == r11_meta['firmware_files'][payload.KERNEL],
-                    'R11 control kernel mismatch')
-            check_usb_exclusions(prior_kernel, r12_kernel)
-            check_usb_exclusions(prior_kernel, r13_kernel)
-            del r13_kernel
-            check_usb_exclusions(prior_kernel, actual[payload.KERNEL])
-            del r12_kernel
-            del prior_kernel
-            r10_meta, r10_tree, control10 = verify_usb_control(
-                a, r11_meta, w / 'control10', r11_tree, addon, a.reference_r10, 'R10', compare_r10)
-            r9_meta, r9_tree, control9 = verify_r9i(a, r10_meta, w / 'control9', r10_tree, addon)
-            r8_meta, r8_tree, control8 = verify_r8(a, r9_meta, w / 'control8', r9_tree)
-            r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
-            control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
-            intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
-            _, control = verify_reference(a, intermediate, w / 'control')
+                r22_meta, r22_tree, files22, control22 = verify_r22(
+                    a, c22_meta, Path(ref) / 'control22', c22_tree, filesc22)
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r20_meta, r20_tree, files20, control20 = verify_r20(
+                    a, r22_meta, Path(ref) / 'control20', r22_tree, files22)
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r19_meta, r19_tree, files19, control19 = verify_r19(
+                    a, r20_meta, Path(ref) / 'control19', r20_tree, files20)
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r18_meta, r18_tree, prior18, addon, control18 = verify_r18a(a, r19_meta, Path(ref) / 'control18', r19_tree, files19)
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r17_meta, r17_tree, control17 = verify_usb_control(
+                    a, r18_meta, Path(ref) / 'control17', r18_tree, addon, a.reference_r17, 'R17', compare_r17)
+                control19['schema'] = verify_perf_schema(actual[payload.KERNEL], governor=bool(a.policy_trial))
+                prior17 = subprocess.check_output(['mtype', '-i', Path(ref) / 'control17/verify.fat', '::/' + payload.KERNEL])
+                require(hashlib.sha256(prior17).hexdigest() == r17_meta['firmware_files'][payload.KERNEL],
+                        'R17 control kernel mismatch')
+                check_gpu_tail(prior17, prior18, 200)
+                del prior18
+                control17.update(guest_window_bytes=10 << 30, firmware_gib=16, excluded_slots=64, outside_slots=64,
+                                 outside_use='handoff-only', telemetry='ShengPerfV1', cpu_interrupts=True, unsupported_proposal='ENOTSUP', gpu_input_ms=200,
+                                 metadata=['epoch', 'build-tag', 'window-auto'], performance='needs-device')
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r16_meta, r16_tree, control16 = verify_usb_control(
+                    a, r17_meta, Path(ref) / 'control16', r17_tree, addon, a.reference_r16, 'R16', compare_r16)
+                prior = subprocess.check_output(['mtype', '-i', Path(ref) / 'control16/verify.fat', '::/' + payload.KERNEL])
+                require(hashlib.sha256(prior).hexdigest() == r16_meta['firmware_files'][payload.KERNEL],
+                        'R16 control kernel mismatch')
+                check_gpu_tail(prior, prior17)
+                control16.update(gpu_input_ms=[100, 200], other_builtin_args_equal=True,
+                                 panel_unchanged=True, service_overrides=[], performance='needs-device')
+            with tempfile.TemporaryDirectory(dir=w) as ref:
+                r15_meta, r15_tree, control15 = verify_usb_control(
+                    a, r16_meta, Path(ref) / 'control15', r16_tree, addon, a.reference_r15, 'R15', compare_r15)
+                control15.update(capabilities=sorted(pack['features'].R16_PROPERTIES), kernel_unchanged=False,
+                                 service_overrides=[], activation='needs-device')
+            control = control14 = None
+            if a.reference_r14:
+                r14_meta, r14_tree, control14 = verify_usb_control(
+                    a, r15_meta, w / 'control14', r15_tree, addon, a.reference_r14, 'R14', compare_r14)
+                control14.update(capabilities=pack['features'].R15_CHANGES, service_overrides=[],
+                                 radio='awdl-discovery', activation='needs-device')
+            require(not a.reference_r4 or control14, 'the historical comparison also needs R14')
+            require(bool(a.reference_r4) == bool(a.reference_r5) == bool(a.reference_r6)
+                    == bool(a.reference_r7) == bool(a.reference_r8) == bool(a.reference_r9i)
+                    == bool(a.reference_r10) == bool(a.reference_r11)
+                    == bool(a.reference_r12)
+                    == bool(a.reference_r13), 'supply the full historical chain or only the recent controls')
+            if a.reference_r4:
+                r13_meta, r13_tree, control13 = verify_usb_control(
+                    a, r14_meta, w / 'control13', r14_tree, addon, a.reference_r13, 'R13', compare_r13)
+                r13_kernel = subprocess.check_output(
+                    ['mtype', '-i', w / 'control13/verify.fat', '::/' + payload.KERNEL])
+                require(hashlib.sha256(r13_kernel).hexdigest() == r13_meta['firmware_files'][payload.KERNEL],
+                        'R13 control kernel mismatch')
+                control13.update(awdl='enabled', als='system-only', services_changed=[],
+                                 tablet_model=meta['tablet_model'], display_name=pack['TABLET_NAME'], peer_discovery='untested',
+                                 data_transfer='untested')
+                r12_meta, r12_tree, control12 = verify_usb_control(
+                    a, r13_meta, w / 'control12', r13_tree, addon, a.reference_r12, 'R12', compare_r12)
+                r12_kernel = subprocess.check_output(
+                    ['mtype', '-i', w / 'control12/verify.fat', '::/' + payload.KERNEL])
+                require(hashlib.sha256(r12_kernel).hexdigest() == r12_meta['firmware_files'][payload.KERNEL],
+                        'R12 control kernel mismatch')
+                control12.update(ipi_defaults='both-on', loader_opt_ins=['als=2', 'dp=1', 'platform-sleep=1'],
+                                 platform_sleep='WFI-test', external_display='link-probe', services_changed=[])
+                r11_meta, r11_tree, control11 = verify_usb_control(
+                    a, r12_meta, w / 'control11', r12_tree, addon, a.reference_r11, 'R11', compare_r11)
+                prior_kernel = subprocess.check_output(
+                    ['mtype', '-i', w / 'control11/verify.fat', '::/' + payload.KERNEL])
+                require(hashlib.sha256(prior_kernel).hexdigest() == r11_meta['firmware_files'][payload.KERNEL],
+                        'R11 control kernel mismatch')
+                check_usb_exclusions(prior_kernel, r12_kernel)
+                check_usb_exclusions(prior_kernel, r13_kernel)
+                del r13_kernel
+                check_usb_exclusions(prior_kernel, actual[payload.KERNEL])
+                del r12_kernel
+                del prior_kernel
+                r10_meta, r10_tree, control10 = verify_usb_control(
+                    a, r11_meta, w / 'control10', r11_tree, addon, a.reference_r10, 'R10', compare_r10)
+                r9_meta, r9_tree, control9 = verify_r9i(a, r10_meta, w / 'control9', r10_tree, addon)
+                r8_meta, r8_tree, control8 = verify_r8(a, r9_meta, w / 'control8', r9_tree)
+                r7_meta, control7 = verify_r7(a, r8_meta, w / 'control7', r8_tree)
+                control_meta, control6 = verify_r6(a, r7_meta, w / 'control6')
+                intermediate, control5 = verify_r5(a, control_meta, w / 'control5')
+                _, control = verify_reference(a, intermediate, w / 'control')
         runtime = runpy.run_path(str(HERE / 'verify-sheng-runtime.py'))['verify'](
             a.runtime, a.tree, a.ipsw_cache, seed)
+        require(bool(runtime.get('interaction_probe')) == bool(a.reference_r25t), 'wrong interaction probe')
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
@@ -1226,34 +1328,37 @@ def main():
                                 runtime_activation='needs-device')
     summary['panel'] = dict(internal_only=True, pixel_dimensions=[3048, 2032], ppi=294,
                             radius_px=66, radius_pt=33, dot_pitch_runtime='needs-device')
-    if a.policy_trial:
-        summary['reference_r23'] = control23
-        summary['reference_r23p'] = control23p
-        if a.reference_r24:
-            summary['reference_r24'] = control24
-    summary['reference_r22c'] = controlc22
-    summary['reference_r22'] = control22
-    summary['reference_r20'] = control20
-    summary['reference_r19'] = control19
-    summary['reference_r18a'] = control18
-    summary['reference_r17'] = control17
-    summary['reference_r16'] = control16
-    summary['reference_r15'] = control15
-    if control14:
-        summary['reference_r14'] = control14
-    if control:
-        summary['reference_r4_to_r5'] = control
-        summary['reference_r5_to_r6'] = control5
-        summary['reference_r6_to_r7'] = control6
-        summary['reference_r7'] = control7
-        summary['reference_r8'] = control8
-        summary['reference_r9i'] = control9
-        summary['reference_r10'] = control10
-        summary['reference_r11'] = control11
-        summary['reference_r12'] = control12
-        summary['reference_r13'] = control13
-        summary['new_unavailable_jobs'] = []
-        summary['retained_board_exclusions_since_r12'] = ['com.apple.fairplayd.A2']
+    if a.reference_r25t:
+        summary['reference_r25t'] = control25
+    else:
+        if a.policy_trial:
+            summary['reference_r23'] = control23
+            summary['reference_r23p'] = control23p
+            if a.reference_r24:
+                summary['reference_r24'] = control24
+        summary['reference_r22c'] = controlc22
+        summary['reference_r22'] = control22
+        summary['reference_r20'] = control20
+        summary['reference_r19'] = control19
+        summary['reference_r18a'] = control18
+        summary['reference_r17'] = control17
+        summary['reference_r16'] = control16
+        summary['reference_r15'] = control15
+        if control14:
+            summary['reference_r14'] = control14
+        if control:
+            summary['reference_r4_to_r5'] = control
+            summary['reference_r5_to_r6'] = control5
+            summary['reference_r6_to_r7'] = control6
+            summary['reference_r7'] = control7
+            summary['reference_r8'] = control8
+            summary['reference_r9i'] = control9
+            summary['reference_r10'] = control10
+            summary['reference_r11'] = control11
+            summary['reference_r12'] = control12
+            summary['reference_r13'] = control13
+            summary['new_unavailable_jobs'] = []
+            summary['retained_board_exclusions_since_r12'] = ['com.apple.fairplayd.A2']
     with a.out.open('x') as dst:
         print(json.dumps(summary, indent=2), file=dst)
     print('PASS B-slot size, stock inputs, compact EFI, kernel, launch jobs, radio objects, driver, assets and seed.')

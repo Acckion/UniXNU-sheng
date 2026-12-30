@@ -5,6 +5,9 @@
 #if defined(SHENG_UI_POLICY)
 #include "ShengUiPolicy.h"
 extern "C" void sheng_ui_policy_read(sheng_ui::Counters *out);
+#if defined(SHENG_R26)
+extern "C" uint32_t sheng_gpu_level_resyncs(void);
+#endif
 #endif
 #include <mach/mach_time.h>
 #include <kern/clock.h>
@@ -102,6 +105,9 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
         "speed=%u,%u,%u,%u,%u,%u,%u "
 #if defined(SHENG_UI_POLICY)
         "governor=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u "
+#if defined(SHENG_R26)
+        "eco=%u,%u,%u,%u,%u,%u,%u,%u,%u "
+#endif
 #endif
         "frames=";
 #if defined(SHENG_UI_POLICY)
@@ -109,7 +115,8 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
     sheng_ui_policy_read(&counters);
     const uint32_t *ui = counters.v;
 #endif
-    constexpr int prefixCap = 2900, tailCap = 80;
+    constexpr int prefixCap = 2992, tailCap = 48;
+    static_assert(tailCap >= sizeof(" lost=4294967295,4294967295,4294967295\n"), "short loss footer");
     static_assert(prefixCap + sheng_perf::kFrames * sheng_perf::kFrameChars + tailCap <= sheng_perf::kCap, "bounded telemetry");
     int n = snprintf(out, prefixCap, fmt, slot, (unsigned long long)now, (unsigned long long)firstPanic,
         publishFailures, cursor, end, edgeCount, native_touch_hid_reports,
@@ -155,6 +162,9 @@ extern "C" unsigned sheng_perf_sample(char *out, unsigned cap, uint32_t slot, un
 #if defined(SHENG_UI_POLICY)
         , ui[0], ui[1], ui[2], ui[3], ui[4], ui[5], ui[6], ui[7], ui[8], ui[9],
         ui[10], ui[11], ui[12], ui[13], ui[14], ui[15], ui[16], ui[17], ui[18]
+#if defined(SHENG_R26)
+        , ui[19], ui[20], ui[21], ui[22], ui[23], ui[24], ui[25], ui[26], sheng_gpu_level_resyncs()
+#endif
 #endif
         );
     if (n <= 0 || n >= prefixCap) return 0;

@@ -63,7 +63,7 @@ class DisplayTrial(unittest.TestCase):
         keys = "build-tag=dual-r25 vsync=120 vsync-fixed=0 dpu-vblank=1 dpu-scanout=2 dpu-layers=2".split()
         observed = r.select(keys, ui='textures')
         self.assertEqual(r.profile(observed), 'dual-t25')
-        self.assertEqual(r.MOUNTED, (r.MOUNT, r.TEXTURES))
+        self.assertEqual(r.MOUNTED, (r.MOUNT, r.TEXTURES, r.BALANCED, r.UV_PROBE, r.BASELINE))
         self.assertEqual(observed[1:], r.select(keys, ui='mount')[1:])
         self.assertNotIn(r.RENDER, r.MOUNTED)
         self.assertNotIn(r.OBSERVE, r.MOUNTED)

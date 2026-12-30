@@ -260,7 +260,10 @@ def build(args):
     spec = ctx.board["payload"]
     spec["kernel_args"] = refresh.select(spec["kernel_args"], args.fixed_refresh, args.ui_review)
     check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
-    check(records.get("texture_probe", False) is (args.ui_review == "textures"),
+    interaction = refresh.profile(spec["kernel_args"]) in refresh.PAIRED
+    check(records.get("interaction_probe", False) is interaction, "wrong R26 graphics plugin")
+    check((sheng_ui_policy.INTERACTION in kernel.read_bytes()) == interaction, "wrong interaction kernel")
+    check(records.get("texture_probe", False) is (args.ui_review == "textures" or interaction),
           "wrong R25 texture observer")
     check(not spec.get("install") and not spec.get("entry_probe_reset_delay")
           and spec["panic_screen"] and spec["adt"].get("persistent_data")
@@ -276,7 +279,7 @@ def build(args):
     line = payload.check_args(expected)
     service_checks = runpy.run_path(str(HERE / "check-apple-services.py"))
     service_checks["check_kernel"](kernel.read_bytes(), expected)
-    sheng_ui_policy.state_tag(kernel.read_bytes())  # retain the passive governor
+    sheng_ui_policy.state_tag(kernel.read_bytes())  # no R23S/D forced cluster or bandwidth vote
     tag = refresh.profile(expected)
     check((args.mount_tree is not None) == (tag in refresh.MOUNTED), "supply --mount-tree for the mounted display profiles")
     if tag in refresh.MOUNTED:
@@ -334,7 +337,7 @@ def main():
     p.add_argument("--early-log", action="store_true", help="With --boot-log, trade audio rows for root startup checkpoints")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--fixed-refresh", action="store_true", help="R25F control, report only 120 Hz")
-    mode.add_argument("--ui-review", choices=refresh.UI, help="R25U, R25B, R25G or R25T display comparison")
+    mode.add_argument("--ui-review", choices=refresh.UI, help="R25 and R26 display comparisons")
     p.add_argument("--mount-tree", type=Path, help="stock J820AP tree JSON for display resource names only")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)

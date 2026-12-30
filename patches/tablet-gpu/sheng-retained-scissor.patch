@@ -1,0 +1,58 @@
+--- a/cpp/pm4-a740/src/sysmem_3d.cpp
++++ b/cpp/pm4-a740/src/sysmem_3d.cpp
+@@ -3723,6 +3723,19 @@
+         return NM_EMIT_ERR_INVALID_ARGUMENT;
+     }
+ 
++    auto encode_screen_scissor = [](const NmViewportScissorPayload &pl, uint32_t idx,
++                                    uint32_t &out_reg, uint32_t &out_tl, uint32_t &out_br) {
++        const bool empty = (pl.scissor_w == 0u || pl.scissor_h == 0u);
++        const uint32_t sx0 = empty ? 1u : pl.scissor_x;
++        const uint32_t sy0 = empty ? 1u : pl.scissor_y;
++        const uint32_t sx1 = empty ? 0u : (pl.scissor_x + pl.scissor_w - 1u);
++        const uint32_t sy1 = empty ? 0u : (pl.scissor_y + pl.scissor_h - 1u);
++        const auto sc_tl = GRAS_SC_SCREEN_SCISSOR_TL(A7XX, idx, .x = sx0, .y = sy0);
++        const auto sc_br = GRAS_SC_SCREEN_SCISSOR_BR(A7XX, idx, .x = sx1, .y = sy1);
++        out_reg = sc_tl.reg;
++        out_tl = static_cast<uint32_t>(sc_tl.value);
++        out_br = static_cast<uint32_t>(sc_br.value);
++    };
+     uint32_t gbh = 511u;
+     uint32_t gbv = 511u;
+     bool has_zclamp = false;
+@@ -3764,6 +3777,15 @@
+             if (!std::isfinite(xoffset) || !std::isfinite(yoffset) ||
+                 !std::isfinite(xscale) || !std::isfinite(yscale)) {
+                 return NM_EMIT_ERR_INVALID_ARGUMENT;
++            }
++            // The encoder proved the viewport bytes (including depth and
++            // guardband) identical. The scissor still needs full bounds checks
++            // above. Emit precisely the same PKT4, omitting the dead rebuild
++            // of 13 retained registers. Empty and indexed VPs keep the slow path.
++            if (sheng_scissor_only && count == 1u && pl.viewport_index == 0u) {
++                uint32_t reg = 0, pair[2]{};
++                encode_screen_scissor(pl, 0u, reg, pair[0], pair[1]);
++                return writer.emit_pkt4(reg, pair, 2u);
+             }
+             const uint32_t safe_h = calc_guardband_a740(xoffset, xscale);
+             const uint32_t safe_v = calc_guardband_a740(yoffset, yscale);
+@@ -3883,19 +3905,6 @@
+ 
+     // 4. GRAS_SC_SCREEN_SCISSOR[idx].{TL,BR} via PKT4 (matching golden sub3.txt:3511 and
+     //    Mesa tu6_emit_scissor empty scissor encoding TL=(1,1), BR=(0,0)).
+-    auto encode_screen_scissor = [](const NmViewportScissorPayload &pl, uint32_t idx,
+-                                    uint32_t &out_reg, uint32_t &out_tl, uint32_t &out_br) {
+-        const bool empty = (pl.scissor_w == 0u || pl.scissor_h == 0u);
+-        const uint32_t sx0 = empty ? 1u : pl.scissor_x;
+-        const uint32_t sy0 = empty ? 1u : pl.scissor_y;
+-        const uint32_t sx1 = empty ? 0u : (pl.scissor_x + pl.scissor_w - 1u);
+-        const uint32_t sy1 = empty ? 0u : (pl.scissor_y + pl.scissor_h - 1u);
+-        const auto sc_tl = GRAS_SC_SCREEN_SCISSOR_TL(A7XX, idx, .x = sx0, .y = sy0);
+-        const auto sc_br = GRAS_SC_SCREEN_SCISSOR_BR(A7XX, idx, .x = sx1, .y = sy1);
+-        out_reg = sc_tl.reg;
+-        out_tl = static_cast<uint32_t>(sc_tl.value);
+-        out_br = static_cast<uint32_t>(sc_br.value);
+-    };
+     if (contiguous_from_zero) {
+         uint32_t sc_words[32]{};
+         for (uint32_t i = 0; i < count; ++i) {

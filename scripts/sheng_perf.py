@@ -85,6 +85,8 @@ def parse(raw):
             layout |= R20
             if "governor" in fields:
                 layout |= policy.LAYOUT
+                if "eco" in fields:
+                    layout |= policy.ECO_LAYOUT
     require(len(fields) == len(pairs) and set(fields) == set(layout) | {"frames"} and
             all(eq for _, eq, _ in pairs), "unexpected counter set")
     sample = {}
@@ -132,6 +134,8 @@ def parse(raw):
     require(sample["wdt"][6] <= 1 and sample["wdt"][7] <= 1, "invalid ping flags")
     if "governor" in sample:
         policy.check_vector(sample["governor"])
+        if "eco" in sample:
+            policy.check_interaction(sample["governor"], sample["eco"])
     sample["frames"] = points
     return sample
 
@@ -147,6 +151,8 @@ def validate(row):
             fields |= R20
             if "governor" in row:
                 fields |= policy.LAYOUT
+                if "eco" in row:
+                    fields |= policy.ECO_LAYOUT
     require(set(row) == set(fields) | ({"frames", "stages"} if v2 else {"frames"}), "incomplete sample")
     terms = []
     for key, size in fields.items():
@@ -260,7 +266,7 @@ def read_slot(data, index, tag):
         row = parse(values[0])
     except ValueError:
         return None
-    if (tag in PHASE_TAGS) != ("phases" in row) or policy.TAGS.get(tag) != policy.mode(row):
+    if (tag in PHASE_TAGS) != ("phases" in row) or not policy.matches_release(row, tag):
         return None
     if row["seq"] != int(head[1]) or row.get("logger_s", int(head[2])) != int(head[2]):
         return None
@@ -321,7 +327,7 @@ def residual_rows(path, usb, *, r22=False, r22c=False, r23=False, release=None):
         expected = b"dual-r23"
     elif r22 or r22c:
         expected = b"dual-c22" if r22c else b"dual-r22"
-    require(policy.TAGS.get(expected) == policy.mode(usb[0]), "wrong governor record for requested release")
+    require(all(policy.matches_release(r, expected) for r in usb), "wrong governor record for requested release")
     summarize(usb)
     data, h = read_window(path)
     count, written = h["slot_count"], h["slots_written"]
@@ -408,6 +414,7 @@ def timing_window(first, end):
 def hardware_summary(rows):
     """Cumulative device counters are separate from deltas across the observation."""
     first, end = rows[0], rows[-1]
+    require(all(("eco" in r) == ("eco" in first) for r in rows), "mixed interaction schemas")
 
     def delta(field, i):
         return (end[field][i] - first[field][i]) % LIMIT

@@ -359,7 +359,11 @@ def compile_cpp_asm(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
-ui_extra = ('-DSHENG_UI_POLICY=1',) if not MACOS and BUILD == '24A446' else ()
+interaction = os.environ.get("SHENG_R26", "0")
+if interaction not in ("0", "1") or (interaction == "1" and (MACOS or BUILD != "24A446")):
+    raise ValueError("SHENG_R26 requires the 24A446 sheng build")
+interaction_extra = ("-DSHENG_R26=1",) if interaction == "1" else ()
+ui_extra = interaction_extra + ('-DSHENG_UI_POLICY=1',) if not MACOS and BUILD == '24A446' else ()
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o', () if MACOS else (*ui_extra,
     '-DSHENG_SOFTWARE_AES_24A446=1', '-DSHENG_IPAD_PANEL_24A446=1'))
 support = OUT / 'LegacyDisplaySupport27.cpp'
@@ -712,7 +716,7 @@ for stem, extra in [('CpuFreqProbe', ui_extra), ('ThermalProbe', ()), ('BoardClo
                     # (on iPadOS 27 the cover still locks after 7 requests), with its three C layers below.
                     *([('ShengDevauthProbe', ())] if (MACOS and not USE_UPSTREAM_QCOM_DEVAUTH) else []),
                     # GPU power, GMU and the Metal accelerator publication (gpu-power, gpu-metal), as on iPadOS 17.
-                    ('GpuPowerProbe', (('-DSHENG_TABLET_GPU_STAMPS=1',) if not MACOS and BUILD == '24A446' else ()) +
+                    ('GpuPowerProbe', interaction_extra + (('-DSHENG_TABLET_GPU_STAMPS=1',) if not MACOS and BUILD == '24A446' else ()) +
                      tuple(x for d in ('drivers/Adreno740', 'kits/ArmSmmu4K', 'kits/AdrenoFirmware', 'kits/AdrenoPM4',
                                                         'kits/Sm8550Platform') for x in ('-I', str(ROOT / d))))]:
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
@@ -1246,6 +1250,7 @@ sources = tablet_sources + [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.c
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreIdentityFile.h',
            ROOT / f'scripts/hid-device-{BUILD}.json', hid_probe]
+if interaction_extra: sources.append(KITS / 'ShengInteraction.h')
 sources += [KITS / name for name in ('CpuFreqProbe.cpp', 'ShengUiPolicy.h', 'CpuFreqSnapshot.h', 'ThermalPolicy.h', 'ThermalProbe.h', 'ThermalProbe.cpp', 'ThermalLevel.h', 'ThermalLevel.cpp', 'GpuPowerProbe.cpp', 'GpuDcvsPolicy.h', 'GpuIfpc.h', 'GpuLlcc.h')]
 sources += [KITS / name for name in ('BluetoothProbe.cpp', 'BluetoothFirmware.h', 'BluetoothHciTrace.h', 'WcnPower.h')]
 sources += [KITS / name for name in ('AudioProbe.cpp', 'ShengAudioReach.c', 'ShengAudioReach.h', 'ShengGpr.c', 'ShengGpr.h',

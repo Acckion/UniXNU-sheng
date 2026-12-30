@@ -72,6 +72,27 @@ extern "C" uint64_t sheng_cpu_idle_mach(int);
 extern "C" int host_sysctl_test(void);
 extern "C" int host_sysctl_lut_test(void);
 
+#if defined(SHENG_R26_HOST)
+// Enable the same compile-time path as the iPadOS kernel. Only XNU wait
+// primitives are simulated. Votes and policy run in the production source.
+#define XNU_TARGET_OS_IOS 1
+#define __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ 270000
+using event_t = void *;
+enum { THREAD_UNINT, THREAD_WAITING, THREAD_AWAKENED, kMillisecondScale, THREAD_CONTINUE_NULL };
+static unsigned gArmedMs, gLongestWait, gPollFallback, gLongestSleep, gWakeCalls;
+static const char *gHostBuildTag;
+static int assert_wait_timeout(event_t, int, unsigned ms, int) {
+    if (gPollFallback) return THREAD_AWAKENED;
+    gArmedMs = ms;
+    gLongestWait = std::max(gLongestWait, ms);
+    return THREAD_WAITING;
+}
+static void *current_thread() { return nullptr; }
+static void clear_wait(void *, int) { gArmedMs = 0; }
+static void thread_block(int) { const unsigned ms = gArmedMs; gArmedMs = 0; IOSleep(ms); }
+static void thread_wakeup(event_t) { ++gWakeCalls; }
+#endif
+
 #include "../CpuFreqProbe.cpp"
 
 extern "C" {
@@ -234,6 +255,13 @@ IOMemoryMap *IODeviceMemory::map(unsigned options) {
 }
 
 extern "C" int PE_parse_boot_argn(const char *name, void *out, int size) {
+#if defined(SHENG_R26_HOST)
+    if (!std::strcmp(name, "build-tag") && gHostBuildTag &&
+        size > static_cast<int>(std::strlen(gHostBuildTag))) {
+        std::memcpy(out, gHostBuildTag, std::strlen(gHostBuildTag)+1);
+        return 1;
+    }
+#endif
     if (std::strcmp(name, "edge-gold-lmh-shed") == 0 && size >= static_cast<int>(sizeof(uint32_t))) {
         if (gGoldShedBootArg < 0) return 0;
         const uint32_t v = static_cast<uint32_t>(gGoldShedBootArg);
@@ -316,6 +344,9 @@ extern "C" uint64_t sheng_cpu_idle_mach(int cpu) { return gIdle[static_cast<unsi
 static size_t gDelayCalls;
 extern "C" void IODelay(unsigned us) { (void)us; ++gDelayCalls; }
 extern "C" void IOSleep(unsigned ms) {
+#if defined(SHENG_R26_HOST)
+    gLongestSleep = std::max(gLongestSleep, ms);
+#endif
     std::array<uint32_t, 8> busy{};
     size_t step;
     if (gSleepGated) {
@@ -2827,7 +2858,14 @@ static int brightSavePolicyTest() {
     return 0;
 }
 
+#if defined(SHENG_R26_HOST)
+#include "interaction_host.inc"
+#endif
+
 int main(int argc, char **argv) {
+#if defined(SHENG_R26_HOST)
+    if (argc == 3) return runInteraction(argv[1], argv[2]);
+#endif
     if (argc != 2) return 2;
     const std::string scenario(argv[1]);
     int result = 1;

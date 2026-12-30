@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Join a paired USB capture to the surviving R25 slots after a short RF01B boot.
+"""Join a paired USB capture to the surviving R25 or R26 slots after a short RF01B boot.
 
 Read saved files only. An overwritten header cannot tell us whether a residual
 slot committed, what followed the last sample, or what caused a restart.
@@ -46,14 +46,14 @@ def counters(blob, row):
 
 
 def report(blob, h, usb, release):
-    perf.require(release in refresh.RELEASES and usb, 'R25 stream required')
+    perf.require(release in refresh.RELEASES and usb, 'R25 or R26 stream required')
     written = h['slots_written']
     perf.require(h['tag'].rstrip(b'\0') == b'rf01b-18' and 0 < written < 509,
                  'expected a partially overwritten RF01B log')
     tag = refresh.RELEASES[release].encode()
     perf.summarize(usb)
     clock = usb[0].get('start_us')
-    perf.require(clock and perf.policy.mode(usb[0]) == perf.policy.TAGS[tag], 'unexpected USB session')
+    perf.require(clock and all(perf.policy.matches_release(r, tag) for r in usb), 'unexpected USB session')
     slots = []
     for i in range(written, 509):
         slot = perf.read_slot(blob, i, tag)

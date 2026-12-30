@@ -24,6 +24,9 @@ NAMES = ("profile valid windows framing boosted headroom gold_possible gold_requ
          "tier1 tier2 limited failures gpu_busy").split()
 LAYOUT = {"governor": len(NAMES)}
 MARKER = b"sheng-ui-v1:"
+INTERACTION = b"sheng-interaction-v1\0"
+ECO = "adaptive sustained released_tail lower_little lower_gold lower_prime eligible light_idle gpu_resync".split()
+ECO_LAYOUT = {"eco": len(ECO)}
 
 
 def require(value, message):
@@ -70,8 +73,51 @@ def check_vector(values):
             "inconsistent memory requests")
 
 
+def check_interaction(governor, counters):
+    require(len(counters) == len(ECO) and all(type(x) is int and 0 <= x < 2**32 for x in counters),
+            "malformed interaction counters")
+    on, active, tail, little, gold, prime, eligible, quiet, _ = counters
+    require(governor[0] == 0 and on in (0, 1), "wrong R26 mode")
+    require((on and governor[1]) or not any(counters[:-1]), "unexpected interaction work")
+    require(max(little, gold, prime) <= active <= governor[3] and active + max(tail, quiet) <= eligible <= governor[2],
+            "inconsistent interaction totals")
+
+
+def interaction_report(rows):
+    require(all("eco" in r for r in rows), "missing R26 interaction record")
+    for row in rows:
+        check_interaction(row["governor"], row["eco"])
+    valid = [r for r in rows if r["governor"][1]]
+    result = {"adaptive": bool(valid[0]["eco"][0]) if valid else None, "counts": None}
+    for a, b in zip(valid, valid[1:]):
+        require(a["eco"][0] == b["eco"][0], "mixed R26 modes")
+        delta = [b["eco"][0]] + [y-x for x, y in zip(a["eco"][1:], b["eco"][1:], strict=True)]
+        check_interaction([0, 1] + [y-x for x, y in zip(a["governor"][2:], b["governor"][2:], strict=True)],
+                          delta)
+    if len(valid) >= 2:
+        lo, hi = valid[0], valid[-1]
+        result["slots"] = [lo["seq"], hi["seq"]]
+        result["counts"] = dict(zip(ECO[1:], (y-x for x, y in zip(lo["eco"][1:], hi["eco"][1:])), strict=True))
+    return result
+
+
 def mode(row):
     return row["governor"][0] if "governor" in row else None
+
+
+def matches_release(row, tag):
+    """USB alone cannot distinguish R26C from R26. Do not infer an active shader."""
+    if tag not in TAGS and tag not in (b"dual-r18", b"dual-r19", b"dual-r20",
+                                        b"dual-r22", b"dual-c22", b"dual-r23"):
+        return False
+    if TAGS.get(tag) != mode(row):
+        return False
+    paired = {k.encode() for k in sheng_refresh.PAIRED}
+    if (tag in paired) != ("eco" in row):
+        return False
+    if tag not in paired or not row["governor"][1]:
+        return True
+    return row["eco"][0] == int(tag != sheng_refresh.BASELINE.encode())
 
 
 def report(rows):
@@ -80,6 +126,12 @@ def report(rows):
     require(p is not None and all(mode(r) == p and r.get("start_us") == rows[0].get("start_us")
                                   for r in rows), "mixed governor profiles or boots")
     versions = [name for name, tag in RELEASES.items() if TAGS[tag] == p]
+    if any("eco" in r for r in rows):
+        interaction = interaction_report(rows)
+        versions = [n for n in versions if n.startswith("R26") and
+                    (interaction["adaptive"] is None or interaction["adaptive"] == (n != "R26B"))]
+    else:
+        versions = [n for n in versions if not n.startswith("R26")]
     result = {"release": versions[0] if len(versions) == 1 else None,
               "kernel_profile": PROFILES[p][2], "profile": PROFILES[p][0],
               "compatible_releases": versions,
@@ -102,4 +154,7 @@ def report(rows):
     if len(indices) >= 2:
         result["slots"] = [indices[0], indices[-1]]
         result["counts"] = dict(zip(NAMES[2:], (b-a for a, b in zip(first[2:], prev[2:])), strict=True))
+    if "eco" in rows[0]:
+        result["kernel_profile"] = "R26"
+        result["interaction"] = interaction
     return result

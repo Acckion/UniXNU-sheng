@@ -166,6 +166,14 @@ def verify(directory, tree, ipsw, seed):
         expected.append(device / "patches/tablet-gpu/sheng-ui-geometry.patch")
     if textures:
         expected.append(device / "patches/tablet-gpu/sheng-rotation-g3.patch")
+    interaction = "sheng-fs-uv-paired.patch" in report["graphics"]["patches"]
+    if interaction:
+        check(textures, "R26 needs texture observation")
+        expected.extend(device / "patches/tablet-gpu" / p for p in (
+            "sheng-fs-uv-paired.patch", "a740-barriers.patch", "sheng-retained-scissor.patch",
+            "sheng-paired-clone.patch"))
+    for marker in (b"nmv2-sheng-fsuv-v2 ", b"build-tag=dual-c26", b"build-tag=dual-b26", b"build-tag=dual-r26", b"__nm_r26_uv_"):
+        check((marker in driver) == interaction, "mismatched R26 paired sampler")
     for marker in refresh.ROTATION_MARKERS:
         check(driver.count(marker) == int(textures), "mismatched texture observer")
     for marker in (b"nmv2-sheng-screen-v1 ", b"nmv2-sheng-blur-v1 ", b"CA_DISABLE_BACKDROP_COMPUTE",
@@ -213,7 +221,8 @@ def verify(directory, tree, ipsw, seed):
                 wallpaper_files=len(walls), wallpaper_references=references,
                 seed_bytes=size, seed_sha256=digest(seed), addon_sha256=sha(raw),
                 trust_sha256=digest(trust), device_verified=False, **({"ui_probe": True} if ui_probe else {}),
-                **({"texture_probe": True} if textures else {}))
+                **({"texture_probe": True} if textures else {}),
+                **({"interaction_probe": True} if interaction else {}))
 
 
 def main():

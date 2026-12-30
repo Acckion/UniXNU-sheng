@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "BootLatencyTrace.h"
 #include "GpuDcvsPolicy.h"
+#if defined(SHENG_R26)
+#include "ShengInteraction.h"
+#endif
 #include "ThermalProbe.h"
 #include "ThermalPolicy.h"
 #include "GpuIfpc.h"
@@ -2889,6 +2892,19 @@ uint64_t gpuBusyTicks() {
     if (hi2 != hi) io.read32(io.cookie, ShengGmuCore, kGmuReg(0x1f844), &lo);
     return (uint64_t)hi2 << 32 | lo;
 }
+#if defined(SHENG_R26)
+// Track only acknowledged HFI commands. The public diagnostics also expose
+// the initial request before HFI has acknowledged it, so keep this separate.
+static uint32_t gConfirmedLevel, gLevelResyncs;
+extern "C" uint32_t sheng_gpu_level_resyncs(void) {
+    return __atomic_load_n(&gLevelResyncs, __ATOMIC_RELAXED);
+}
+static unsigned confirmedGpuLevel(unsigned fallback) {
+    const unsigned x = __atomic_load_n(&gConfirmedLevel, __ATOMIC_ACQUIRE);
+    return x && x <= kGpuTop ? x : fallback;
+}
+#endif
+
 bool gpuVote(unsigned level) {
     unsigned bw = 1;
     level = ShengGmuPerfVote ? ShengGmuPerfVote(level, &bw) : level;
@@ -2900,6 +2916,9 @@ bool gpuVote(unsigned level) {
     if (ok) {
         native_gpu_perf_vote[0] = level;
         native_gpu_perf_vote[1] = bw;
+#if defined(SHENG_R26)
+        __atomic_store_n(&gConfirmedLevel, level, __ATOMIC_RELEASE);
+#endif
     }
     if (gGpuHfiLock) IOLockUnlock(gGpuHfiLock);
     return ok;
@@ -2908,7 +2927,11 @@ extern "C" void sheng_gpu_sleep_quiesce(void) {
     __atomic_store_n(&sheng_gpu_busy_pm, 0u, __ATOMIC_RELAXED);
     ifpcResumeFromLoad();
     if (!__atomic_load_n(&gGpuHfiReady, __ATOMIC_ACQUIRE)) return;
+#if defined(SHENG_R26)
+    if (confirmedGpuLevel(0u) != 1u) {
+#else
     if (native_gpu_perf_vote[0] != 1u) {
+#endif
         if (gpuVote(1u)) {
             native_gpu_dcvs[1] = 1u;
             native_gpu_dcvs[2] = native_gpu_dcvs[2] + 1;
@@ -2972,7 +2995,11 @@ void gpuDcvsThread(void *, wait_result_t) {
     io.write32(io.cookie, ShengGmuCore, kGmuReg(0x1f841), (sel & ~0xffu) | 1u << 5);
     io.write32(io.cookie, ShengGmuCore, kGmuReg(0x1f840), 1);
     io.barrier(io.cookie);
+#if defined(SHENG_R26)
+    unsigned cur = confirmedGpuLevel(kGpuTop);
+#else
     unsigned cur = native_gpu_perf_vote[0] ? native_gpu_perf_vote[0] : kGpuTop;
+#endif
     native_gpu_dcvs[0] = 1; native_gpu_dcvs[1] = cur;
     uint64_t lastBusy = gpuBusyTicks(), lastT = mach_absolute_time(), idleSince = lastT;
     uint64_t runNs = 0, winBusy = 0, winNs = 0, atLevel[kGpuTop + 1] = {};
@@ -3026,7 +3053,11 @@ void gpuDcvsThread(void *, wait_result_t) {
         if (&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE)) {
             if (!wasSleeping) {
                 sheng_gpu_sleep_quiesce();
+#if defined(SHENG_R26)
+                cur = confirmedGpuLevel(cur);
+#else
                 cur = native_gpu_perf_vote[0] ? native_gpu_perf_vote[0] : 1u;
+#endif
                 wasSleeping = true;
             }
             eligible = false;
@@ -3035,7 +3066,15 @@ void gpuDcvsThread(void *, wait_result_t) {
         }
         if (wasSleeping) {
             wasSleeping = false;
+#if defined(SHENG_R26)
+            cur = confirmedGpuLevel(cur);
+            hold = 0;
+            touchEnd = wakeEnd = 0;
+            for (auto &v : kept) v = 0;
+            keptAt = 0;
+#else
             cur = native_gpu_perf_vote[0] ? native_gpu_perf_vote[0] : 1u;
+#endif
             native_gpu_dcvs[1] = cur;
             dcvsState.down = 0;
 #if SHENG_IPADOS27_GPU_SPAN
@@ -3054,6 +3093,18 @@ void gpuDcvsThread(void *, wait_result_t) {
         (void)__atomic_exchange_n(&gDcvsPendingDisplayWait, uint64_t(0), __ATOMIC_ACQ_REL);
         if (&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE))
             continue;
+#if defined(SHENG_R26)
+        // See Kerfand/UniXNU-fuxi 8f1d1ed. A quick quiesce can complete
+        // between iterations without the governor observing system sleep.
+        if (sheng_interaction::syncLevel(confirmedGpuLevel(0u), kGpuTop, cur)) {
+            native_gpu_dcvs[1] = cur;
+            __atomic_fetch_add(&gLevelResyncs, 1u, __ATOMIC_RELAXED);
+            hold = dcvsState.down = 0;
+            for (auto &v : kept) v = 0;
+            keptAt = 0;
+            sheng_gpu_dcvs_span_reset(&dcvsSpan);
+        }
+#endif
         const uint64_t busy = gpuBusyTicks(), t = mach_absolute_time();
         {
             uint32_t gxSt = 3u;
@@ -3347,6 +3398,9 @@ void gpuOn() {
     g[0] = AdrenoHfiExchange(&gColdDevice.hfi, 30, vote, 3, 1000, hfiWait, out, 16, &count, &error);
     g[1] = error;
     if (!g[0] && !error) {
+#if defined(SHENG_R26)
+        __atomic_store_n(&gConfirmedLevel, perf, __ATOMIC_RELEASE);
+#endif
         if (!gGpuHfiLock) gGpuHfiLock = IOLockAlloc();
         __atomic_store_n(&gGpuHfiReady, 1u, __ATOMIC_RELEASE);
     }

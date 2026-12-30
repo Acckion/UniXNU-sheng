@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Observe display capability and numeric R25U, R25B, R25G or R25T events over USB."""
+"""Observe display capability and numeric R25 and R26 events over USB."""
 import argparse
 import asyncio
 import json
@@ -18,7 +18,7 @@ PANEL = ("supports-apt",)
 MOUNT = ("display-rotation", "display-scale", "surface-type")
 CHOSEN = ("display-rotation", "display-boot-rotation", "display-scale", "dot-pitch", "dot-pitch-float")
 GESTALT = ("SupportsPerseus", "MainScreenScale", "MainScreenWidth", "MainScreenHeight")
-SOURCES = {"backboardd": ("blur", "compose", "rotpath", "rotpack", "rotsample", "rotflow"), "SpringBoard": ("screen",), "Preferences": ("screen",)}
+SOURCES = {"backboardd": ("blur", "compose", "rotpath", "rotpack", "rotsample", "rotflow", "fsuv"), "SpringBoard": ("screen",), "Preferences": ("screen",)}
 
 
 def allowed(data, keys):
@@ -139,7 +139,7 @@ async def capture(folder, seconds, probe_only):
             print(json.dumps(result, sort_keys=True), file=stream)
         if probe_only:
             return result
-        if result["release_if_reported"] not in ("R25U", "R25B", "R25G", "R25T", None):
+        if result["release_if_reported"] not in ("R25U", "R25B", "R25G", "R25T", "R26", "R26B", "R26C", None):
             raise ValueError("UI plugin missing")
         async with asyncio.timeout(12):
             async with OsTraceService(phone) as catalog:

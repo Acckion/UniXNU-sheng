@@ -16,12 +16,18 @@ OBSERVE = 'dual-u25'
 RENDER = 'dual-b25'
 MOUNT = 'dual-g25'
 TEXTURES = 'dual-t25'
-MOUNTED = (MOUNT, TEXTURES)
+BALANCED = 'dual-r26'
+UV_PROBE = 'dual-c26'
+BASELINE = 'dual-b26'
+PAIRED = {BALANCED: '1', UV_PROBE: 'probe', BASELINE: 'probe'}
+MOUNTED = (MOUNT, TEXTURES, *PAIRED)
 ROTATION_MARKERS = tuple(('nmv2-sheng-' + kind + '-v1 ').encode()
                          for kind in ('rotpath', 'rotpack', 'rotsample', 'rotflow'))
-UI = {'observe': OBSERVE, 'render': RENDER, 'mount': MOUNT, 'textures': TEXTURES}
-MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0, MOUNT: 0, TEXTURES: 0}
-RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER, 'R25G': MOUNT, 'R25T': TEXTURES}
+UI = {'observe': OBSERVE, 'render': RENDER, 'mount': MOUNT, 'textures': TEXTURES,
+      'balanced': BALANCED, 'uv-probe': UV_PROBE, 'baseline': BASELINE}
+MODES = {ADAPTIVE: 0, FIXED: 1, OBSERVE: 0, RENDER: 0, MOUNT: 0, TEXTURES: 0, **dict.fromkeys(PAIRED, 0)}
+RELEASES = {'R25': ADAPTIVE, 'R25F': FIXED, 'R25U': OBSERVE, 'R25B': RENDER, 'R25G': MOUNT, 'R25T': TEXTURES,
+            'R26': BALANCED, 'R26C': UV_PROBE, 'R26B': BASELINE}
 
 
 def check(ok, message):
@@ -34,7 +40,7 @@ def profile(tokens):
     options = {}
     for s in tokens:
         key, _, val = s.partition('=')
-        if key in ('build-tag', 'vsync', 'vsync-fixed', 'dpu-vblank', 'dpu-scanout', 'dpu-layers'):
+        if key in ('build-tag', 'vsync', 'vsync-fixed', 'dpu-vblank', 'dpu-scanout', 'dpu-layers', 'sheng-uv-pair', 'sheng-rotation'):
             check(key not in options, 'duplicate display option ' + key)
             options[key] = val
     tag = options.get('build-tag')

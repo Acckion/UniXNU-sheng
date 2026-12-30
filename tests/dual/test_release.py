@@ -529,6 +529,13 @@ class ControlImage(unittest.TestCase):
         prefix = ''.join(re.findall('"([^"]*)"', fmt)).encode()
         suffix = b'\0 lost=%u,%u,%u\n\0'
         marker = ui.MARKER + str(ui.profile()).encode() + b'\0'
+        both = prefix + suffix + marker + ui.INTERACTION
+        self.assertEqual(check(both, governor=True, interaction=True)['simulated_latches'], 360)
+        for bad in (both.replace(ui.INTERACTION, b''), both.replace(b'eco=', b'old='),
+                    both.replace(b'eco=%u,', b'eco='), both + ui.INTERACTION):
+            with self.assertRaises(ValueError):
+                check(bad, governor=True, interaction=True)
+        prefix = re.sub(rb'eco=[^ ]+ ', b'', prefix)
         self.assertEqual(check(prefix + suffix + marker, governor=True)['simulated_latches'], 360)
         with self.assertRaises(ValueError):
             check(prefix + suffix + marker)

@@ -265,11 +265,56 @@ def metal_sources(tree, work):
         if hashlib.sha256(plugin.read_bytes()).hexdigest() != "6ad22dc1559b40844e01e174a1f34220d2f519a1d82f89f48182c5b1b2be4b45":
             raise ValueError("different rotated texture observation code")
         patches.append(current)
+    use_interaction = os.environ.get("SHENG_R26", "0")
+    if use_interaction not in ("0", "1") or (use_interaction == "1" and rotation != "1"):
+        raise ValueError("the R26 compositor requires the mounted UI and rotation probes")
+    if use_interaction == "1":
+        # One implementation shared by the motion and scheduling controls.
+        # The original and rotated AIR programs use independent cache keys.
+        for name, signature in (
+            ("sheng-fs-uv-paired.patch", "0014690b700b7d58e2674c5cf11460dee2d1005f1f6da677952f294a5ccf6b0d"),
+            ("a740-barriers.patch", "531889bf4944fcc8c4c792bd08b12956a86bd7f05ac6367619e85bb8358c604b"),
+            ("sheng-retained-scissor.patch", "7d603eae09f83750b5615d6b577d1218fd87f2e5f5970865f23065931894a5c3"),
+            ("sheng-paired-clone.patch", "de1217ec018e2dfd0673d6c80bd2f434162a2ab4ec662a3d2103b7e304bece7f"),
+        ):
+            patch = HERE.parent / "patches/tablet-gpu" / name
+            if hashlib.sha256(patch.read_bytes()).hexdigest() != signature:
+                raise ValueError("unreviewed R26 patch " + name)
+            apply_checked(patch)
+            patches.append(patch)
+        for relative, signature in (
+            ("cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp", "667cdb5a0a1c173ac14f474408b281675166b43cf8d0497ab4baf0913f8f26c6"),
+            ("cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h", "89bff516896e0fcc4653dfea080604ffdb80ae6f4c49bad1add05fcf445ad455"),
+            ("cpp/air-to-nir/src/air_cache.cpp", "8956d64ff564c84a976e75b561a01cff5888c68d4e15ef09445967e416a46981"),
+            ("cpp/air-to-nir/src/air_to_nir.cpp", "3b40d106a324fa474c9724b75923fee581634f765a40a2228d3dc5490c19fd6f"),
+            ("cpp/air-to-nir/src/air_to_nir_cabi.cpp", "d4a7b64cb5f717dd313d6e8ee7c0fcd83deb01647068c11018a62d837a8e7130"),
+            ("cpp/pm4-a740/src/ib_writer.cpp", "bbdc700dbc235dc1e4af86cb1d2343f7b2e41631b5a037dc80809eef7414a163"),
+            ("cpp/pm4-a740/src/sysmem_3d.cpp", "ae4cd9112742990297af84d8bb2370d26c3b0397c6f062ebb0e2976237fb3645"),
+            ("cpp/pm4-a740/tests/pm4_a740_test.cpp", "4ea29cf099fdb7f7580f49c9622744bd538758918db5aef7d1afe9305e9eb51b"),
+            ("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm", "a19464e29b9c47e72f416e6ad3e443d1c36cf8bfd9b5c88268a8130014d2d505"),
+            ("objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm", "8d86fb0bbf6d2c1d495c51e41329aa1c2f84cbece96c4065f59327b14375494d"),
+        ):
+            if hashlib.sha256((source / relative).read_bytes()).hexdigest() != signature:
+                raise ValueError("different R26 source " + relative)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})
     (work / "sources.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return source
+
+
+def stable_pm4_command(cmd, source):
+    """Drop the random staging prefix from A740 diagnostic __FILE__ literals."""
+    if not cmd or Path(cmd[0]).name != "clang++" or "-c" not in cmd:
+        return cmd
+    index = cmd.index("-c") + 1
+    if index == len(cmd):
+        return cmd
+    unit = Path(cmd[index])
+    prefix = source.resolve()
+    if unit.suffix != ".cpp" or not unit.is_relative_to(prefix / "cpp/pm4-a740/src"):
+        return cmd
+    return [cmd[0], f"-fmacro-prefix-map={prefix}=NativeMetal", *cmd[1:]]
 
 
 def plugin(tree, root, work):
@@ -288,6 +333,13 @@ def plugin(tree, root, work):
             raise ValueError(f"unexpected compiler {name}")
         path = tree / "scripts" / name
         builder = load(path, "sheng_native_metal")
+        if os.environ.get("SHENG_R26") == "1":
+            original_run = builder.run
+
+            def compile_unit(cmd, *pargs, **kwargs):
+                return original_run(stable_pm4_command(cmd, source), *pargs, **kwargs)
+
+            builder.run = compile_unit
         if os.environ.get("UNIXNU_IOS_AIR_CACHE", "1") == "1":
             for poster in POSTERS:
                 if not any((root / poster).glob("*.metallib")):

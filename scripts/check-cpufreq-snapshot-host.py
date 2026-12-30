@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='cpufreq-snapshot-host-') as temp:
     temp = Path(temp)
     fake = temp / 'fake'
     for header in ('IOKit/IOService.h', 'IOKit/IOLib.h', 'IOKit/IOMemoryDescriptor.h',
-                   'pexpert/pexpert.h', 'kern/thread.h', 'mach/mach_time.h'):
+                   'pexpert/pexpert.h', 'kern/thread.h', 'kern/clock.h', 'mach/mach_time.h'):
         path = fake / header
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('#pragma once\n')
@@ -157,6 +157,40 @@ with tempfile.TemporaryDirectory(prefix='cpufreq-snapshot-host-') as temp:
                  'd0-hid-boost', 'game-knee-policy', 'bright-idle-l3', 'panel-off-park', 'bright-save-policy')
     for scenario in scenarios:
         run([str(exe), scenario])
+
+    if '--interaction' in sys.argv[1:]:
+        import json
+        run([cxx, '-std=gnu++2b'] + common + ['-Wno-unused-parameter', '-pthread', '-I', str(fake),
+             '-DSHENG_R26_HOST=1', '-DSHENG_UI_POLICY=1', '-DSHENG_R26=1',
+             '-I', str(PACKAGE), str(FIXTURE), str(c_object), str(rpmh_object), '-o', str(exe)])
+        for scene in ('swipe', 'warm', 'tap', 'idle', 'pressure', 'saturated', 'cpu', 'missing',
+                      'low-power', 'poll', 'panel-off', 'invalid-gpu', 'render', 'wake', 'sleep'):
+            def play(tag):
+                data = subprocess.check_output([str(exe), tag, scene], timeout=15, text=True)
+                return json.loads(data)
+            control, trial = play('dual-b26'), play('dual-r26')
+            if trial != play('dual-c26') or control != play('dual-x26'):
+                raise SystemExit('wrong build-tag gate on '+scene)
+            if (control["on"] or not trial["on"] or control["eligible"] or
+                    control["first"] != trial["first"] or (scene not in ('idle', 'poll', 'wake') and
+                                                            control["onset"] != trial["onset"])):
+                raise SystemExit('unexpected initial vote on '+scene)
+            if scene in ('cpu', 'saturated', 'missing', 'low-power', 'panel-off', 'invalid-gpu', 'pressure'):
+                if control["votes"] != trial["votes"] or any(trial["reduced"]):
+                    raise SystemExit('unexpected policy change on '+scene)
+            if scene in ('missing', 'low-power', 'panel-off', 'invalid-gpu', 'pressure') and trial["eligible"]:
+                raise SystemExit('invalid eligibility on '+scene)
+            if scene == 'warm' and (not all(trial["reduced"]) or
+                    not all(t < c for t, c in zip(trial["last"], control["last"]))):
+                raise SystemExit('failed to relax optional floors')
+            if scene in ('tap', 'wake') and (trial['released'] != 1 or not 208 <= trial["release_ms"] <= 224
+                                            or control["released"]):
+                raise SystemExit('unexpected late input hold on '+scene)
+            if scene == 'idle' and not (control['wait'] == 32 and trial['wait'] == 48):
+                raise SystemExit('idle deadline')
+            if scene == 'poll' and (trial['wait'] or trial['slept'] != control['slept'] or trial['slept'] > 32):
+                raise SystemExit('poll fallback deadline')
+            print(json.dumps(dict(scene=scene, control=control, trial=trial), sort_keys=True))
 
 check_decoder()
 

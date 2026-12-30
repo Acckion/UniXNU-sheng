@@ -69,6 +69,10 @@ extern "C" void sheng_gpu_touch_started(void) __attribute__((weak_import));
 #error UI policy trials require the iPadOS 27 input path
 #endif
 #include "ShengUiPolicy.h"
+#if defined(SHENG_R26)
+#include "ShengInteraction.h"
+extern "C" __attribute__((used)) const char sheng_interaction_stamp[] = "sheng-interaction-v1";
+#endif
 // A link-time fingerprint for checking the actual kernel against the package tag.
 extern "C" __attribute__((used)) const char sheng_ui_policy_stamp[] = {
     's','h','e','n','g','-','u','i','-','v','1',':',char('0' + sheng_ui::kMode),0};
@@ -943,9 +947,19 @@ bool touchWakeAllowed() {
            readPowerMode() != SHENG_PM_LOW_POWER && !readThermalLevel();
 }
 
-bool waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigned sleepMs) {
+bool waitForTouchOrPoll(bool active, const sheng_cpufreq_policy &policy, unsigned sleepMs
+#if defined(SHENG_R26)
+                        , bool idleWake
+#endif
+                        ) {
+#if defined(SHENG_R26)
+    // The fallback IOSleep keeps the old deadline if interrupt wake is unavailable.
+    const unsigned timeoutMs = idleWake && sleepMs == 32u ? 48u : sleepMs;
+#else
+    const unsigned timeoutMs = sleepMs;
+#endif
     if (!active && policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL && touchWakeAllowed() &&
-        assert_wait_timeout((event_t)&gCpuTouchArmed, THREAD_UNINT, sleepMs, kMillisecondScale) == THREAD_WAITING) {
+        assert_wait_timeout((event_t)&gCpuTouchArmed, THREAD_UNINT, timeoutMs, kMillisecondScale) == THREAD_WAITING) {
         __atomic_store_n(&gCpuTouchArmed, 1u, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&gCpuTouchPending, __ATOMIC_SEQ_CST))
             clear_wait(current_thread(), THREAD_AWAKENED);
@@ -1003,6 +1017,13 @@ void governorThread(void *, wait_result_t) {
     uint64_t fullVote[3] = {}, fullState[3] = {};   // sums of MHz over the windows counted in full
     bool active = false, wasSleeping = false;
 #if defined(SHENG_UI_POLICY)
+#if defined(SHENG_R26)
+    char uiTag[16] = {};
+    const bool adaptive = PE_parse_boot_argn("build-tag", uiTag, sizeof(uiTag)) &&
+        (!strcmp(uiTag, "dual-r26") || !strcmp(uiTag, "dual-c26"));
+    sheng_interaction::State interaction{};
+    bool idleWake = false;
+#endif
     sheng_ui::MemoryState uiMemory{};
     sheng_ui::Counters ui{};
     ui.v[sheng_ui::Profile] = sheng_ui::kMode;
@@ -1042,6 +1063,11 @@ void governorThread(void *, wait_result_t) {
                 gameKneeSt = {};
                 memBcmCapSt = {};
 #if defined(SHENG_UI_POLICY)
+#if defined(SHENG_R26)
+                interaction = {};
+                idleWake = false;
+                if (adaptive) boostEnd = frameEnd = 0;
+#endif
                 uiMemory.temporary = false;
                 uiMemory.cooldownNs = 0;
 #endif
@@ -1088,7 +1114,11 @@ void governorThread(void *, wait_result_t) {
         const uint16_t idleSleepMs = (!active && brightQuiet && prePolicy.poll_idle_ms < 32u)
             ? 32u : prePolicy.poll_idle_ms;
 #if SHENG_IPADOS27_TOUCH_WAKE
-        const bool contact = waitForTouchOrPoll(active, prePolicy, active ? prePolicy.poll_active_ms : idleSleepMs);
+        const bool contact = waitForTouchOrPoll(active, prePolicy, active ? prePolicy.poll_active_ms : idleSleepMs
+#if defined(SHENG_R26)
+                                                , idleWake
+#endif
+                                                );
         (void)contact;
 #else
         IOSleep(active ? prePolicy.poll_active_ms : idleSleepMs);
@@ -1103,6 +1133,9 @@ void governorThread(void *, wait_result_t) {
         if (&sheng_sched_low_power)
             __atomic_store_n(&sheng_sched_low_power, policy.sched_low_power ? 1u : 0u, __ATOMIC_RELEASE);
         const uint32_t nowHid = hidActivity();
+#if defined(SHENG_R26)
+        const bool inputChanged = nowHid != hidCount || contact;
+#endif
         if (nowHid != hidCount) {
             hidCount = nowHid;
             const uint64_t hidSpan = policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL ? boostAbs : gentleBoostAbs;
@@ -1127,7 +1160,7 @@ void governorThread(void *, wait_result_t) {
         }
         const bool framing = policy.allow_framing != 0 && t < frameEnd;
         if (framing) native_cpufreq_frame[1] = native_cpufreq_frame[1] + 1;
-        const bool boost = policy.hid_boost_mode != SHENG_CPUFREQ_HID_NONE && t < boostEnd;
+        bool boost = policy.hid_boost_mode != SHENG_CPUFREQ_HID_NONE && t < boostEnd;
         active = framing || boost;
         uint64_t busy[3] = {};   // per mille of the busiest CPU
         uint32_t cpuBusy[kCpus] = {};
@@ -1237,6 +1270,29 @@ void governorThread(void *, wait_result_t) {
             d2Clipped ? 1 : 0, d2Stage2Clip ? 1 : 0, d1HotCores,
             effPressure, ns, gpuBusyPm, d1SumBusy);
 #if defined(SHENG_UI_POLICY)
+#if defined(SHENG_R26)
+        const bool useInteraction = adaptive && powerMode == SHENG_PM_AUTO && !panelOff &&
+            !gThermalLegacy && gMode == 4 && tsnapFresh && tsnap.cpu_mc[1] > 0 &&
+            tsnap.cpu_mc[2] > 0 && effPressure == 0 && !tsnap.over_any &&
+            policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL &&
+            (&sheng_gpu_busy_pm != nullptr) && hasRenderTelemetry &&
+            !(&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE));
+        const sheng_interaction::Decision tuning = interaction.update({
+            ns, gpuBusyPm, (uint32_t)busy[0], (uint32_t)busy[1], (uint32_t)busy[2],
+            pHotMc, useInteraction, inputChanged, framing, boost});
+        ui.v[sheng_ui::Adaptive] = adaptive;
+        ui.v[sheng_ui::Eligible] += interaction.active;
+        ui.v[sheng_ui::Sustained] += tuning.sustained;
+        if (tuning.trimTail && !hasGpuRender) {
+            // Forget the expired tail. Do not let a later worker burst
+            // re-arm it. The next real HID report starts a fresh boost.
+            boostEnd = 0;
+            boost = false;
+            rec.flags &= ~1u;
+            gSnapshot.flags = rec.flags;
+            ++ui.v[sheng_ui::ReleasedTail];
+        }
+#endif
         const sheng_ui::Conditions uiState{
             powerMode == SHENG_PM_AUTO, !panelOff, tsnapFresh,
             gThermalLegacy || pLmhActive || d2Clipped || gameKneeActive || antiLmhActive ||
@@ -1257,6 +1313,12 @@ void governorThread(void *, wait_result_t) {
         brightQuiet = sheng_cpufreq_bright_quiet_step(
             &brightQuietNs, &brightBurstCount, ns, brightSave, panelOff ? 1u : 0u, powerMode,
             boost ? 1 : 0, framing ? 1 : 0, hasGpuRender ? 1 : 0, gpuBusyPm, maxBusyPm, sumBusyPm) != 0;
+#if defined(SHENG_R26)
+        const bool lightIdle = sheng_interaction::lightIdle(
+            tuning, brightSave != 0, hasGpuRender, maxBusyPm, sumBusyPm, gpuBusyPm);
+        idleWake = lightIdle && brightQuiet;
+        ui.v[sheng_ui::LightIdle] += lightIdle;
+#endif
         const uint32_t effEFloorKHz = sheng_cpufreq_effective_e_floor_khz_ex(
             gEFloorKHz, panelOff, gPanelOffSave ? 1u : 0u, brightSave, brightQuiet ? 1 : 0);
         for (unsigned d = 0; d < 3; ++d) {
@@ -1302,6 +1364,9 @@ void governorThread(void *, wait_result_t) {
                     fullState[d] += stateKHz / 1000;
                 }
             }
+#if defined(SHENG_R26)
+            unsigned demand = want;
+#endif
             if (framing && (d > 0 || gThermalLegacy)) {
                 const unsigned framePct = policy.frame_pct[d];
                 while (want < effMax && (uint64_t)l.khz[want] * 100 < (uint64_t)l.khz[effMax] * framePct) ++want;
@@ -1322,6 +1387,10 @@ void governorThread(void *, wait_result_t) {
                     // Keep CPU0-2 (A510/E) above 307 MHz while display is on; drop to lut_min when panel_off && gPanelOffSave.
                     while (want < effMax && l.khz[want] < effEFloorKHz) ++want;
                 }
+#if defined(SHENG_R26)
+                // A configured E-cluster minimum is never an optional boost.
+                demand = want;
+#endif
                 // Desktop HID burst: lift A510 (independent VDD_APC0 rail) floor to ~75% effMax (~1.5 GHz)
                 // so synchronous XPC daemons (cfprefsd/lsd/tccd/runningboardd) do not stall ExtensionKit/UI clicks.
                 // Suppressed during active GPU render (gaming), LPM, panel-off, or thermal pressure.
@@ -1331,6 +1400,14 @@ void governorThread(void *, wait_result_t) {
                 }
             }
 #if defined(SHENG_UI_POLICY)
+#if defined(SHENG_R26)
+            const unsigned floorPct = tuning.percent(d, (uint32_t)busy[d]);
+            const unsigned baselineWant = want;
+            want = sheng_interaction::relax(want, demand, floorPct, l.khz, effMax);
+            const bool reducedFloor = want < baselineWant;
+            // Compare request floors, not MHz or the final hardware vote.
+            ui.v[sheng_ui::ReducedLittle + d] += reducedFloor;
+#endif
             // Gold only. Never request turbo. Keep every downstream rail and heat cap.
             const unsigned ordinaryWant = want;
             const bool goldPossible = d == 1u && sheng_ui::gold(
@@ -1437,7 +1514,12 @@ void governorThread(void *, wait_result_t) {
                 cur[d] = want; downNs[d] = 0; setLevel(d, want); ++changes[d];
             } else if (want < cur[d]) {
                 downNs[d] += ns;
-                const uint64_t downHoldNs = (!gThermalLegacy && framing && d == 2) ? 160000000ull : 64000000ull;
+                uint64_t downHoldNs = (!gThermalLegacy && framing && d == 2) ? 160000000ull : 64000000ull;
+#if defined(SHENG_R26)
+                downHoldNs = sheng_interaction::idleHold(downHoldNs, lightIdle, 32000000ull);
+                // Shorten only the artificial dwell during a sustained GPU workload.
+                if (reducedFloor && downHoldNs > 48000000ull) downHoldNs = 48000000ull;
+#endif
                 const bool forceDrop = (cur[d] == l.count && !boostAllowed) ||
                                        thermalUrgent ||
                                        (cur[d] > effMax && !(cur[d] == l.count && boostAllowed));
@@ -1487,7 +1569,11 @@ void governorThread(void *, wait_result_t) {
                     l3Cur = wantL3; l3DownNs = 0; setL3Level(l3Cur);
                 } else if (wantL3 < l3Cur) {
                     l3DownNs += ns;
-                    if (policy.l3_mode == SHENG_CPUFREQ_L3_MIN || panelOff || l3Cur > maxL3 || l3DownNs >= 64000000ull) {
+                    uint64_t l3Hold = 64000000ull;
+#if defined(SHENG_R26)
+                    l3Hold = sheng_interaction::idleHold(l3Hold, lightIdle, 32000000ull);
+#endif
+                    if (policy.l3_mode == SHENG_CPUFREQ_L3_MIN || panelOff || l3Cur > maxL3 || l3DownNs >= l3Hold) {
                         l3Cur = wantL3; l3DownNs = 0; setL3Level(l3Cur);
                     }
                 } else {
@@ -1559,6 +1645,10 @@ void governorThread(void *, wait_result_t) {
             uint32_t wantTier = sheng_mem_bcm_want_tier_ex(
                 &memHiStreak, brightSave, framing ? 1 : 0, hasGpuRender ? 1 : 0,
                 busy[1], busy[2], sumBusyPm, &memDownHoldNs);
+#if defined(SHENG_R26)
+            memDownHoldNs = sheng_interaction::idleHold(
+                memDownHoldNs, lightIdle && !gMemBcm.inFlight && !wantTier, 120000000ull);
+#endif
             const uint32_t maxMemTier = gMemBcmGameCapEnabled
                 ? sheng_mem_bcm_effective_max_tier(
                       &memBcmCapSt, !gThermalLegacy ? 1 : 0, renderFraming ? 1 : 0, gpuBusyPm,
