@@ -11,7 +11,6 @@ import subprocess
 import sys
 
 import tablet_wallpaper as wall
-import sheng_store
 
 HERE = Path(__file__).resolve().parent
 CHECK = "sheng-selfcheck"
@@ -105,7 +104,6 @@ def display(root, endpoint, out):
 
 
 def validate(settings):
-    sheng_store.selected(settings)
     check(settings.get("target") == "ios27" and settings.get("build") == "24A446"
           and settings.get("page_size") == 16384 and settings.get("gpu_backend") == "native",
           "require 24A446, 16 KiB and NativeMetal")
@@ -133,9 +131,6 @@ def install(core, tree, settings, work, plugin, os_root=None):
     report = dict(wallpapers={}, selfcheck_sha256=digest(checkdir / CHECK),
                   service_layout=2, temp_observer=True, type_observer=True,
                   build=settings["build"], account_services="stock", installer="stock")
-    store_root = None
-    if sheng_store.selected(settings):
-        store_root, report["apple_auth_store"] = sheng_store.build_apple_auth_store(work)
     mounted, overlays = [], []
     extra = work / "extra"
     extra.mkdir()
@@ -177,12 +172,7 @@ def install(core, tree, settings, work, plugin, os_root=None):
     def merge_jobs(source, directory, destination, *args, **kwargs):
         check(not (directory / JOB).exists(), "duplicate self-check")
         shutil.copyfile(checkdir / JOB, directory / JOB)
-        before = destination if store_root is None else work / "pre-store.plist"
-        original = merge(source, directory, before, *args, **kwargs)
-        if store_root is not None:
-            extra_jobs = sheng_store.owner_merge(before, store_root, destination)
-            original.update(output_sha256=extra_jobs["output_sha256"],
-                            added_jobs=original["added_jobs"] + extra_jobs["added_jobs"])
+        original = merge(source, directory, destination, *args, **kwargs)
         report["jobs"] = original["added_jobs"]
         return original
 
@@ -210,8 +200,6 @@ def install(core, tree, settings, work, plugin, os_root=None):
                 check(not (parent / source).exists(), "file collision")
                 shutil.copyfile(checkdir / source, parent / source)
             (paths["wifi-bin"] / CHECK).chmod(0o755)
-            if store_root is not None:
-                sheng_store.copy_files(store_root, paths)
             args = (*args, "sheng-b1", display_dir, *overlays)
             report["staged"] = True
         return script(name, *args, **kwargs)
@@ -226,8 +214,6 @@ def sets_ready(paths):
 
 
 def receipt(report, output):
-    if "apple_auth_store" in report:
-        check(report["jobs"].count(sheng_store.CACHE_PATH) == 1, "missing Store job")
     check(report.get("staged") and len(report["wallpapers"]) == 4
           and "/System/Library/LaunchDaemons/" + JOB in report["jobs"],
           "partial tablet runtime")

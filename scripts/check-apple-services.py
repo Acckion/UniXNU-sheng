@@ -17,7 +17,6 @@ from sheng_addon import require, read
 import tablet_runtime as tablet
 import sheng_ui_policy
 import sheng_refresh
-import sheng_store
 
 GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',
@@ -98,7 +97,7 @@ def path(job):
 def index(cache):
     # Several unrelated stock jobs have alternative files with the same label.
     # Compare every one by its original path, enforcing uniqueness on selected jobs.
-    selected = OWNER | {sheng_store.LABEL} | {
+    selected = OWNER | {
         'com.apple.' + name for members in GROUPS.values() for name in members.split()}
     jobs = {}
     for key, job in cache['LaunchDaemons'].items():
@@ -186,18 +185,12 @@ def resources(root, system):
                 downloaded_jetpack_cache='unobserved', container_access='unobserved')
 
 
-def compare_cache(system, candidate, *, store=False):
+def compare_cache(system, candidate):
     require(set(system) == set(candidate) and all(value == candidate[key] for key, value in system.items()
                                                   if key != 'LaunchDaemons'), 'system cache metadata changed')
     base = index(system)
     current = index(candidate)
     owners = OWNER.copy()
-    if store:
-        owners.add(sheng_store.LABEL)
-        require(sheng_store.LABEL not in base and sheng_store.LABEL in current, 'missing independent job')
-        key, job = current[sheng_store.LABEL]
-        require(key == sheng_store.CACHE_PATH and plistlib.dumps(job) == plistlib.dumps(sheng_store.CONFIG),
-                'unexpected native Store service definition')
     require(set(current) == set(base) | owners, 'missing or unexpected launch jobs')
     changed = {}
     additions = {'/System/Library/LaunchDaemons/' + name + '.plist' for name in owners}
@@ -300,23 +293,17 @@ def check_mount_probe(image):
     require(LEGACY_PROBE.encode() + b'\0' not in image, 'stale job visibility probe')
 
 
-def check_addon(root, system, addon, *, store=None):
+def check_addon(root, system, addon):
     check_probe_base(root)
     entries = read(addon)
     owners = OWNER.copy()
-    sheng_store.check_entries(entries, store)
-    if store is not None:
-        owners.add(sheng_store.LABEL)
-        for item in (sheng_store.LIB, sheng_store.NAME):
-            require(not os.path.lexists(root / 'usr/libexec' / item), 'Store overlay collision')
-        require(not os.path.lexists(root / sheng_store.CACHE_PATH.lstrip('/')), 'Store job collision')
     forbidden = ('appsync/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
     require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
     require({n for n in entries if n.startswith('xpc/')} == {'xpc/launchd.plist', 'xpc/launchd.plist.sig'},
             'launch cache and detached signature required')
     require(entries['xpc/launchd.plist.sig'][1], 'empty cache signature')
     candidate = plistlib.loads(entries['xpc/launchd.plist'][1])
-    jobs, changed = compare_cache(system, candidate, store=store is not None)
+    jobs, changed = compare_cache(system, candidate)
     require({n for n in entries if n.startswith('daemons/')} == {'daemons/' + n + '.plist' for n in owners},
             'unexpected owner jobs')
     for label in owners:
@@ -332,8 +319,6 @@ def check_addon(root, system, addon, *, store=None):
             'unexpected startup privileges')
     exact = {'sheng-b1/libexec/backboardd', 'sheng-b1/lib/' + tablet.DISPLAY_ABI,
              'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
-    if store is not None:
-        exact.update((sheng_store.EXE, sheng_store.DYLIB))
     require({p for p in entries if p.startswith(('wifi-bin/', 'sheng-b1/'))} == exact,
             'unexpected executable overlay')
     require(hashlib.sha256(entries['sheng-b1/libexec/backboardd'][1]).hexdigest() == tablet.ENDPOINT,
@@ -343,7 +328,6 @@ def check_addon(root, system, addon, *, store=None):
             and not any(x in library for x in (b'libunixnu-ldid', b'LSApplicationWorkspace', b'installd')),
             'not a display-only library')
     return dict(original_jobs=len(system['LaunchDaemons']), final_jobs=len(candidate["LaunchDaemons"]), owner_jobs=sorted(owners),
-                apple_auth_store=store,
                 changed_jobs=changed, checked=inventory(root, jobs), addon_files=len(entries),
                 service_layout=tablet.layout_version(entries['wifi-bin/sheng-selfcheck'][1]),
                 temp_observer=tablet.temp_observer(entries['wifi-bin/sheng-selfcheck'][1]),
@@ -391,7 +375,6 @@ def check_kernel(image, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--os-root', type=Path, required=True)
-    parser.add_argument('--store-stage', type=Path, help='RF02L independent native component build directory')
     for label in ('kernel', 'addon', 'payload-report', 'out'):
         parser.add_argument('--' + label, type=Path)
     args = parser.parse_args()
@@ -402,10 +385,8 @@ def main():
                   resources=resources(root, system), preference_panes=preference_panes(root), device_verified=False,
                   sign_in='unverified', catalogue='unverified', sync='unverified', push_delivery='unverified')
     if args.addon:
-        store = sheng_store.describe(args.store_stage) if args.store_stage else None
-        report.update(check_addon(root, system, args.addon.read_bytes(), store=store))
+        report.update(check_addon(root, system, args.addon.read_bytes()))
     else:
-        require(not args.store_stage, 'must verify the actual add-on for RF02L')
         report.update(checked=inventory(root, index(system)), original_jobs=len(system['LaunchDaemons']))
     if args.kernel or args.payload_report:
         require(args.kernel and args.payload_report and args.addon, 'supply kernel, addon and payload report together')

@@ -27,7 +27,7 @@ LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': M
 # display/HID build. It must not also enable the phone's full DSP component.
 EMBEDDED = {'QcomQshSensors'}
 SUBSTITUTES = {
-    'AppleAuthStore': ('partial', 'docs/rf02l-store.md'),
+    'AppleAuthStore': ('stock-services', 'docs/apple-services.md'),
     'FuxiCamera': ('unavailable', 'package/CameraProbe.cpp'),
     'FuxiFtsTouch': ('tablet', 'drivers/ShengNovatekTouch'),
     'QcomCs35l41Audio': ('tablet', 'package/AudioProbe.cpp'),
@@ -154,8 +154,6 @@ def target(path, sha):
     if path.startswith('scripts/'):
         if p.name == 'build-fuxi-runtime.py':
             return 'partial', 'scripts/fuxi/metal.py'
-        if p.name == 'prepare-fuxi-data-seed.py':
-            return 'partial', 'scripts/fuxi/store_seed.py'
         if 'v57' in path or 'camera' in path or '/policies/' in path:
             return 'phone-only', 'board.toml'
         if 'firmware' in path:
@@ -204,8 +202,7 @@ def main():
     used = EXACT | set(LATER) | {'ShengNovatekTouch', 'DarwinBoot', 'ArmDTPlatform'}
     need(used <= selected and selected.isdisjoint(set(SUBSTITUTES) | EMBEDDED), 'device selections differ')
     need('install' not in board['payload'] and not board['payload']['runtime']['appsync']
-         and not board['payload']['runtime']['apple_auth_compat']
-         and board['payload']['runtime'].get('apple_auth_store') == 'sheng-native-v1',
+         and not board['payload']['runtime']['apple_auth_compat'],
          'unexpected install or account override')
     order = [Path(p).name for p in report['patch_order']]
     rules = [Path(s).name for s in (HERE/DUAL/'series').read_text().splitlines()

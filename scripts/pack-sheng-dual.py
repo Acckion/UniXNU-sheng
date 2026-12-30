@@ -11,7 +11,6 @@ import struct
 import subprocess
 import sys
 import sheng_data_volume
-import sheng_store
 from sheng_addon import read as read_addon
 import sheng_ui_policy
 import sheng_refresh as refresh
@@ -307,11 +306,9 @@ def log_options(enabled, early=False):
 
 
 def check_service_profile(records, addon, integrated):
-    """Require the RF02L owner-only runtime and paired self-check on RF kernels."""
-    service = records.get("apple_auth_store")
-    check((service is not None) == integrated, "unpaired R26E RF kernel and runtime")
+    """Check the tablet self-check and runtime inventory."""
     counts = records["files"], records["verified_executables"], records["matching_owner_entries"]
-    check(counts == ((71, 10, 11) if integrated else (68, 8, 9)), "unexpected runtime inventory")
+    check(counts == (68, 8, 9), "unexpected runtime inventory")
     if integrated:
         check(records.get("service_layout") == 2 and
               all(records.get(k) is True for k in ("temp_observer", "type_observer", "edge_probe",
@@ -319,7 +316,6 @@ def check_service_profile(records, addon, integrated):
               "missing integrated self-check or R26E graphics")
     entries = read_addon(addon)
     check(len(entries) == counts[0], "runtime report count mismatch")
-    sheng_store.check_entries(entries, service)
 
 
 def build(args):

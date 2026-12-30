@@ -2,7 +2,6 @@
 
 [中文](README.zh-CN.md)
 
-**R26E + RF** integrates [tablet rotation and audio](docs/rf01-motion.md) and [native Store diagnostics](docs/rf02l-store.md). The combined image passed offline checks. Device testing is pending.
 
 **R19** is an offline [graphics and monitoring candidate](docs/r19-monitoring.md) for the 16 GiB model. It covers the upper internal scanout slots, caches a validated two-layer resource plan and reduces descriptor and Metal retirement allocations. The fixed 10 GiB handoff remains. Boot, lock-screen stability and frame time changes need device tests.
 

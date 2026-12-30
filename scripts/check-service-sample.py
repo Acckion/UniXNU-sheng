@@ -20,7 +20,7 @@ GROUPS = {
     'assets': 'jetpackassetd mobileassetd',
     'cloud': 'cloudd bird fileproviderd cloudphotod contactsd calaccessd dataaccessd',
     'notifications': 'apsd identityservicesd usernotificationsd',
-    'startup': 'sheng-selfcheck sheng-store-start',
+    'startup': 'sheng-selfcheck',
 }
 INDEX = {n: group for group, s in GROUPS.items() for n in s.split()}
 # Only fixed signals. Neither a phase name nor the presence of a process indicates success.
@@ -108,26 +108,6 @@ def temporary_labels(message):
     return tuple(labels)
 
 
-STORE_OUTCOMES = ('has-storefront','no-network','incomplete-types','no-storefront',
-                  'framework-error','deadline','missing-provider','wrong-context')
-
-
-def store_labels(message):
-    """Only fixed labels. A known region cannot certify sign-in or the Store UI."""
-    if message == 'sheng-store L1 linked':
-        return ['linked']
-    m = re.fullmatch(r'sheng-store L1 done=([0-7]) round=([0-3]) types=(0|[1-9]|[12][0-9]|3[01])', message)
-    if not m:
-        raise ValueError('unrecognized outcome')
-    result, n, mask = map(int, m.groups())
-    if ((not n and (mask or result not in (1,4,5,7))) or
-        (result in (0,3) and (mask & 3) != 3) or (result == 2 and (mask & 3) == 3) or
-        (result in (6,7) and mask)):
-        raise ValueError('inconsistent outcome')
-    return ['result/' + STORE_OUTCOMES[result], 'round/' + str(n)] + [
-        'type/' + label for bit, label in enumerate(TYPE_NAMES) if mask & (1 << bit)]
-
-
 class Startup:
     """Keep legacy samples separate. Neither a denied nor an absent report means missing."""
     def __init__(self):
@@ -135,23 +115,10 @@ class Startup:
         self.parents = Counter()
         self.temporary = Counter()
         self.types = Counter()
-        self.store = Counter()
         self.type_rounds = set()
         self.errors = Counter()
 
     def observe(self, name, message):
-        if name == 'sheng-store-start':
-            if not isinstance(message, str) or not message.startswith('sheng-store L1 '):
-                return
-            try:
-                labels = store_labels(message)
-                if (labels[0] in self.store or
-                    (labels[0].startswith('result/') and any(k.startswith('result/') for k in self.store))):
-                    raise ValueError('duplicate startup')
-                self.store.update(labels)
-            except ValueError:
-                self.errors['invalid-store-start'] += 1
-            return
         if name != 'sheng-selfcheck' or not isinstance(message, str) or len(message) > 512:
             return
         if 'types-v1' in message:
@@ -334,7 +301,7 @@ async def paired_summary(seconds, focus=None):
             status = 'interrupted'
         result = dict(schema=2, observations=data.result(), capture=status, clock_before=clock,
                       startup=layout.legacy, parents=layout.parents, temporary=layout.temporary,
-                      account_types=layout.types, store_start=layout.store,
+                      account_types=layout.types,
                       layout_errors=layout.errors,
                       seen_at_start=active, outcome='diagnostic-only', hardware_verified=False)
         if focus:
@@ -395,7 +362,7 @@ def classify(stream, *, details=False, focus=None):
     stats.update(layout.errors)
     return dict(schema=2 if details else 1, records=stats, groups=counts, startup=layout.legacy,
                 parents=layout.parents, temporary=layout.temporary,
-                account_types=layout.types, store_start=layout.store,
+                account_types=layout.types,
                 **(dict(observations=observations.result()) if details else {}),
                 outcome='diagnostic-only', hardware_verified=False)
 

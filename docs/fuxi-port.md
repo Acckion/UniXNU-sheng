@@ -1,9 +1,5 @@
 # Xiaomi 13 to Xiaomi Pad 6S Pro 12.4
 
-The original all-device index below remains tied to its original revision.
-[RF02L](rf02l-store.md) separately compares the later 46ca35c phone tree
-with the 24A446 tablet release. Both phone revisions pin AppleAuthStore 6721554.
-
 This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing separate darwin partition.
 
 The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the separate account, catalogue, synchronization and push acceptance gates.
@@ -39,7 +35,7 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [RF02L native subset](rf02l-store.md) | The owner program links the new library. Stock account services remain responsible for authentication. The metadata client is a separate build. |
+| AppleAuthStore | [Stock services](apple-services.md) | The tablet uses the system account and installation services. |
 
 ## Kernel, clocks and memory
 

@@ -14,7 +14,6 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 import sheng_addon
-import sheng_store
 from tablet_runtime import DISPLAY_ABI, ENDPOINT, digest, layout_version, temp_observer, type_observer, validate
 
 HERE = Path(__file__).resolve().parent
@@ -127,30 +126,13 @@ def verify(directory, tree, ipsw, seed):
     check(addon.stat().st_size <= 192 << 20, "invalid runtime archive size")
     raw = addon.read_bytes()
     entries = sheng_addon.read(raw)
-    apps, other = APPS.copy(), OTHER.copy()
-    store = sheng_store.selected(request)
-    component = report.get("apple_auth_store")
-    check(store == (component is not None), "missing or unexpected Store receipt")
-    if store:
-        check(component.get("profile") == sheng_store.PROFILE and
-              component.get("source") == sheng_store.SOURCE and
-              component.get("fuxi") == sheng_store.FUXI and
-              component.get("label") == sheng_store.LABEL and
-              component.get("consumer") == sheng_store.CONFIG["ProgramArguments"][0] and
-              component.get("library") == sheng_store.INSTALL and
-              component.get("authorization_provider") == "system" and
-              report.get("jobs", []).count(sheng_store.CACHE_PATH) == 1,
-              "unexpected Store provider")
-        apps.update((sheng_store.EXE, sheng_store.DYLIB))
-        other.add(sheng_store.JOB)
-    sheng_store.check_entries(entries, component)
     walls, references = check_wall(entries)
     firmware = check_firmware(device, entries)
-    check(set(entries) == apps | other | walls | firmware, "unexpected file inventory")
-    check({name for name, (mode, _) in entries.items() if mode == 0o755} == apps,
+    check(set(entries) == APPS | OTHER | walls | firmware, "unexpected file inventory")
+    check({name for name, (mode, _) in entries.items() if mode == 0o755} == APPS,
           "unexpected executable mode")
     check({name for name, (_, data) in entries.items() if data[:4] in
-           (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == apps, "unlisted executable")
+           (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == APPS, "unlisted executable")
     check(sha(entries["sheng-b1/libexec/backboardd"][1]) == ENDPOINT and
           sha(entries["sheng-b1/lib/" + DISPLAY_ABI][1]) == report["display"]["adapter_sha256"] and
           sha(entries["wifi-bin/sheng-selfcheck"][1]) == report["selfcheck_sha256"], "wrong B1 or diagnostic")
@@ -242,13 +224,7 @@ def verify(directory, tree, ipsw, seed):
         copy.write_bytes(raw)
         extracted = work / "files"
         hashes = core["addon_hashes"](copy, extracted)
-        if store:
-            for name in (sheng_store.EXE, sheng_store.DYLIB):
-                file = extracted / name
-                digest_value, cdhash = sheng_store.inspect(file, name == sheng_store.DYLIB)
-                check(component["files"][sheng_store.FILES[name]] == digest_value and
-                      component["cdhashes"][file.name] == cdhash, "Store signature receipt mismatch")
-        check(len(hashes) == len(apps) + 1, "non-unique or missing signed executable or job cache")
+        check(len(hashes) == len(APPS) + 1, "non-unique or missing signed executable or job cache")
         subprocess.run(["codesign", "--verify", "--strict", extracted / PLUGIN], check=True)
         runpy.run_path(str(HERE / "check-tablet-gpu.py"))["check_bundle"](extracted / PLUGIN, False)
         original = work / "original"
@@ -257,8 +233,7 @@ def verify(directory, tree, ipsw, seed):
         subprocess.run([sys.executable, tree / "scripts/trust-append-module.py", original, combined, *hashes],
                        check=True)
         check(combined.read_bytes() == trust.read_bytes(), "unexpected, missing or stale trust entry")
-    return dict(build="24A446", files=len(entries), verified_executables=len(apps),
-                apple_auth_store=component,
+    return dict(build="24A446", files=len(entries), verified_executables=len(APPS),
                 exact_apple_modules=len(sources), matching_owner_entries=len(hashes),
                 firmware_files=len(firmware), driver=info["driver_rev"], cache_entries=count,
                 wallpaper_files=len(walls), wallpaper_references=references,
