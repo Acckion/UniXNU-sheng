@@ -2,7 +2,7 @@
 
 This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing separate darwin partition.
 
-The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the separate account, catalogue, synchronization and push acceptance gates.
+The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the verified Apple Account and App Store state, AppSync and protected-app FairPlay support, and the remaining iCloud and APNs checks.
 
 ## How to compare files
 

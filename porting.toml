@@ -216,7 +216,7 @@ kind = "host"
 reference = "scripts/build-sheng-runtime.py"
 revision = "e953fb217135b503b66d9b955227804bbfa2bedf"
 command = "python3 -B tests/brightness/test_packaging.py && python3 -B tests/dual/test_release.py && python3 -B tests/workspace/test_fuxi_alignment.py"
-result = "The standalone sheng runtime stages AppleAuthStore and AppSync, merges four owner launchd jobs and appends the owner trust hashes. Host checks pass; device account and installation behavior remains pending."
+result = "The standalone sheng runtime stages AppleAuthStore and AppSync, merges four owner launchd jobs and appends the owner trust hashes. Host checks pass; later device evidence records Apple Account sign-in, reboot persistence and App Store installation."
 
 [[area.evidence]]
 kind = "host"
@@ -230,7 +230,7 @@ kind = "device"
 reference = "patches/apple-auth-store/sheng-native-ios.patch"
 revision = "c0f3474d6d4c9ee03680e5d288c23f5f7bc8e240"
 command = "Flash the verified 24A446 dual image to boot_b, retry Settings Apple Account sign-in, and collect the system log archive"
-result = "iPadOS 27.0.1 (24A446) on sheng completed Apple Account sign-in with two-factor authentication. The signin/v2/login request returned HTTP 200 with status 0 and the logs reported AppleAccount Authenticated: YES, using iPad17,3 / iPhone OS 27.0.1 (24A446), unixnu-nacd Absinthe signing and unixnu-anisetted adi_platform=iphone. Session retention after reboot, App Store, iCloud sync and APNs delivery remain untested."
+result = "iPadOS 27.0.1 (24A446) on sheng completed Apple Account sign-in with two-factor authentication. The signin/v2/login request returned HTTP 200 with status 0 and the logs reported AppleAccount Authenticated: YES, using iPad17,3 / iPhone OS 27.0.1 (24A446), unixnu-nacd Absinthe signing and unixnu-anisetted adi_platform=iphone. Later evidence records reboot retention and App Store acquisition; iCloud sync and APNs delivery remain untested."
 
 [[area.evidence]]
 kind = "host"
@@ -2203,7 +2203,7 @@ result = "The iPadOS 27 payload sets two environment variables for iconservicesa
 [[area.evidence]]
 kind = "source"
 reference = "reports/ipados27-appsync.md"
-result = "Global AppSync scope, on-device signature repair, dynamic kernel trust, native ABI observations and successful host/kernel/payload/boot-image builds with the concurrent backlight sources. Original Data is preserved. The combined image was accepted by fastboot boot on b714917c; desktop and application behavior remain to be observed."
+result = "Global AppSync scope, on-device signature repair, dynamic kernel trust, native ABI observations and successful host/kernel/payload/boot-image builds with the concurrent backlight sources. Original Data is preserved. On device, a free App Store app completes purchase, download, installation and launch, and an unsigned decrypted arm64 app installs over USB and launches."
 
 [[area.evidence]]
 kind = "source"

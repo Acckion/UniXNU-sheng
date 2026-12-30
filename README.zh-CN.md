@@ -11,7 +11,7 @@
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
 - [手动亮度与唤醒恢复](docs/tablet-input.md#manual-brightness)使用独立的 `ShengBacklight.dylib`。iPadOS 决定目标亮度，B1 适配系统请求，驱动负责写入和核对两路背光。
-- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
+- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)已验证 Apple 账户双重认证登录、重启后保持登录，以及免费 App Store 应用的购买、下载、安装和启动；AppSync、受保护应用的 FairPlay 解密以及待验证的 iCloud 同步和 APNs 投递见该页说明。
 
 **保护双系统分区。** 使用上面的双系统构建流程。不要执行上游 macOS 的单系统安装或格式化命令，也不要向 Android 的 `userdata` 写入 iPadOS。
 
@@ -70,7 +70,7 @@ python3 -B scripts/fuxi/alignment.py --explain scripts/build-qca-bluetooth.py
 属于 [UniXNU](https://github.com/UniXNU/UniXNU)。小米平板 6S Pro 12.4 (`sheng`, SM8550)，基于 [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common)。
 
 主力目标：**macOS 27.3 (`26C5035r`)** (16K CPU / 4K GPU 混合页，`NativeMetal`)。
-iPadOS (`27` / `26` / `17`) 近期未维护，仍需测试。
+iPadOS 27 双系统说明见本页顶部。
 
 ## 硬件与特性状态 (macOS 27.3)
 
@@ -95,7 +95,7 @@ iPadOS (`27` / `26` / `17`) 近期未维护，仍需测试。
 | 指纹 | ✅ 可用 | FPC1020 TA，`Xiaomi Fingerprint.app`，`sudo` PAM (自备 TA) |
 | 按键与指示灯 | ✅ 可用 | 电源/音量键，状态 LED |
 | 摄像头 | ✅ 可用 | Virtual UVC 1.1 (物理 `QcomCamera` 需 `cam=1`) |
-| Apple 服务 | ✅ 可用 | Apple ID / iCloud，App Store，AirPlay，Apple Music |
+| Apple 服务 | ✅ 可用 | Apple ID，App Store，AirPlay，Apple Music |
 
 ## 构建、CI 与刷入教程
 

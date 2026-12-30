@@ -11,7 +11,8 @@ The 21 names from [fuxi 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58b
 | Selected clients only | QcomQshSensors | The display builder compiles portable clients over the tablet DSP transport. No second full sensor service. |
 | Reference | FuxiFtsTouch, QcomDsiDcsDisplay, QcomCs35l41Audio | Phone digitizer, panel and amplifier wiring differ. Use [tablet input](../package/HidInputProbe.cpp), [display](../package/LegacyDisplayProbe.cpp) and [audio](../package/AudioProbe.cpp). |
 | Reference | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No matching camera, flash or haptic path has been verified on this tablet. |
-| Reference | QcomSdx70Baseband, AppleAuthStore | The tablet is Wi-Fi only and uses the [stock account services](../docs/apple-services.md). |
+| Reference | QcomSdx70Baseband | The tablet is Wi-Fi only and has no cellular modem service. |
+| Runtime addon | AppleAuthStore | Staged by [build-sheng-runtime.py](../scripts/build-sheng-runtime.py) for Apple Account and App Store services; see [Apple services](../docs/apple-services.md). |
 | Tablet additions | ShengNovatekTouch, ShengPreflight, QcomCamera | Touch and boot setup stay board-specific. The camera source alone does not establish working capture. |
 
 ## Graphics revisions

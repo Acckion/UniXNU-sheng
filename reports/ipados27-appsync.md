@@ -55,7 +55,12 @@ compatible IPA over USB with any MobileInstallation client, or on the device:
 /usr/libexec/unixnu-appinst /path/on/device/Example.ipa
 ```
 
-FairPlay-encrypted apps and binaries for another CPU or OS do not run.
+App Store apps remain FairPlay-encrypted on disk. On sheng, `unixnu-anisetted`
+performs on-device FairPlay auto-enrollment after store sign-in, and the kernel
+`apple_protect_pager` path (`unixnu-fp-pager=1`) decrypts protected pages at
+page-in, so App Store acquisitions run without changing their on-disk bundle.
+A directly copied FairPlay-encrypted IPA still needs matching authorization or
+device keys, and binaries for another CPU or OS do not run.
 
 ## Verification
 
@@ -67,4 +72,6 @@ preserved entitlements, unsafe input rejection and codesign checks of the
 output.
 
 On sheng, an unsigned, decrypted arm64 app installs over USB, launches, stays
-usable and remains installed across reboots.
+usable and remains installed across reboots. Apple Account sign-in with
+two-factor authentication persists across reboot, and a free App Store app
+completes purchase, download, installation and launch.
