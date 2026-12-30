@@ -16,7 +16,7 @@ HOST = """sheng-dp sheng-dp-pipe sheng-sleep backlight-curve
           keyboard-service keyboard-trace panel-power qrtr qsh-als thermal-level thermal-policy touch-diag-export
           touch touch-lid touch-wake wifi-awdl wifi-link wifi-log-export wifi-scan wifi-scan-policy wifi-scan-result"""
 BOARD = """boot-watchdog-policy wcn-power wifi-association tablet-awdl tablet-network tablet-battery
-           tablet-governors tablet-input tablet-sensors"""
+           tablet-governors tablet-input tablet-sensors sheng-motion"""
 
 
 def main():
@@ -31,6 +31,7 @@ def main():
     tests = [('scripts/check-' + name + '-host.py',) for name in HOST.split()]
     tests.extend(('scripts/check-' + name + '.py',) for name in BOARD.split())
     tests += [
+        ('scripts/read-sheng-motion.py', '--self-test'),
         ('tests/tablet-bluetooth/replay.py',),
         ('tests/tablet-bluetooth/bootlog.py',),
         ('tests/tablet-usb/replay.py',),
@@ -38,6 +39,7 @@ def main():
         ('tests/tablet-display/replay.py', a.tree),
         ('tests/tablet-audio/replay.py', a.tree),
         ('tests/dual/test_release.py',),
+        ('tests/dual/test_motion_profile.py',),
         ('tests/dual/test_perf.py',),
         ('tests/dual/test_retire_scratch.py',),
         ('tests/dual/test_startup.py',),

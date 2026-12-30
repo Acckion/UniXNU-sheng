@@ -8,6 +8,7 @@
 #include <sys/fcntl.h>
 #include <sys/stat.h>
 #include <pexpert/pexpert.h>
+#include <pexpert/device_tree.h>
 
 extern void boot_log_startup_result(const char *, int) __attribute__((weak_import));
 static int policy_step(const char *stage, int result) {
@@ -129,6 +130,13 @@ static const char macos_disabled_jobs[] __attribute__((section("__DATA_CONST,__c
 #endif
 static char policy[6144],jobs[200],enable_jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
+
+#if SHENG_IPADOS27_POLICY && defined(KERNEL)
+#include "ShengMotionDisplay.h"
+#include "ShengAudioPolicy.h"
+uint32_t sheng_motion_display_result[3];
+uint32_t sheng_audio_policy_result[3];
+#endif
 
 // setup=1 or data-reset=2 (the install entry's "show Hello" choice): remove Setup's completion flags once, so this boot shows the Hello page.
 // iPadOS writes them again when Setup finishes, so later boots do not show it. Absent files are fine.
@@ -301,6 +309,12 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
    else if(error==EEXIST)error=0;
   }
  }
+#if SHENG_IPADOS27_POLICY && defined(KERNEL)
+ if(!error && !setup && !reset) {
+  rf_tablet_display(p,scratch,sheng_motion_display_result);
+  rf_audio_policy(p,scratch,sheng_audio_policy_result);
+ }
+#endif
  sheng_watchdog_policy_status=error;
  if(lite==2 && !error)printf("sheng launch policy: disabled com.apple.iconservices.iconservicesagent\n");
  printf("sheng bring-up watchdogd launch policy: %d (hardware watchdog not implemented)\n",error);

@@ -6,9 +6,9 @@
 using IOReturn=int;
 constexpr IOReturn kIOReturnSuccess=0,kIOReturnBadArgument=-1,kIOReturnUnsupported=-2;
 constexpr uint32_t NATIVE_IOA2_EP_SPEAKER=1, NATIVE_IOA2_EP_MIC=4;
-constexpr uint32_t NATIVE_IOA2_RATE=48000u, NATIVE_IOA2_RING_FRAMES=4096;
+constexpr uint32_t NATIVE_IOA2_RATE=48000u, NATIVE_IOA2_RING_FRAMES=8192;
 constexpr bool kOSBooleanTrue=true,kOSBooleanFalse=false;
-struct Board {uint32_t endpoint_mask=5, speaker_channels=8, mic_channels=1, in_latency_frames{}, in_safety_frames{},out_latency_frames{},out_safety_frames{};} gConfig;
+struct Board {uint32_t endpoint_mask=5, speaker_channels=8, mic_channels=4, in_latency_frames{}, in_safety_frames{},out_latency_frames{},out_safety_frames{};} gConfig;
 struct {uint32_t latency_frames{},safety_frames{};} gActuatorCfg;
 struct NativeIOA2SharedState {uint32_t control_sets{},speaker_volume{},receiver_volume{};} st_;
 NativeIOA2SharedState *currentState() {return &st_;}
@@ -54,8 +54,8 @@ struct OSArray : Mock {
     static OSArray *withCapacity(int){
         static OSArray pool[20]; ++allocs;assert(allocs<20);
         if(allocs==fail)return nullptr;
-        pool[allocs]=OSArray((allocs==3&&gConfig.speaker_channels==8&&gConfig.endpoint_mask==5&&gConfig.mic_channels==1)||
-                        (allocs==4&&!(gConfig.speaker_channels==8&&gConfig.endpoint_mask==5&&gConfig.mic_channels==1))?'s':'m');
+        pool[allocs]=OSArray((allocs==3&&gConfig.speaker_channels==8&&gConfig.endpoint_mask==5&&gConfig.mic_channels==4)||
+                        (allocs==4&&!(gConfig.speaker_channels==8&&gConfig.endpoint_mask==5&&gConfig.mic_channels==4))?'s':'m');
         return pool+allocs;
     }
 };

@@ -1,25 +1,87 @@
 --- a/src/NativeIOA2Audio.cpp
 +++ b/src/NativeIOA2Audio.cpp
-@@ -31,6 +31,9 @@
+@@ -10,6 +10,7 @@
+ #include "NativeIOA2Audio.h"
+ #include "NativeIOA2Core.h"
+ #include "OriginalIOAudio2ABI.h"
++#include "ShengAudioInit.h"
+ 
+ #include <IOKit/IOBufferMemoryDescriptor.h>
+ #include <IOKit/IOLib.h>
+@@ -31,6 +32,18 @@
  
  extern "C" {
  extern kmod_info_t g_kernel_kmod_info;
 +// sheng route diagnostic. Slot 0 is Speaker and 1 is HPMic.
 +// Only flow markers and call counts. No user data, PCM, timestamps or pointer values.
 +volatile uint32_t sheng_ioa2_path[2][5];
++volatile uint32_t sheng_ioa2_init[SAI_ENDPOINTS][SAI_COUNT];
++
++// Use the two existing, board-verified superclass bindings. A qualified
++// C++ super call under -fapple-kext would need the parent vtable object.
++// All arguments, checks and return codes stay with the original family.
++IOReturn sheng_super_client(IOAudio2Device *, task_t, void *, UInt32, OSDictionary *, IOUserClient **)
++    __asm__("__ZN14IOAudio2Device13newUserClientEP4taskPvjP12OSDictionaryPP12IOUserClient");
++IOReturn sheng_super_memory(IOAudio2Device *, uint32_t, IOOptionBits *, IOMemoryDescriptor **)
++    __asm__("__ZN14IOAudio2Device19clientMemoryForTypeEjPjPP18IOMemoryDescriptor");
  
  // Direct super-method thunks in IOAudio2Bindings.S (avoids -fapple-kext __ZTV14IOAudio2Device lookup).
  void native_ioa2_super_free(IOAudio2Device *self);
-@@ -276,13 +279,22 @@
+@@ -50,6 +63,35 @@
+     HPMic = 2,
+     Actuator = 3,
+ };
++
++static volatile uint32_t *initRow(EndpointKind kind) {
++    if (kind == EndpointKind::Speaker) return sheng_ioa2_init[0];
++    if (kind == EndpointKind::HPMic) return sheng_ioa2_init[1];
++    return nullptr;
++}
++
++static void initStage(EndpointKind kind, uint32_t stage) {
++    if (auto *r = initRow(kind)) __atomic_store_n(r + SAI_STAGE, stage, __ATOMIC_RELEASE);
++}
++
++static void firstValue(volatile uint32_t *slot, uint32_t value) {
++    uint32_t zero = 0;
++    __atomic_compare_exchange_n(slot, &zero, value, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++}
++
++static void firstTime(volatile uint32_t *slot) {
++    if (__atomic_load_n(slot, __ATOMIC_RELAXED)) return;
++    uint64_t ns = 0;
++    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++    firstValue(slot, (uint32_t)(ns / 1000000u));
++}
++
++static void initReturn(volatile uint32_t *r, unsigned index, IOReturn rc) {
++    if (!r) return;
++    if (rc == kIOReturnSuccess) __atomic_fetch_add(r + index + 1, 1u, __ATOMIC_RELAXED);
++    else firstValue(r + index + 2, (uint32_t)rc);
++    __atomic_fetch_add(r + index, 1u, __ATOMIC_RELEASE);
++}
+ 
+ constexpr uint32_t kStreamID = 1u;
+ constexpr uint32_t kVolumeControlID = 1u;
+@@ -247,7 +289,7 @@
+         return nullptr;
+     }
+     // Linear dB mapping: integer 0..100 -> -36.0 dB .. 0.0 dB (0.36 dB/step) in Q32.32.
+-    const int64_t startDbQ32 = int64_t(-36) << 32;
++    const int64_t startDbQ32 = -(int64_t(36) << 32);
+     const int64_t dbPerStepQ32 = (int64_t(36) << 32) / 100;
+     bool ok = setU32(seg, "start int value", 0u);
+     ok &= setU64(seg, "start db value", static_cast<uint64_t>(startDbQ32));
+@@ -276,13 +318,22 @@
      return controls;
  }
  
-+// sheng tablet overlay. Its WCD938x exposes AMIC3 as a fixed mono path.
++// sheng tablet overlay. Its WCD938x exposes AMIC3 as one source on four interleaved lanes.
 +// VAD recognizes imic for built-in input. Keep the only real source visible
 +// and never offer the phone's second mic position on this board.
 +bool fixedShengMic() {
 +    return gConfig.endpoint_mask == (NATIVE_IOA2_EP_SPEAKER | NATIVE_IOA2_EP_MIC) &&
-+           gConfig.speaker_channels == 8u && gConfig.mic_channels == 1u;
++           gConfig.speaker_channels == 8u && gConfig.mic_channels == 4u;
 +}
 +
  OSArray *makeMicControlsArray(uint32_t currentSelector) {
@@ -36,7 +98,7 @@
          OSSafeReleaseNULL(ctrl);
          OSSafeReleaseNULL(s1);
          OSSafeReleaseNULL(s2);
-@@ -290,22 +302,25 @@
+@@ -290,22 +341,25 @@
          OSSafeReleaseNULL(controls);
          return nullptr;
      }
@@ -68,21 +130,185 @@
      selectors->release();
      ctrl->release();
      if (!ok) {
-@@ -336,6 +351,11 @@
-     volatile uint32_t actuatorBusy = 0;
+@@ -337,6 +391,11 @@
      volatile uint32_t actuatorEpoch = 0;
      uint32_t actuatorConsumedEpoch = 0;
-+
+ 
 +    void pathFlag(uint32_t mask) const {
 +        if (kind != EndpointKind::Speaker && kind != EndpointKind::HPMic) return;
 +        __atomic_fetch_or(&sheng_ioa2_path[kind == EndpointKind::HPMic][0], mask, __ATOMIC_RELAXED);
 +    }
- 
++
      void writeEngineStatusLocked(uint64_t sampleTime, uint64_t hostTime, uint64_t newSeed, bool clearClientPos) {
          IOAudio2EngineStatus *st = native_ioa2_super_getIOEngineStatus(this);
-@@ -594,23 +614,39 @@
+         if (!st) return;
+@@ -362,7 +421,7 @@
+         ml_set_interrupts_enabled(prev);
      }
  
+-    void publishProperties(const char *manufacturer) {
++    uint32_t publishProperties(const char *manufacturer) {
+         const char *uid = kind == EndpointKind::Speaker ? "Speaker" :
+                           kind == EndpointKind::Receiver ? "Receiver" :
+                           kind == EndpointKind::HPMic ? "HPMic" : "Actuator";
+@@ -378,29 +437,38 @@
+                                   kind == EndpointKind::Receiver ? kPortReceiver :
+                                   kind == EndpointKind::HPMic ? kPortMicBottom : kPortActuator;
+ 
+-        setProperty("device UID", uid);
+-        setProperty("device name", name);
+-        setProperty("device manufacturer", (manufacturer && manufacturer[0]) ? manufacturer : "Apple");
+-        setProperty("model UID", uid);
+-        setProperty("transport type", kTransportBuiltIn, 32);
+-        setProperty("clock domain", kClockDomain, 32);
+-        setProperty("sample rate", uint64_t(NATIVE_IOA2_RATE) << 32, 64);
+-        setProperty("io buffer frame size", uint32_t(NATIVE_IOA2_RING_FRAMES), 32);
+-        setProperty("allows auto route", kOSBooleanTrue);
++        // Count complete groups. Never publish an empty custom property
++        // list or present a half-configured stream as a working endpoint.
++        uint32_t missing = 0;
++        bool identity = setProperty("device UID", uid);
++        identity &= setProperty("device name", name);
++        identity &= setProperty("device manufacturer", (manufacturer && manufacturer[0]) ? manufacturer : "Apple");
++        identity &= setProperty("model UID", uid);
++        identity &= setProperty("transport type", kTransportBuiltIn, 32);
++        if (!identity) missing |= SAI_ID;
++        bool clock = setProperty("clock domain", kClockDomain, 32);
++        clock &= setProperty("sample rate", uint64_t(NATIVE_IOA2_RATE) << 32, 64);
++        clock &= setProperty("io buffer frame size", uint32_t(NATIVE_IOA2_RING_FRAMES), 32);
++        clock &= setProperty("allows auto route", kOSBooleanTrue);
++        if (!clock) missing |= SAI_CLOCK;
++        bool timing;
+         if (isInput) {
+-            setProperty("input latency", gConfig.in_latency_frames, 32);
+-            setProperty("input safety offset", gConfig.in_safety_frames, 32);
++            timing = setProperty("input latency", gConfig.in_latency_frames, 32);
++            timing &= setProperty("input safety offset", gConfig.in_safety_frames, 32);
+         } else if (isActuator) {
+-            setProperty("output latency", gActuatorCfg.latency_frames, 32);
+-            setProperty("output safety offset", gActuatorCfg.safety_frames, 32);
++            timing = setProperty("output latency", gActuatorCfg.latency_frames, 32);
++            timing &= setProperty("output safety offset", gActuatorCfg.safety_frames, 32);
+         } else {
+-            setProperty("output latency", gConfig.out_latency_frames, 32);
+-            setProperty("output safety offset", gConfig.out_safety_frames, 32);
+-        }
+-
++            timing = setProperty("output latency", gConfig.out_latency_frames, 32);
++            timing &= setProperty("output safety offset", gConfig.out_safety_frames, 32);
++        }
++
++        if (!timing) missing |= SAI_TIMING;
++        missing |= SAI_PORT | SAI_CUSTOM | SAI_FORMAT;
++        if (!isActuator) missing |= SAI_CONTROLS;
+         // Expose custom property 'ptyp' ('pspk' / 'prec' / 'pmbi' / 'pact') for VirtualAudio port classification.
+         if (OSData *ptypData = OSData::withBytes(&portType, sizeof(portType))) {
+-            setProperty("ptyp", ptypData);
++            if (setProperty("ptyp", ptypData)) missing &= ~uint32_t(SAI_PORT);
+             ptypData->release();
+         }
+         if (OSArray *customList = OSArray::withCapacity(1)) {
+@@ -412,24 +480,25 @@
+                 ok &= entry->setObject("property is settable", kOSBooleanFalse);
+                 ok &= setU32(entry, "property data type", kCustomDataRaw);
+                 ok &= setU32(entry, "property qualifier data type", 0u);
+-                if (ok) customList->setObject(entry);
++                if (ok && customList->setObject(entry) && setProperty("custom property info", customList))
++                    missing &= ~uint32_t(SAI_CUSTOM);
+                 entry->release();
+             }
+-            setProperty("custom property info", customList);
+             customList->release();
+         }
+ 
+         if (OSArray *streams = makeStreamsArray(channels, terminal)) {
+-            setProperty(isInput ? "input streams" : "output streams", streams);
++            if (setProperty(isInput ? "input streams" : "output streams", streams)) missing &= ~uint32_t(SAI_FORMAT);
+             streams->release();
+         }
+         if (!isActuator) {
+             if (OSArray *controls = isInput ? makeMicControlsArray(selectorValue)
+                                             : makeVolumeControlsArray(volumeValue)) {
+-                setProperty("controls", controls);
++                if (setProperty("controls", controls)) missing &= ~uint32_t(SAI_CONTROLS);
+                 controls->release();
+             }
+         }
++        return missing;
+     }
+ 
+     uint32_t endpointMask() const {
+@@ -577,55 +646,136 @@
+         native_ioa2_super_free(this);
+     }
+ 
++    // No handle is visible to clients at this point. For sheng the
++    // two property tables and locks are complete before either start.
++    bool prepareEndpoint() {
++        if (clockLock) return true;
++        auto *r = initRow(kind);
++        const uint32_t missing = publishProperties(manufacturerOverride);
++        manufacturerOverride = nullptr;
++        if (missing && r) __atomic_fetch_or(r + SAI_MISSING, missing, __ATOMIC_RELAXED);
++        if (missing && fixedShengMic()) {
++            initStage(kind, SAI_PROPERTY_FAILED);
++            return false;
++        }
++        clockLock = IOSimpleLockAlloc();
++        if (!clockLock) {
++            initStage(kind, SAI_CLOCK_FAILED);
++            return false;
++        }
++        if (r) firstTime(r + SAI_PREPARED_MS);
++        initStage(kind, SAI_PREPARED);
++        return true;
++    }
++
+     bool start(IOService *provider) override {
+-        if (!clockLock) {
+-            clockLock = IOSimpleLockAlloc();
+-            if (!clockLock) return false;
+-        }
+-        // Set all HALS_IOA2UCDevice properties BEFORE IOAudio2Device::start(),
+-        // because IOAudio2Device::start() allocates IOAudio2EngineStatus and calls registerService(0).
+-        publishProperties(manufacturerOverride);
+-        manufacturerOverride = nullptr;
++        if (!prepareEndpoint()) return false;
++        initStage(kind, SAI_STARTING);
++        if (auto *r = initRow(kind)) firstTime(r + SAI_START_MS);
++        // The superclass registers the service. Never start an object twice.
+         if (!native_ioa2_super_start(this, provider)) {
++            initStage(kind, SAI_START_FAILED);
+             return false;
+         }
+         writeEngineStatus(0, mach_absolute_time(), 1, true);
++        initStage(kind, SAI_STARTED);
+         return true;
+     }
+ 
++    IOReturn newUserClient(task_t task, void *securityID, UInt32 type, OSDictionary *properties,
++                           IOUserClient **handler) override {
++        auto *r = initRow(kind);
++        if (r) {
++            __atomic_fetch_add(r + SAI_CLIENT_IN, 1u, __ATOMIC_RELAXED);
++            firstTime(r + SAI_CLIENT_MS);
++        }
++        const IOReturn rc = sheng_super_client(this, task, securityID, type, properties, handler);
++        initReturn(r, SAI_CLIENT_OUT, rc);
++        return rc;
++    }
++
++    IOReturn clientMemoryForType(uint32_t type, IOOptionBits *options, IOMemoryDescriptor **memory) override {
++        auto *r = initRow(kind);
++        if (r) {
++            __atomic_fetch_add(r + SAI_MEMORY_IN, 1u, __ATOMIC_RELAXED);
++            firstTime(r + SAI_MEMORY_MS);
++        }
++        const IOReturn rc = sheng_super_memory(this, type, options, memory);
++        initReturn(r, SAI_MEMORY_OUT, rc);
++        return rc;
++    }
++
      IOReturn startIOEngine() override {
 +        pathFlag(1u << 11);
          handleStartIO();
@@ -124,12 +350,23 @@
      }
  
      IOReturn getIOBufferForStream(uint32_t streamID, IOOptionBits *options,
-@@ -621,11 +657,25 @@
+                                   IOMemoryDescriptor **memory) override {
++        auto *r = initRow(kind);
++        if (r) {
++            __atomic_fetch_add(r + SAI_STREAM_IN, 1u, __ATOMIC_RELAXED);
++            firstTime(r + SAI_STREAM_MS);
++        }
+         if (streamID != kStreamID || !ringMem || !memory) {
++            const uint32_t invalid = (streamID != kStreamID ? 1u : 0u) | (!ringMem ? 2u : 0u) | (!memory ? 4u : 0u);
++            if (r) __atomic_fetch_or(r + SAI_STREAM_INVALID, invalid, __ATOMIC_RELAXED);
+             return kIOReturnBadArgument;
+         }
          if (options) *options = 0;
          ringMem->retain();
          *memory = ringMem;
 +        pathFlag(1u << 0);
          incServiceCounter(5u);
++        if (r) __atomic_fetch_add(r + SAI_STREAM_OK, 1u, __ATOMIC_RELEASE);
          return kIOReturnSuccess;
      }
  
@@ -150,7 +387,7 @@
          NativeIOA2SharedState *st = currentState();
          __atomic_add_fetch(&st->control_sets, 1u, __ATOMIC_RELAXED);
          incServiceCounter(3u);
-@@ -634,11 +684,26 @@
+@@ -634,11 +784,26 @@
          }
          if (kind == EndpointKind::HPMic) {
              if (controlID != kDataSourceControlID) return kIOReturnBadArgument;
@@ -178,7 +415,7 @@
              }
              return kIOReturnSuccess;
          }
-@@ -650,25 +715,35 @@
+@@ -650,25 +815,35 @@
              __atomic_store_n(&st->receiver_volume, volumeValue, __ATOMIC_RELEASE);
          }
          if (outValue) *outValue = volumeValue;
@@ -215,3 +452,95 @@
          (void)notification;
          return kIOReturnSuccess;
      }
+@@ -902,6 +1077,73 @@
+     return true;
+ }
+ 
++// Stage both private dictionaries and prepare both clocks before there
++// can be any matching notifications. Only an entirely detached object
++// can be discarded and retried. No re-registration or hardware retry.
++NativeIOA2Device *prepareShengEndpoint(EndpointKind kind, IOBufferMemoryDescriptor *mem, uint32_t channels,
++                                      const char *mfg, const NativeIOA2Slew &slew) {
++    auto *r = initRow(kind);
++    if (!r) return nullptr;
++    for (unsigned attempt = 0; attempt < 2; ++attempt) {
++        __atomic_fetch_add(r + SAI_PREPARE, 1u, __ATOMIC_RELAXED);
++        initStage(kind, SAI_CONSTRUCTING);
++        auto *dev = OSDynamicCast(NativeIOA2Device, OSMetaClass::allocClassWithName("NativeIOA2Device"));
++        if (dev && dev->init()) {
++            dev->configureEndpoint(kind, mem, channels, mfg, slew);
++            if (dev->prepareEndpoint()) {
++                if (attempt) __atomic_store_n(r + SAI_RECOVERED, 1u, __ATOMIC_RELEASE);
++                return dev;
++            }
++        } else {
++            initStage(kind, SAI_CREATE_FAILED);
++        }
++        if (dev) dev->release();
++    }
++    return nullptr;
++}
++
++void startShengPair(IOService *provider, const NativeIOA2Config &cfg, const NativeIOA2Slew &slew,
++                    NativeIOA2Device *&speaker, NativeIOA2Device *&mic) {
++    auto *out = prepareShengEndpoint(EndpointKind::Speaker, gRingMems[0], cfg.speaker_channels, cfg.manufacturer, slew);
++    if (!out) return;
++    auto *in = prepareShengEndpoint(EndpointKind::HPMic, gRingMems[2], cfg.mic_channels, cfg.manufacturer, slew);
++    if (!in) {
++        out->release();
++        return;
++    }
++    initStage(EndpointKind::Speaker, SAI_ATTACHING);
++    if (!out->attach(provider)) {
++        initStage(EndpointKind::Speaker, SAI_ATTACH_FAILED);
++        in->release();
++        out->release();
++        return;
++    }
++    initStage(EndpointKind::HPMic, SAI_ATTACHING);
++    if (!in->attach(provider)) {
++        initStage(EndpointKind::HPMic, SAI_ATTACH_FAILED);
++        out->detach(provider);
++        in->release();
++        out->release();
++        return;
++    }
++    if (!out->start(provider)) {
++        in->detach(provider);
++        out->detach(provider);
++        in->release();
++        out->release();
++        return;
++    }
++    // The existing common unwind owns an already started endpoint if
++    // the second superclass start fails. Never reuse it for a retry.
++    speaker = out;
++    if (!in->start(provider)) {
++        in->detach(provider);
++        in->release();
++        return;
++    }
++    mic = in;
++}
++
+ NativeIOA2Device *createEndpoint(IOService *provider, EndpointKind kind,
+                                  IOBufferMemoryDescriptor *mem, uint32_t channels,
+                                  const char *manufacturer, const NativeIOA2Slew &slew) {
+@@ -1224,9 +1466,14 @@
+     ensureTickCallAllocatedLocked();
+ 
+     const char *mfg = resolved.manufacturer;
+-    NativeIOA2Device *epSpk = wantSpk ? createEndpoint(provider, EndpointKind::Speaker, gRingMems[0], resolved.speaker_channels, mfg, audioSlew) : nullptr;
+-    NativeIOA2Device *epRcv = wantRcv ? createEndpoint(provider, EndpointKind::Receiver, gRingMems[1], resolved.receiver_channels, mfg, audioSlew) : nullptr;
+-    NativeIOA2Device *epMic = wantMic ? createEndpoint(provider, EndpointKind::HPMic, gRingMems[2], resolved.mic_channels, mfg, audioSlew) : nullptr;
++    NativeIOA2Device *epSpk = nullptr, *epRcv = nullptr, *epMic = nullptr;
++    if (wantSpk && wantMic && !wantRcv && fixedShengMic()) {
++        startShengPair(provider, resolved, audioSlew, epSpk, epMic);
++    } else {
++        if (wantSpk) epSpk = createEndpoint(provider, EndpointKind::Speaker, gRingMems[0], resolved.speaker_channels, mfg, audioSlew);
++        if (wantRcv) epRcv = createEndpoint(provider, EndpointKind::Receiver, gRingMems[1], resolved.receiver_channels, mfg, audioSlew);
++        if (wantMic) epMic = createEndpoint(provider, EndpointKind::HPMic, gRingMems[2], resolved.mic_channels, mfg, audioSlew);
++    }
+     __atomic_store_n(&gEndpoints[0], epSpk, __ATOMIC_RELEASE);
+     __atomic_store_n(&gEndpoints[1], epRcv, __ATOMIC_RELEASE);
+     __atomic_store_n(&gEndpoints[2], epMic, __ATOMIC_RELEASE);

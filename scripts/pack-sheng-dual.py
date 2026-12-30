@@ -38,7 +38,7 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
-def read_adt(raw):
+def read_adt(raw, *, stock_flags=False):
     """Return the small set of ADT nodes for a comparison in memory only."""
     check(8 <= len(raw) <= 2 << 20, "invalid board tree length")
     result = {}
@@ -53,6 +53,10 @@ def read_adt(raw):
             check(cursor + 36 <= len(raw), "truncated property")
             name, size = struct.unpack_from("<32sI", raw, cursor)
             cursor += 36
+            if stock_flags:
+                # XNU DTProperty.length has an 8-bit flag field in stock firmware.
+                # Never relax the size checks on our unflagged payloads.
+                size &= 0xffffff
             label = name.rstrip(b"\0").decode("ascii")
             check(label and b"\0" not in label.encode() and label not in properties
                   and size <= len(raw) - cursor, "invalid or duplicate property")
@@ -80,6 +84,84 @@ TABLET_MODEL = "A3360"
 TABLET_NAME = "iPad Pro 13-inch (M5)"
 TABLET_SOC = "Apple M5"
 TABLET_DELTA = ["model", "model-number", "product-name", "product-soc-name", "regulatory-model-number"]
+
+
+ROOT = ('device-tree',)
+PRODUCT = ROOT + ('product',)
+# Public, non-unique hardware class from the exact local 24A446 release.
+STOCK_HASH = 'ffdbcd7481ed11069ee6cdb0f8322894c0ec7c49bdedae04b632752047015b90'
+CLASS_HASH = '03487739cef9b7765a287c42ce75e15ac619a402726b0e6f82873298a65dd656'
+
+
+def public_class(stock):
+    check(stock.get(ROOT, {}).get('model') == b'iPad17,3\0', 'wrong OS family')
+    props = stock.get(PRODUCT, {})
+    check(props.get('unique-model') == b'J820AP\0' and props.get('sub-product-type') == b'iPad17,3\0',
+            'wrong stock board')
+    value = props.get('product-id', b'')
+    check(len(value) == 20 and hashlib.sha256(value).hexdigest() == CLASS_HASH, 'wrong stock product class')
+    return value
+
+
+def read_class(path):
+    check(path.stat().st_size == 65439 and sha(path) == STOCK_HASH, 'expected J820AP 24A446 dtre')
+    from pyimg4 import IM4P
+    stock = IM4P(data=path.read_bytes())
+    check(stock.fourcc == 'dtre', 'not a stock tree')
+    stock.payload.decompress()
+    raw = stock.payload.data
+    check(len(raw) == 363068, 'stock tree length')
+    return public_class(read_adt(raw, stock_flags=True))
+
+
+def select_motion_class(adt, stock):
+    """Only copy the public class from the pinned tree before rendering the ADT."""
+    check_tablet_model(adt)
+    props = adt["product"]
+    check(all("product-id" not in group for group in props.values() if isinstance(group, dict)),
+          "duplicate product class")
+    value = read_class(stock)
+    props.setdefault("bytes", {})["product-id"] = value.hex()
+
+
+def verify_motion_kernel(kernel):
+    """The integrated release uses only standard HID and the tablet display default."""
+    check(all(item in kernel for item in (
+        b'<key>CAEnableMedina</key><false/>', b'RF01N display mobile', b'RF01N display root',
+        b'ShengMotionDisplay', b'ShengMotionDelivery', b'QcomQshSensorDevice', b'QcomQshCompassHidService',
+        b'/private/var/mobile/Library/Preferences/com.apple.coreanimation.plist',
+        b'/private/var/root/Library/Preferences/com.apple.coreanimation.plist')),
+        "missing tablet display default or motion service")
+    check(not any(item in kernel for item in (
+        b'ShengOrientationClient', b'_sheng_orientation_open', b'[rf-abort]', b'_rf_abort_capture',
+        b'RF01K undo mobile', b'RF01L undo mobile', b'_sheng_motion_replay')),
+        "retired motion experiment in kernel")
+
+
+def verify_audio_kernel(kernel, *, policy=False):
+    """Reject a stale prelink or a missing paired audio path."""
+    check(all(item in kernel for item in (
+        b'ShengAudioInit', b'[audio-init] ep=', b'[audio-client] ep=', b'[audio-path] ep=',
+        b'NativeIOA2Device', b'HPMic', b'input streams', b'output streams')),
+        "missing sheng audio startup or stream properties")
+    if policy:
+        check(b"ShengAudioInput" in kernel, "missing four-lane input evidence")
+        markers = (b"ShengAudioPolicy", b"RF01N audio default", b"RF01N audio remove",
+                   b"/private/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist",
+                   b"<key>ProductIDOverride</key><integer>8010</integer>", b"rf01n-rm")
+        check(all(item in kernel for item in markers), "missing reversible tablet route policy")
+
+
+def check_integrated_payload(kernel, tree, tag):
+    """Check actual payload bytes, including when building a menu from saved EFI."""
+    if not (b"ShengMotionDisplay" in kernel or b"ShengAudioPolicy" in kernel
+            or "product-id" in tree.get(PRODUCT, {})):
+        return False
+    check(tag == refresh.BALANCED, "motion and audio require the R26 balanced profile")
+    public_class(tree)
+    verify_motion_kernel(kernel)
+    verify_audio_kernel(kernel, policy=True)
+    return True
 
 
 def check_tablet_model(adt):
@@ -126,7 +208,7 @@ def check_memory(tree):
     return {(("device-tree", "chosen"), key) for key in expected}
 
 
-def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False, apt=False, mounted=False):
+def compare(before, after, tablet_model=None, *, ipad_features=None, memory=False, apt=False, mounted=False, motion=False):
     a, b = chosen(before), chosen(after)
     for key in ("unique-chip-id", "chip-id", "root-matching", "dram-base", "dram-size"):
         check(key in a and a[key] == b.get(key), "different device or volume: " + key)
@@ -150,6 +232,11 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     allowed = {(("device-tree", "chosen"), "random-seed"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
+    if motion:
+        check(tablet_model == TABLET_MODEL, "motion requires the J820AP display profile")
+        value = public_class(after)
+        check(before[PRODUCT].get("product-id", value) == value, "conflicting previous product class")
+        allowed.add((PRODUCT, "product-id"))
     if mounted:
         allowed.add((mount.CHOSEN, mount.BOOT_KEY))
     if memory:
@@ -194,8 +281,13 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     check(config["boot"] == {"default": "xnu", "timeout": 1}, "unexpected second menu")
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
-    summary = compare(original, read_adt(files[menu.KERNEL + ".adt"]), tablet_model, ipad_features=16, memory=True,
-                      apt=True, mounted=refresh.profile(bootargs.split()) in refresh.MOUNTED)
+    tree = read_adt(files[menu.KERNEL + ".adt"])
+    tag = refresh.profile(bootargs.split())
+    motion = check_integrated_payload(files[menu.KERNEL], tree, tag)
+    if motion:
+        meta["motion_class_sha256"] = CLASS_HASH
+    summary = compare(original, tree, tablet_model, ipad_features=16, memory=True,
+                      apt=True, mounted=tag in refresh.MOUNTED, motion=motion)
     meta["tablet_model"] = tablet_model
     meta.update(firmware_files=manifest, independent_storage_required="darwin", adt_comparison=summary)
     image.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -286,6 +378,11 @@ def build(args):
     service_checks["check_kernel"](kernel.read_bytes(), expected)
     sheng_ui_policy.state_tag(kernel.read_bytes())  # no R23S/D forced cluster or bandwidth vote
     tag = refresh.profile(expected)
+    integrated = b"ShengMotionDisplay" in kernel.read_bytes()
+    check(integrated == bool(args.stock_tree), "supply --stock-tree only for the integrated kernel")
+    if integrated:
+        check(tag == refresh.BALANCED, "the tablet profile requires --ui-review balanced")
+        select_motion_class(ctx.board["adt"], args.stock_tree)
     check((args.mount_tree is not None) == (tag in refresh.MOUNTED), "supply --mount-tree for the mounted display profiles")
     if tag in refresh.MOUNTED:
         mount.configure(ctx.board["adt"], args.mount_tree)
@@ -344,6 +441,8 @@ def main():
     mode.add_argument("--fixed-refresh", action="store_true", help="R25F control, report only 120 Hz")
     mode.add_argument("--ui-review", choices=refresh.UI, help="R25 and R26 display comparisons")
     p.add_argument("--mount-tree", type=Path, help="stock J820AP tree JSON for display resource names only")
+    p.add_argument("--stock-tree", type=lambda v: Path(v).resolve(strict=True),
+                   help="stock J820AP 24A446 DeviceTree.im4p for integrated motion and audio")
     args = p.parse_args()
     check(not args.out.is_relative_to(args.device) and not args.out.resolve().is_relative_to(HERE.parent)
           and not args.out.exists(), "use a fresh private output outside the device repo")

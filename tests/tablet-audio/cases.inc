@@ -21,11 +21,12 @@ int main(){(void)gActuatorCfg;
 #ifdef PROBE
  assert(sheng_ioa2_path[1][1]==5 && sheng_ioa2_path[1][2]==5 && sheng_ioa2_path[1][3]==8);
 #endif
- for(unsigned item=1;item<=3;++item) {
+ for(unsigned item=1;item<=4;++item) {
     gConfig=Board{};
     if(item==1)gConfig.endpoint_mask=7;
     if(item==2)gConfig.speaker_channels=2;
-    if(item==3)gConfig.mic_channels=4;
+    if(item==3)gConfig.mic_channels=1;
+    if(item==4)gConfig.mic_channels=2;
     for(unsigned fail=0;fail<=5;++fail){
         Mock::reset(fail);
         auto *list=makeMicControlsArray(kSelectorSMic);

@@ -508,7 +508,40 @@ for i, (_, d) in enumerate(hid_slots):
     by_diversity.setdefault(d, []).append(i)
 hid_vtables = []
 slot_of = {}
-for hid_object in (SRC / 'NativeHidInput.o', KEYBOARD_DIR / 'KeyboardCover.o'):
+motion_inputs, motion_sources = [], []
+motion_dir = OUT / 'sheng-motion'
+motion_define = ('-DSHENG_RF01_MOTION=1',) if not MACOS else ()
+
+
+def motion_hid(stem, include=None):
+    source = ROOT / 'kits/sheng' / (stem + '.cpp')
+    dest = motion_dir / (stem + '.o')
+    command = [str(source) if v.endswith('/KeyboardCover.cpp') else
+               str(dest) if v == str(KEYBOARD_DIR / 'KeyboardCover.o') else
+               str(dest.with_suffix('.d')) if v == str(KEYBOARD_DIR / 'KeyboardCover.d') else v
+               for v in keyboard_command]
+    require(str(source) in command and str(dest) in command, 'motion HID compile record')
+    run(command + ['-Oz', '-I', str(qsh)] + (['-I', str(include)] if include else []), cwd=r['directory'])
+    motion_sources.append(source)
+    return dest
+
+
+def motion_late(obj):
+    late = obj.with_suffix('.late.o')
+    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+         '--globalize-symbol=__GLOBAL__sub_I_' + obj.stem + '.cpp', obj, late])
+    motion_inputs.append(late)
+
+
+hid_devices = [SRC / 'NativeHidInput.o', KEYBOARD_DIR / 'KeyboardCover.o']
+if not MACOS:
+    qsh = DEVICE / 'drivers/QcomQshSensors'
+    require((qsh / 'SensorsCore.c').is_file(), 'initialize drivers/QcomQshSensors at the pinned revision')
+    motion_dir.mkdir(exist_ok=True)
+    hid_devices.append(motion_hid('ShengMotionHid'))
+    motion_late(hid_devices[-1])
+
+for hid_object in hid_devices:
     hid_raw = hid_object.read_bytes()
     hid_found = object_symbols(hid_raw)
     vtables = [n for n, _, k in hid_found if n.startswith('__ZTV') and k != 1 and '9MetaClassE' not in n]
@@ -557,7 +590,7 @@ keyboard_late = KEYBOARD_DIR / 'KeyboardCover.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_KeyboardCover.cpp',
      KEYBOARD_DIR / 'KeyboardCover.o', keyboard_late])
 hid_probe = ROOT / 'kits/sheng/HidInputProbe.cpp'
-compile_cpp(hid_probe, OUT / 'HidInputProbe.o')
+compile_cpp(hid_probe, OUT / 'HidInputProbe.o', extra=motion_define)
 input_objects = [hid_late, keyboard_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
     [SRC / (stem + '.o') for stem in ('TouchProbe', 'ButtonProbe', 'GeniSpi', 'NvtProtocol', 'NvtTouchCore', 'NvtFirmware')]
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
@@ -630,35 +663,43 @@ if HAS_ALS_HID:
     if not MACOS:
         als_hid_command.append('-DSHENG_ALS_24A446=1')
     run(als_hid_command, cwd=r['directory'])
-    als_hid_raw = (ALS_HID_DIR / 'ShengAlsHidService.o').read_bytes()
-    als_hid_found = object_symbols(als_hid_raw)
-    als_hid_vtables = [n for n, _, k in als_hid_found if n.startswith('__ZTV') and k != 1 and '9MetaClassE' not in n]
     als_hid_bindings = {n: int(v, 16) + slide for n, v in als_hid_abi['bindings'].items()}
     als_by_div = {}
     for idx, (_, d) in enumerate(als_hid_slots):
         als_by_div.setdefault(d, []).append(idx)
     als_slot_of = {}
-    for vt_name in als_hid_vtables:
-        for idx, entry in enumerate(object_vtable(als_hid_raw, als_hid_found, vt_name, len(als_hid_slots))):
-            if entry and '17IOHIDEventService' in entry[0]:
-                require(als_slot_of.setdefault(entry[0], idx) == idx, f'{entry[0]}: one slot in ShengAlsHidService vtable')
-    for name in sorted({n for n, _, k in als_hid_found if k == 1 and ('17IOHIDEventService' in n)} - set(als_hid_bindings)):
-        if name in als_slot_of:
-            slot = als_slot_of[name]
-        else:
-            matches = als_by_div.get(discriminator(name[1:]), [])
-            require(len(matches) == 1, f'{name}: one original IOHIDEventService slot with its discriminator')
-            slot = matches[0]
-        require(slot not in als_hid_pure, f'{name}: not an abstract original slot')
-        als_hid_bindings[name] = als_hid_slots[slot][0] + slide
-    for vt_name in als_hid_vtables:
-        entries = object_vtable(als_hid_raw, als_hid_found, vt_name, len(als_hid_slots))
-        require(all(entries), f'{vt_name}: at least the {len(als_hid_slots)} IOHIDEventService entries')
-        for idx, (name, word) in enumerate(entries):
-            require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == als_hid_slots[idx][1],
-                    f'{vt_name} slot {idx} ({name}) signed with the original diversity {als_hid_slots[idx][1]:#x}')
-            if '17IOHIDEventService' in name:
-                require(als_hid_bindings.get(name) == als_hid_slots[idx][0] + slide, f'{vt_name} slot {idx} ({name}) is the original entry')
+    event_objects = [ALS_HID_DIR / 'ShengAlsHidService.o']
+    if not MACOS:
+        event_objects.append(motion_hid('ShengMotionEvents', ALS_HID_DIR / 'include'))
+        motion_late(event_objects[-1])
+    event_tables = []
+    for event_object in event_objects:
+        als_hid_raw = event_object.read_bytes()
+        als_hid_found = object_symbols(als_hid_raw)
+        als_hid_vtables = [n for n, _, k in als_hid_found if n.startswith('__ZTV') and k != 1 and '9MetaClassE' not in n]
+        for vt_name in als_hid_vtables:
+            for idx, entry in enumerate(object_vtable(als_hid_raw, als_hid_found, vt_name, len(als_hid_slots))):
+                if entry and '17IOHIDEventService' in entry[0]:
+                    require(als_slot_of.setdefault(entry[0], idx) == idx, f'{entry[0]}: one slot in event service vtables')
+        for name in sorted({n for n, _, k in als_hid_found if k == 1 and ('17IOHIDEventService' in n)} - set(als_hid_bindings)):
+            if name in als_slot_of:
+                slot = als_slot_of[name]
+            else:
+                matches = als_by_div.get(discriminator(name[1:]), [])
+                require(len(matches) == 1, f'{name}: one original IOHIDEventService slot with its discriminator')
+                slot = matches[0]
+            require(slot not in als_hid_pure, f'{name}: not an abstract original slot')
+            als_hid_bindings[name] = als_hid_slots[slot][0] + slide
+        for vt_name in als_hid_vtables:
+            entries = object_vtable(als_hid_raw, als_hid_found, vt_name, len(als_hid_slots))
+            require(all(entries), f'{vt_name}: at least the {len(als_hid_slots)} IOHIDEventService entries')
+            for idx, (name, word) in enumerate(entries):
+                require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == als_hid_slots[idx][1],
+                        f'{vt_name} slot {idx} ({name}) signed with the original diversity {als_hid_slots[idx][1]:#x}')
+                if '17IOHIDEventService' in name:
+                    require(als_hid_bindings.get(name) == als_hid_slots[idx][0] + slide, f'{vt_name} slot {idx} ({name}) is the original entry')
+        event_tables.extend(als_hid_vtables)
+    als_hid_vtables = event_tables
     ALS_HID_DATA = {'__ZN17IOHIDEventService10gMetaClassE', '__ZTV17IOHIDEventService'}
     als_text, als_addrs = '.text\n.p2align 2\n', ''
     for name, va in sorted(als_hid_bindings.items()):
@@ -684,6 +725,20 @@ if HAS_ALS_HID:
 board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
 KITS = ROOT / 'kits/sheng'
+if not MACOS:
+    # Reuse the portable QSH clients. RPC, the registry, TFTP, ALS and
+    # the QRTR transport have one owner each on sheng.
+    motion_sources.extend([KITS / 'ShengMotion.h', KITS / 'ShengMotionWire.h'])
+    qsh_c = ['SensorsCore', 'SensorsHid', 'SensorsCompass', 'SensorsFixed',
+             'SensorsOrient', 'SensorsPb', 'SensorsSsc', 'FuxiSensorsHidLog']
+    for source in [KITS / 'ShengMotion.c', *(qsh / (name + '.c') for name in qsh_c)]:
+        dest = motion_dir / (source.stem + '.o')
+        compile_c(source, dest, extra=('-Oz', '-I', str(qsh)))
+        motion_sources.append(source)
+        motion_inputs.append(dest)
+    motion_sources.extend(sorted(qsh.glob('*.h')))
+    input_objects.extend(motion_inputs)
+    print(f'Motion: {len(motion_inputs)} objects, raw axes, orientation and fused vendor events')
 # As on iPadOS 17, ATH12K_WIFI_DIR names a checkout whose deps/linux holds the driver sources.
 WIFI = Path(os.environ.get('ATH12K_WIFI_DIR') or DEVICE / 'drivers/Ath12kWifi')
 require((WIFI / 'include/nw_abi.h').exists(), 'Ath12kWifi module directory')
@@ -731,9 +786,9 @@ if USE_NATIVE_IOA2_AUDIO:
     IOA2_OUT.mkdir(parents=True, exist_ok=True)
     compile_c(IOA2 / 'src/NativeIOA2Core.c', IOA2_OUT / 'NativeIOA2Core.o', extra=('-Oz', '-I', str(IOA2 / 'include')))
     audio_copy = drivers['stage'](IOA2, drivers['AUDIO'], IOA2_OUT / 'sheng')
-    tablet_sources += [audio_copy, DEVICE / 'patches/tablet-audio/mono-route.patch']
+    tablet_sources += [audio_copy, DEVICE / 'patches/tablet-audio/mono-route.patch', KITS / 'ShengAudioInit.h']
     compile_cpp_asm(audio_copy, IOA2_OUT / 'NativeIOA2Audio.raw.s',
-                    ('-Oz', '-I', str(IOA2 / 'include'), '-iquote', str(IOA2 / 'src')))
+                    ('-Oz', '-I', str(IOA2 / 'include'), '-iquote', str(IOA2 / 'src'), '-iquote', str(KITS)))
     patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py',
                  '--in', IOA2_OUT / 'NativeIOA2Audio.raw.s', '--out', IOA2_OUT / 'NativeIOA2Audio.s']
     import sheng_ioa2
@@ -755,6 +810,8 @@ for stem in ('QcomMdt', 'FatVolume', 'QcomQrtr', 'ShengQrtr', 'ShengAls', 'Sheng
              'ShengGpr', 'ShengAudioReach', 'ShengCs35l43', 'ShengCs35Halo', 'MhiBoot', 'GeniI2c', 'Wn8030', 'ShengScm') + (('QcomTeeMsg', 'ShengRpmb', 'ShengDevauth') if MACOS else ('LegacyDisplaySupport27',)):
     # Cold graph/DSP-init builders shrink dramatically under -Oz (~19.6 KiB saved in __PRELINK_TEXT).
     c_extra = ('-Oz',) if stem in ('ShengAudioReach', 'ShengCs35Halo', 'ShengAls', 'ShengTftp', 'ShengBattmgr') else ()
+    if stem in ('ShengQrtr', 'ShengAls'):
+        c_extra += motion_define
     compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'), extra=c_extra)
     board_objects.append(board_dir / (stem + '.o'))
 # Local stock tuning is consumed by this existing board builder, never by a
@@ -1240,7 +1297,7 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o', OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
      OUT / 'KeyStoreProbe.o', keyevents_late, *input_objects])
-sources = tablet_sources + [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
+sources = motion_sources + tablet_sources + [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
            ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
            ROOT / 'drivers/GopFramebuffer/NativeDpuBackend.h',
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ROOT / 'drivers/GopFramebuffer/NativeLatchSchedule.h',

@@ -454,8 +454,15 @@ void sheng_als_notify_manual(int32_t nits_16_16)
     native_als_stats[13]++;
 }
 
+#ifdef SHENG_RF01_MOTION
+#include "ShengMotion.h"
+#endif
+
 void sheng_als_notify_display(int active)
 {
+#ifdef SHENG_RF01_MOTION
+    sheng_motion_display(active);
+#endif
     if (!__atomic_load_n(&gAls.mode, __ATOMIC_ACQUIRE)) return;
     const uint32_t next = active ? 1u : 0u;
     __atomic_store_n(&gAls.display_active, next, __ATOMIC_RELEASE);

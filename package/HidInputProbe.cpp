@@ -31,6 +31,12 @@ extern "C" IOService *sheng_als_hid_allocate(void) __attribute__((weak_import));
 #elif SHENG_TABLET_KEY_PATH
 extern "C" void sheng_als_hid_static_init(void) __asm__("__GLOBAL__sub_I_ShengAlsHidService.cpp");
 extern "C" void sheng_tablet_als_prepare(IOService *);
+#ifdef SHENG_RF01_MOTION
+extern "C" void sheng_motion_prepare(IOService *);
+extern "C" int sheng_motion_enabled(void);
+extern "C" void sheng_motion_device_init(void) __asm__("__GLOBAL__sub_I_ShengMotionHid.cpp");
+extern "C" void sheng_motion_events_init(void) __asm__("__GLOBAL__sub_I_ShengMotionEvents.cpp");
+#endif
 #endif
 #if SHENG_TABLET_KEY_PATH
 namespace {
@@ -361,6 +367,16 @@ void native_hid_input_probe(void) {
                 sheng_als_hid_static_init();
                 if (!OSMetaClass::postModLoad(handle)) sheng_tablet_als_prepare(resource);
             }
+#ifdef SHENG_RF01_MOTION
+            // The RF01 profile enables motion without extending the full R18A command line.
+            if (native_hid_class_sizes[4] == 208 && sheng_motion_enabled()) {
+                if (void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name)) {
+                    sheng_motion_device_init();
+                    sheng_motion_events_init();
+                    if (!OSMetaClass::postModLoad(handle)) sheng_motion_prepare(resource);
+                }
+            }
+#endif
         }
 #endif
         OSSafeReleaseNULL(resource);OSSafeReleaseNULL(match);

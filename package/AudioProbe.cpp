@@ -42,9 +42,14 @@ extern "C" {
 #if defined(SHENG_NATIVE_IOA2_AUDIO) && SHENG_NATIVE_IOA2_AUDIO && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
 #include "NativeIOA2Audio.h"
 #include "ShengTabletAudio.h"
+#include "ShengAudioInit.h"
+static_assert(SHENG_AUDIO_IN_CHANNELS == 1u, "expected one sheng DSP input");
+static_assert(ShengTabletInputChannels == 4, "expected J820AP channel selector");
+static uint32_t tabletInputFrames;
 #endif
 }
 #include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMessage.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 // osfmk/kern/sched.h and bsd/sys/param.h (via RootDomain.h) both define MAXPRI.
@@ -1260,8 +1265,12 @@ void captured(const ArAnswer &a, uint32_t slot) {
     for (uint32_t i = 0; i < count; ++i) gAudio.in[(t + i) % kRingFrames] = src[i];
 #if defined(SHENG_NATIVE_IOA2_AUDIO) && SHENG_NATIVE_IOA2_AUDIO && !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
     if (gAudio.ioa2 && __atomic_load_n(&gAudio.ioa2->mic_running, __ATOMIC_ACQUIRE) && gAudio.ioa2->mic_ring) {
-        for (uint32_t i = 0; i < count; ++i) gAudio.ioa2->mic_ring[(t + i) % NATIVE_IOA2_RING_FRAMES] = src[i];
-        native_ioa2_on_input_dma(gAudio.ctl->in_frames + count, mach_absolute_time());
+        const uint32_t copied = sheng_tablet_mono_input(gAudio.ioa2->mic_ring,
+                NATIVE_IOA2_RING_FRAMES, t, src, count);
+        if (copied) {
+            __atomic_fetch_add(&tabletInputFrames, copied, __ATOMIC_RELEASE);
+            native_ioa2_on_input_dma(gAudio.ctl->in_frames + copied, mach_absolute_time());
+        }
     }
 #endif
     if (count) notePeak(src, count, 16);
@@ -1954,6 +1963,59 @@ bool micBringUp() {
 // reads only counters, never ring contents, MMIO or user buffers.
 static int32_t ioa2PublishStatus = -1;
 static NativeIOA2SharedState *ioa2PublishedState;
+extern "C" volatile uint32_t sheng_ioa2_init[SAI_ENDPOINTS][SAI_COUNT];
+extern "C" volatile uint32_t sheng_ioa2_path[SAI_ENDPOINTS][SAI_PATH_WORDS];
+extern "C" uint32_t sheng_audio_policy_result[3] __attribute__((weak_import));
+
+// Called only by the existing boot log writer, never from the DSP, I/O,
+// or client call paths. Publish at most once per changed state. This is
+// the same status that goes in the diagnostic ring, not a PCM endpoint.
+extern "C" void sheng_audio_init_snapshot(ShengAudioInitSnapshot *snap) {
+    static ShengAudioInitSnapshot last;
+    snap->magic = SAI_MAGIC;
+    snap->uptime_ms = (uint32_t)nowMs();
+    snap->publish_rc = (uint32_t)__atomic_load_n(&ioa2PublishStatus, __ATOMIC_ACQUIRE);
+    const auto *s = __atomic_load_n(&ioa2PublishedState, __ATOMIC_ACQUIRE);
+    if (s) {
+        snap->published = __atomic_load_n(&s->published, __ATOMIC_ACQUIRE);
+        snap->running = (__atomic_load_n(&s->speaker_running, __ATOMIC_ACQUIRE) ? 1u : 0u) |
+                        (__atomic_load_n(&s->mic_running, __ATOMIC_ACQUIRE) ? 2u : 0u);
+        if (__atomic_load_n(&gAudio.serving, __ATOMIC_ACQUIRE)) {
+            const uint32_t state = __atomic_load_n(&gAudio.ctl->state, __ATOMIC_ACQUIRE);
+            snap->ready = ((state & ShengAudioOutputReady) ? 1u : 0u) |
+                          ((state & ShengAudioInputReady) ? 2u : 0u);
+        }
+    }
+    for (unsigned i = 0; i < SAI_ENDPOINTS; ++i) {
+        for (unsigned k = 0; k < SAI_COUNT; ++k)
+            snap->init[i][k] = __atomic_load_n(&sheng_ioa2_init[i][k], __ATOMIC_ACQUIRE);
+        for (unsigned k = 0; k < SAI_PATH_WORDS; ++k)
+            snap->path[i][k] = __atomic_load_n(&sheng_ioa2_path[i][k], __ATOMIC_ACQUIRE);
+    }
+    static bool policyWritten;
+    static bool inputWritten;
+    static uint32_t lastInput;
+    const uint32_t inputFrames = __atomic_load_n(&tabletInputFrames, __ATOMIC_ACQUIRE);
+    const bool publishInput = !inputWritten || inputFrames != lastInput;
+    const bool pending = !policyWritten && &sheng_audio_policy_result &&
+        __atomic_load_n(&sheng_audio_policy_result[0], __ATOMIC_ACQUIRE);
+    last.uptime_ms = snap->uptime_ms;
+    if (!pending && !publishInput && !memcmp(&last, snap, sizeof last)) return;
+    auto *product = IORegistryEntry::fromPath("/product", gIODTPlane);
+    if (product) {
+        if (publishInput) {
+            uint32_t input[] = {1u, SHENG_AUDIO_IN_CHANNELS, ShengTabletInputChannels, inputFrames};
+            inputWritten = product->setProperty("ShengAudioInput", input, (unsigned)sizeof input);
+            if (inputWritten) lastInput = inputFrames;
+        }
+        if (pending)
+            policyWritten = product->setProperty("ShengAudioPolicy", sheng_audio_policy_result,
+                                                 (unsigned)sizeof sheng_audio_policy_result);
+        if (product->setProperty("ShengAudioInit", snap, (unsigned)sizeof *snap)) last = *snap;
+        product->release();
+    }
+}
+
 extern "C" void sheng_ioa2_report(uint32_t values[6]) {
     const auto *s = __atomic_load_n(&ioa2PublishedState, __ATOMIC_ACQUIRE);
     values[0] = (uint32_t)__atomic_load_n(&ioa2PublishStatus, __ATOMIC_ACQUIRE);
@@ -1982,7 +2044,7 @@ bool publishService() {
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
     cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER | (gAudio.micReady ? NATIVE_IOA2_EP_MIC : 0u);
     cfg.speaker_channels = ShengTabletOutputChannels;
-    cfg.mic_channels = SHENG_AUDIO_IN_CHANNELS;
+    cfg.mic_channels = ShengTabletInputChannels;
     cfg.manufacturer = "Apple";
     const int rc = native_ioa2_audio_publish(&cfg);
     __atomic_store_n(&ioa2PublishStatus, rc, __ATOMIC_RELEASE);

@@ -15,6 +15,7 @@
 #include <kern/startup.h>
 #include "BootLatencyFiles.h"
 #include "BootTime.h"
+#include "ShengAudioInit.h"
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <mach/mach_time.h>
@@ -377,6 +378,7 @@ extern volatile uint32_t native_ufs_dpu_check[8] __attribute__((weak_import));
 extern uint32_t native_ufs_dpu_live(unsigned reg) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern void sheng_ioa2_report(uint32_t [6]) __attribute__((weak_import));
+extern void sheng_audio_init_snapshot(ShengAudioInitSnapshot *) __attribute__((weak_import));
 extern volatile uint32_t sheng_ioa2_path[2][5] __attribute__((weak_import));
 extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
@@ -402,6 +404,7 @@ extern volatile uint32_t native_adreno_prio_count __attribute__((weak_import));
 extern volatile int32_t native_battery_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_qrtr_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_als_stats[16] __attribute__((weak_import));
+extern uint32_t native_motion_stats[19] __attribute__((weak_import));
 extern volatile int32_t native_battery_raw[10] __attribute__((weak_import));
 extern volatile int32_t native_charger_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_charger_auth_stats[32] __attribute__((weak_import));
@@ -2372,6 +2375,18 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
       at = put(out, at, cap, row, sizeof row);
     }
   }
+  // RF01. Masks are SSC kind bits for found/active and HID kind bits
+  // for published. Counters contain no per-sample location or motion data.
+  if (&native_motion_stats && __atomic_load_n(native_motion_stats, __ATOMIC_RELAXED)) {
+    char row[300];
+    uint32_t m[19];
+    for (unsigned i = 0; i < 19; ++i) m[i] = __atomic_load_n(native_motion_stats + i, __ATOMIC_RELAXED);
+    snprintf(row, sizeof row, "[motion] link=%d gen=%u found=%x pub=%x on=%x screen=%u a=%u g=%u m=%u o=%u f=%u "
+             "state=%u drop=%u hiderr=%u sscerr=%u req=%u spu=%u cal=%u north=%u",
+             (int)m[0], m[16], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13],
+             m[14], m[15], m[17], m[18]);
+    at = put(out, at, cap, row, sizeof row);
+  }
   if (&native_als_stats && native_als_stats[0]) {
     char row[200];
     snprintf(row, sizeof row, "[als] m=%d st=%d n=%d:%d rx=%d err=%d smp=%d tx=%d mlux=%d sm=%d nits=%d upd=%d sup=%d man=%d on=%d txe=%d",
@@ -2500,6 +2515,22 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                (int)s[0], s[1], s[2], s[3], s[4], s[5]);
       at = put(out, at, cap, row, sizeof row);
     }
+    if (sheng_audio_init_snapshot) {
+      ShengAudioInitSnapshot view = {0};
+      sheng_audio_init_snapshot(&view);
+      for (unsigned i = 0; i < SAI_ENDPOINTS; ++i) {
+        const uint32_t *p = view.init[i];
+        snprintf(row, sizeof row, "[audio-init] ep=%u prep=%u miss=%x retry=%u stage=%u ready=%u run=%u ms=%u/%u/%u/%u/%u",
+                 i, p[SAI_PREPARE], p[SAI_MISSING], p[SAI_RECOVERED], p[SAI_STAGE], view.ready, view.running,
+                 p[SAI_PREPARED_MS], p[SAI_START_MS], p[SAI_CLIENT_MS], p[SAI_MEMORY_MS], p[SAI_STREAM_MS]);
+        at = put(out, at, cap, row, sizeof row);
+        snprintf(row, sizeof row, "[audio-client] ep=%u client=%u/%u/%u/%x mem=%u/%u/%u/%x stream=%u/%u/%x",
+                 i, p[SAI_CLIENT_IN], p[SAI_CLIENT_OUT], p[SAI_CLIENT_OK], p[SAI_CLIENT_FIRST_ERROR],
+                 p[SAI_MEMORY_IN], p[SAI_MEMORY_OUT], p[SAI_MEMORY_OK], p[SAI_MEMORY_FIRST_ERROR],
+                 p[SAI_STREAM_IN], p[SAI_STREAM_OK], p[SAI_STREAM_INVALID]);
+        at = put(out, at, cap, row, sizeof row);
+      }
+    }
     if (&sheng_ioa2_path) {
       for (unsigned i = 0; i < 2; ++i) {
         volatile uint32_t *p = sheng_ioa2_path[i];
@@ -2565,6 +2596,8 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
       }
       at = put(out, at, cap, row, sizeof row);
     }
+    // On NativeIOA2 the historical opens / requests / maps columns count
+    // local engine starts, control entries and successful stream lookups.
     // The audio service (ShengAudioService.cpp): state, opens, closes, requests, refused requests, memory maps, the lock sound press, the
     // playback / capture peak, playback periods taken before the plug-in had written them, and the plug-in's write position (frames).
     if (&native_audio_service && native_audio_service[0]) {

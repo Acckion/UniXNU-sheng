@@ -208,6 +208,7 @@ def inputs(tool, args, work):
             pack = runpy.run_path(str(scripts / "pack-sheng-dual.py"))
             tree = pack["read_adt"](files[payload.KERNEL + ".adt"])
             pack["check_memory"](tree)
+            pack["check_integrated_payload"](files[payload.KERNEL], tree, tags[0].partition("=")[2])
             if tags[0].partition("=")[2] in pack["refresh"].MODES:
                 pack["refresh"].profile(args_xnu)
                 pack["refresh"].check_display({}, tree)

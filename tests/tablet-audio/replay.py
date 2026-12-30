@@ -20,7 +20,8 @@ def run(component, work):
 
     cpp = work / 'controls.cpp'
     cpp.write_text('#include "registry.inc"\n'
-                   + block('enum class EndpointKind', 'struct EndpointActiveSlot')
+                   + block('enum class EndpointKind', 'static volatile uint32_t *initRow(')
+                   + block('constexpr uint32_t kStreamID', 'struct EndpointActiveSlot')
                    + block('bool fixedShengMic()', '} // namespace\n\nstatic void armTickCall();')
                    + '#include "device.inc"\n'
                    + block('    void pathFlag(', '    void writeEngineStatusLocked')
@@ -30,6 +31,11 @@ def run(component, work):
                     '-Wno-unused-const-variable', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                     '-I', str(HERE), str(cpp), '-o', str(work / 'controls')], check=True)
     subprocess.run([str(work / 'controls')], check=True)
+    subprocess.run(['clang++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
+                    '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                    '-I', str(HERE.parents[1] / 'package'), str(HERE / 'input-lanes.cpp'),
+                    '-o', str(work / 'lanes')], check=True)
+    subprocess.run([str(work / 'lanes')], check=True)
 
 
 if __name__ == '__main__':

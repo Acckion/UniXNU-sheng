@@ -7,6 +7,20 @@
 #include <stdint.h>
 #include "QcomQrtr.h"
 #include "ShengAdsp.h"
+#ifdef SHENG_RF01_MOTION
+#include "ShengMotion.h"
+extern int PE_parse_boot_argn(const char *, void *, int);
+
+/* R18A already uses the entire 1000-byte command line. RF01 builds
+ * include this path by default. An explicit motion=0 disables both ends. */
+int sheng_motion_enabled(void)
+{
+    unsigned mode = 0, als = 0, readonly = 0;
+    PE_parse_boot_argn("als", &als, sizeof als);
+    PE_parse_boot_argn("qsh-ro", &readonly, sizeof readonly);
+    return als == 1 && !readonly && (!PE_parse_boot_argn("motion", &mode, sizeof mode) || mode == 1);
+}
+#endif
 
 /* [0] stage (1 channel registered, 2 link up, 3 the DSP's hello, negative: registration failed), [1] packets in, [2] data packets in,
  * [3] bad packets, [4] packets out, [5] sends refused, [6] locator requests, [7] locator answers, [8] the DSP's node, [9] services the
@@ -73,8 +87,8 @@ static void counters(void)
     native_qrtr_stats[1] = (int32_t)gQrtr.rx_packets;
     native_qrtr_stats[2] = (int32_t)gQrtr.rx_data;
     native_qrtr_stats[3] = (int32_t)gQrtr.rx_bad;
-    native_qrtr_stats[4] = (int32_t)gQrtr.tx_packets;
-    native_qrtr_stats[5] = (int32_t)gQrtr.tx_refused;
+    native_qrtr_stats[4] = (int32_t)__atomic_load_n(&gQrtr.tx_packets, __ATOMIC_RELAXED);
+    native_qrtr_stats[5] = (int32_t)__atomic_load_n(&gQrtr.tx_refused, __ATOMIC_RELAXED);
     native_qrtr_stats[8] = gQrtr.hello_received ? (int32_t)gQrtr.remote_node : -1;
     native_qrtr_stats[9] = (int32_t)gQrtr.remote_count;
     native_qrtr_stats[12] = (int32_t)gQrtr.rx_unrouted;
@@ -119,6 +133,9 @@ static void linkState(void *context, int up)
 #if SHENG_QSH_OBSERVE
     /* GLINK may reconnect at the same node and port without a QRTR BYE. */
     if (&sheng_als_link_down) sheng_als_link_down();
+#ifdef SHENG_RF01_MOTION
+    sheng_motion_link_down();
+#endif
 #endif
     if (up) {
         native_qrtr_stats[10]++;
@@ -190,6 +207,9 @@ void sheng_qrtr_start(void)
     if (&sheng_als_attach) sheng_als_attach();
     if (&sheng_als_enabled && sheng_als_enabled()) {
         if (&sheng_tftp_attach) sheng_tftp_attach();
+#ifdef SHENG_RF01_MOTION
+        if (sheng_motion_enabled()) sheng_motion_attach(&gQrtr);
+#endif
         if (&sheng_fastrpc_start) sheng_fastrpc_start();
     }
     gChannel = sheng_adsp_channel("IPCRTR", 1200, 8, 0, &client, NULL);

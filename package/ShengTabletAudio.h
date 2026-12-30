@@ -2,6 +2,24 @@
 #pragma once
 #include <stdint.h>
 
+// AMIC3 remains one physical mono source. The J820AP 24A446 input selector
+// accepts four interleaved S16 lanes. Give each selection the same sample.
+// Offsets, the DMA timeline and ring capacity are always measured in frames.
+enum { ShengTabletInputChannels = 4 };
+static inline uint32_t sheng_tablet_mono_input(int16_t *ring, uint32_t frames,
+                                               uint64_t first, const int16_t *source,
+                                               uint32_t count) {
+    if (!ring || !source || !frames || count > frames) return 0;
+    uint32_t pos = (uint32_t)(first % frames);
+    for (uint32_t i = 0; i < count; ++i) {
+        int16_t *frame = ring + (uint64_t)pos * ShengTabletInputChannels;
+        const int16_t sample = source[i];
+        for (uint32_t lane = 0; lane < ShengTabletInputChannels; ++lane) frame[lane] = sample;
+        if (++pos == frames) pos = 0;
+    }
+    return count;
+}
+
 // J820AP 24A446 AID2029. VirtualAudio exposes four corner pairs, each
 // ordered HF, LF. The sheng DSP still consumes one interleaved stereo
 // frame. Keep the firmware, protection and amplifier channel map intact.
