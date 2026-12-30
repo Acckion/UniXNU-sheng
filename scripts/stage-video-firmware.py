@@ -5,7 +5,7 @@ enters a repository); this script only checks it against its SHA-256 and copies 
 import argparse
 from pathlib import Path
 
-from stage_firmware import ROOT, stage
+from sheng.stage_firmware import ROOT, stage
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('output', type=Path)

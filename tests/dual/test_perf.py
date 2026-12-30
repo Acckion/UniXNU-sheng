@@ -14,7 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sheng_perf as perf
+from sheng import sheng_perf as perf
 
 pack = runpy.run_path(str(ROOT / "scripts/pack-sheng-dual.py"))
 rlog = runpy.run_path(str(ROOT / "scripts/read-sheng-log.py"))

@@ -152,6 +152,8 @@ def target(path, sha):
         need((HERE/path).is_file(), 'no board disposition for ' + path)
         return 'tablet', path
     if path.startswith('scripts/'):
+        if p.name == 'build-qca-bluetooth.py':
+            return 'tablet', 'scripts/builders/build-qca-bluetooth.py'
         if p.name == 'build-fuxi-runtime.py':
             return 'partial', 'scripts/fuxi/metal.py'
         if 'v57' in path or 'camera' in path or '/policies/' in path:

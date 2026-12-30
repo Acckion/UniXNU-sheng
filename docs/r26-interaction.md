@@ -50,9 +50,9 @@ Build the existing mounted 24A446 profile with `SHENG_R25_UI=1`, `SHENG_R25_TEXT
 python3 -B -m unittest discover -s tests/dual -p 'test_*.py'
 python3 -B scripts/host/check-cpufreq-snapshot-host.py --interaction
 python3 -B tests/tablet-gpu/r26_gate.py "$NATIVE_METAL" "$PACKAGES"
-python3 -B scripts/sheng_r26_review.py R26 runs "$PERF"
-python3 -B scripts/sheng_r26_review.py R26 portrait "$BACKBOARDD"
-python3 -B scripts/sheng_r26_load.py R26 "$PERF"
+python3 -B scripts/sheng/sheng_r26_review.py R26 runs "$PERF"
+python3 -B scripts/sheng/sheng_r26_review.py R26 portrait "$BACKBOARDD"
+python3 -B scripts/sheng/sheng_r26_load.py R26 "$PERF"
 ```
 
 Use one fixed orientation per graphics clip or give explicit submission endpoints. The `runs` report retains bounded touch sequences of at least eight seconds and flags incomplete ones. It cannot identify the app. The UV report needs matching boundaries across every counter family. A nonzero active count only means the alternate shader was selected. Compare the actual foreground, corners, glass background and text. A missing record stays unknown.

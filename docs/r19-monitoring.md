@@ -36,14 +36,14 @@ Each latch has its contact phase and up to three durations in microseconds. Matc
 Use the [capture instructions](r18-monitoring.md#capture-and-replay) with a new file. Analyze previously saved data without attaching hardware.
 
 ```sh
-python3 -B scripts/sheng_perf.py --input "$OUT/take.jsonl"
-python3 -B scripts/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --input "$OUT/take.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl"
 ```
 
 If a subsequent R17, R18 or R19 boot has replaced the header, keep the original 32 MiB dump private. The default command reads current committed samples only. For a displaced **R19** recording use the explicit offline recovery mode.
 
 ```sh
-python3 -B scripts/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl" --recover-r19
+python3 -B scripts/sheng/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/take.jsonl" --recover-r19
 ```
 
 Recovery needs two consecutive, exactly matching USB samples. It validates slot positions, sequence, clocks and chronology across both sources. It skips positions claimed by the newer boot and does not fill gaps. An earlier header and its write status cannot be reconstructed. This mode rejects an overwritten ring, a matching active R19 boot and older V1 USB data. The [R18A investigation](r18-monitoring.md#later-lock-screen-incident) used independent historical evidence.

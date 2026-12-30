@@ -30,7 +30,7 @@ Read [the source index](fuxi-port.md) for the boundaries of this migration. Buil
 For an existing dual installation, give the kernel build the same preserved
 Data seed as the runtime and EFI package. The seed is private. Keep the
 generated configuration, header and system images outside Git. The
-[Data check](../scripts/sheng_data_volume.py) rejects a default-volume
+[Data check](../scripts/sheng/sheng_data_volume.py) rejects a default-volume
 kernel even when the EFI seed digest matches. See the [R4 record](r3-handoff.md#r4-data-binding).
 
 For the macOS host regressions, leave the system `/usr/bin/clang` and `/usr/bin/clang++` wrappers first in the compiler search path so they supply the macOS SDK. The device compiler still uses the selected iOS SDK. On this build, Homebrew Clang 23 diagnosed unused counters in three host fixtures with warnings treated as errors. Direct Xcode toolchain binaries without an SDK path missed system headers. The system wrappers passed without suppressing warnings.
@@ -95,7 +95,7 @@ The [NativeIOA2Audio driver](https://github.com/UniXNU/NativeIOA2Audio/tree/7811
 carries different bindings for 24A446 and V57AP. Neither layout matches
 the J820AP kernelcache. The [fuxi build](https://github.com/Kerfand/UniXNU-fuxi/blob/5449614/scripts/build-fuxi-touch-hid-27.py)
 selects its own V57AP bindings. The sheng build uses the same upstream
-driver and BSD-2-Clause-Patent thunk macro with a [J820AP table](../scripts/sheng_ioa2.py).
+driver and BSD-2-Clause-Patent thunk macro with a [J820AP table](../scripts/sheng/sheng_ioa2.py).
 Keep the decompressed kernelcache available during assembly. The prelink
 also checks it independently, including when the cache variable is absent.
 
@@ -453,7 +453,7 @@ AirDrop even though the tablet registered awdl0 and ran the sharing services.
 
 Only the iPadOS 27.0.1 build receives these 21 typed properties from the
 matching DeviceTree.j820ap on the local 24A446 restore image. The
-[profile verifier](../scripts/sheng_ipad_features.py) checks every value
+[profile verifier](../scripts/sheng/sheng_ipad_features.py) checks every value
 and the compact image is checked again. A zero-length marker occupies zero
 bytes, including no terminator.
 

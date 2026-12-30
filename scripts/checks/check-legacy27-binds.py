@@ -11,7 +11,7 @@ sys.path.insert(0, str(SERIES / 'UniXNU/kits/XnuPrelink'))
 from kc_image import Image
 import capstone
 K = sys.argv[1]
-abi = json.load(open(sys.argv[2] if len(sys.argv) > 2 else str(SERIES / 'UniXNU-sheng/scripts/legacy-display-24A446.json')))
+abi = json.load(open(sys.argv[2] if len(sys.argv) > 2 else str(Path(__file__).resolve().parents[1] / 'abi/legacy-display-24A446.json')))
 cs = int(abi['collection_slide'], 16)
 sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(['nm', K], capture_output=True, text=True).stdout.splitlines()
        if len(l.split()) == 3 and l[:1] in '0123456789abcdef'}

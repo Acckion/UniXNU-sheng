@@ -195,7 +195,7 @@ class Observations:
     def __init__(self, focus=None):
         self.focus = None
         if focus is not None:
-            from sheng_service_focus import Focus
+            from sheng.sheng_service_focus import Focus
             self.focus = Focus(focus, INDEX)
         self.totals = Counter()
         self.samples = []
@@ -264,8 +264,8 @@ async def paired_summary(seconds, focus=None):
     """Use the existing paired session only. No setup changes or sign-in calls."""
     from pymobiledevice3.services.os_trace import OsTraceService
     from pymobiledevice3.services.diagnostics import DiagnosticsService
-    from sheng_perf import connect
-    from sheng_account_clock import sample, target_ok
+    from sheng.sheng_perf import connect
+    from sheng.sheng_account_clock import sample, target_ok
     client = await asyncio.wait_for(connect(), 10)
     try:
         async with asyncio.timeout(8):

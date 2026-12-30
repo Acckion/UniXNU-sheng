@@ -12,11 +12,11 @@ from unittest.mock import AsyncMock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[2]/'scripts'
 APP = runpy.run_path(str(SCRIPTS/'checks/check-service-sample.py'))
-CLOCK = runpy.run_path(str(SCRIPTS/'sheng_account_clock.py'))
+CLOCK = runpy.run_path(str(SCRIPTS/'sheng/sheng_account_clock.py'))
 with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
     INVENTORY = runpy.run_path(str(SCRIPTS/'check-apple-services.py'))
 JOB = INVENTORY['account_job']
-FLOW = runpy.run_path(str(SCRIPTS / 'sheng_service_focus.py'))['classify_flow']
+FLOW = runpy.run_path(str(SCRIPTS / 'sheng/sheng_service_focus.py'))['classify_flow']
 
 
 def receipt(*lines):
@@ -435,8 +435,11 @@ class PairedFixture(unittest.IsolatedAsyncioTestCase):
             yield SimpleNamespace(ioregistry=AsyncMock(return_value='expected'))
 
         modules = {
-            'sheng_perf': SimpleNamespace(connect=connect),
-            'sheng_account_clock': fake_clock,
+            # A stale import path must fail the fixture before any USB enumeration.
+            'pymobiledevice3.lockdown': None,
+            'pymobiledevice3.usbmux': None,
+            'sheng.sheng_perf': SimpleNamespace(connect=connect),
+            'sheng.sheng_account_clock': fake_clock,
             'pymobiledevice3.services.os_trace': SimpleNamespace(OsTraceService=trace),
             'pymobiledevice3.services.diagnostics': SimpleNamespace(DiagnosticsService=diagnostics),
         }
@@ -585,7 +588,7 @@ class FeatureCapture(unittest.TestCase):
         self.assertEqual(set(obs['records']), {'apsd'})
 
     def test_known_services_are_declared(self):
-        focus = runpy.run_path(str(SCRIPTS/'sheng_service_focus.py'))
+        focus = runpy.run_path(str(SCRIPTS/'sheng/sheng_service_focus.py'))
         self.assertTrue(set(focus['SUPPORT']).issubset(APP['INDEX']))
         for service, keys in focus['ENDPOINTS'].items():
             self.assertTrue(set(keys.split()).issubset(INVENTORY['ENDPOINTS'][service].split()))

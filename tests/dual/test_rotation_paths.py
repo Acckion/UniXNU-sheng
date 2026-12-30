@@ -5,9 +5,9 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import sheng_metal_stats as metal
-import sheng_refresh as refresh
-import sheng_rotation_paths as rotation
+from sheng import sheng_metal_stats as metal
+from sheng import sheng_refresh as refresh
+from sheng import sheng_rotation_paths as rotation
 
 
 def log_rows(**end):

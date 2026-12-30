@@ -46,7 +46,7 @@ require(not work.exists(), 'Preserve the existing exported pack; use a fresh dir
 require(shutil.disk_usage(ROOT).free > 5 * 1024**3 + 256 * 1024**2, 'Preserve 5 GiB and bounded extraction allowance')
 stage_path = OUT / 'stage-report.json'
 stage = load(stage_path)
-require(sha(ROOT / stage.get('stage_script_relative', 'scripts/stage-quartzcore-ios-compiler-peer.py')) == stage['stage_script_sha256'] and
+require(sha(ROOT / stage.get('stage_script_relative', 'scripts/builders/stage-quartzcore-ios-compiler-peer.py')) == stage['stage_script_sha256'] and
         sha(ROOT / stage.get('parent_source_relative', 'drivers/AdrenoMetal/bridge/quartzcore_cache_ios.cpp')) == stage['parent_source_sha256'], 'Exact staging/compiled parent source')
 first_only = stage.get('first_consumer_only', False)
 child_count = 3 if first_only else 4

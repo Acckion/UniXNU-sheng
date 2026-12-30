@@ -10,9 +10,9 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
-import sheng_data_volume
-import sheng_refresh as refresh
-import sheng_ui_policy as ui
+from sheng import sheng_data_volume
+from sheng import sheng_refresh as refresh
+from sheng import sheng_ui_policy as ui
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -268,7 +268,7 @@ def compare_metal(left, right, *, integrated=False):
 
 def verify_perf_schema(kernel, *, governor=False, interaction=False):
     """Match the linked format string to the host parser and replay a full row."""
-    import sheng_perf as perf
+    from sheng import sheng_perf as perf
 
     keys = ('seq us panic_us usb_fail events touch wdt mem logger_s unsupported idle irq cpu heat '
             'gpu dpu start_us pressure usb_link planes work buffers').split()
@@ -462,7 +462,7 @@ def compare_interaction(before, after):
 
 def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
     """Re-extract both images, anchoring the check at the per-unit R25T archive."""
-    import sheng_display_mount as mount
+    from sheng import sheng_display_mount as mount
 
     image, source, report, repeated = a.reference_r25t
     prior = json.loads(report.read_bytes())
@@ -1147,8 +1147,8 @@ def main():
         require(b'ShengSleepHistory\0' in actual[payload.KERNEL], 'missing per-cycle PM record')
         require(not {'_sheng_backlight_set_als', '_sheng_als_now_ms', '_sheng_backlight_cancel_als'} & names,
                 'iPadOS driver must not own automatic brightness')
-        import sheng_ioa2
-        import sheng_software_aes
+        from sheng import sheng_ioa2
+        from sheng import sheng_software_aes
         require(sheng_software_aes.check_image(installed, Image) == proof['service'],
                 'missing software service or changed platform bindings in EFI')
         require(sheng_ioa2.check_image(installed, Image) == proof['audio'],
@@ -1336,7 +1336,7 @@ def main():
                 and len(services['checked']['tablet_ui']) == 14 and len(services['preference_panes']) == 8
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')
-        radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'verify-awdl-transport.py',
+        radio = json.loads(subprocess.check_output([sys.executable, '-B', HERE / 'lab/verify-awdl-transport.py',
             '--board', BASE / 'board.toml', '--objects', a.tree / 'build/native-legacy-display/board',
             '--kernel', native_path,
             '--payload-report', a.report], text=True))

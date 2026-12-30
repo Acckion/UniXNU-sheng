@@ -65,9 +65,9 @@ two Home Screen pages and the same right pane in Settings separately.
 Do not assume that the program can infer the foreground app.
 
 ```sh
-python3 -B scripts/sheng_perf.py --usb "$OUT/run.jsonl" --seconds 240 --wait 120
-python3 -B scripts/sheng_perf.py --input "$OUT/run.jsonl"
-python3 -B scripts/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/run.jsonl" --recover
+python3 -B scripts/sheng/sheng_perf.py --usb "$OUT/run.jsonl" --seconds 240 --wait 120
+python3 -B scripts/sheng/sheng_perf.py --input "$OUT/run.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --window "$OUT/window.gz" --compare-usb "$OUT/run.jsonl" --recover
 ```
 
 The last command applies only to a displaced run whose header was

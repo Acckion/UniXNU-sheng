@@ -83,4 +83,4 @@ Disconnected samples do not read the radio frame counters. To narrow the
 failure, distinguish requests at each entry point and their first returned
 status while keeping the existing access checks and receiver policy.
 
-Run `scripts/checks/check-wcn-power.py`, `scripts/checks/check-tablet-network.py`, `scripts/checks/check-wifi-association.py`, `scripts/host/check-wifi-awdl-host.py` and `scripts/checks/check-tablet-awdl.py` with Python. [verify-awdl-transport.py](../scripts/verify-awdl-transport.py) checks the generated AArch64 symbols and effective payload setting. Keep the original station, radio firmware and Bluetooth clocks together.
+Run `scripts/checks/check-wcn-power.py`, `scripts/checks/check-tablet-network.py`, `scripts/checks/check-wifi-association.py`, `scripts/host/check-wifi-awdl-host.py` and `scripts/checks/check-tablet-awdl.py` with Python. [verify-awdl-transport.py](../scripts/lab/verify-awdl-transport.py) checks the generated AArch64 symbols and effective payload setting. Keep the original station, radio firmware and Bluetooth clocks together.

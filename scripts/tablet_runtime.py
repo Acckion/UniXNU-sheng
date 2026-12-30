@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 
-import tablet_wallpaper as wall
+from sheng import tablet_wallpaper as wall
 
 HERE = Path(__file__).resolve().parent
 CHECK = "sheng-selfcheck"

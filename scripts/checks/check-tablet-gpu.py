@@ -17,7 +17,7 @@ import tomllib
 
 DEVICE = Path(__file__).resolve().parents[2]
 TESTS = DEVICE / "tests/tablet-gpu"
-PREP = runpy.run_path(str(DEVICE / "scripts/prepare-tablet-gpu-138.py"))
+PREP = runpy.run_path(str(DEVICE / "scripts/prepare/prepare-tablet-gpu-138.py"))
 require, digest = PREP["require"], PREP["digest"]
 METAL = PREP["BASE"]
 RUNTIME = "19d7e705ad716b3659908a7bc2eb7536de0b65e0"

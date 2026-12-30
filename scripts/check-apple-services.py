@@ -15,8 +15,8 @@ import re
 
 from sheng_addon import require, read
 import tablet_runtime as tablet
-import sheng_ui_policy
-import sheng_refresh
+from sheng import sheng_ui_policy
+from sheng import sheng_refresh
 
 GROUPS = {
     'network_clock': 'wifid configd mDNSResponder.reloaded nsurlsessiond trustd timed nehelper networkserviceproxy',

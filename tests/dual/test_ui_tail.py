@@ -4,7 +4,7 @@ import json
 import unittest
 
 from test_ui_policy import line, perf
-import sheng_ui_tail as tail
+from sheng import sheng_ui_tail as tail
 
 
 class PreviousBoot(unittest.TestCase):

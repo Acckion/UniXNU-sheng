@@ -10,10 +10,10 @@ import unittest
 
 from test_ui_policy import line, sample, perf, ui, verify, ROOT
 from test_rotation_paths import log_rows
-import sheng_metal_stats as metal
-import sheng_refresh as refresh
-import sheng_r26_review as review
-import sheng_r26_load as burst
+from sheng import sheng_metal_stats as metal
+from sheng import sheng_refresh as refresh
+from sheng import sheng_r26_review as review
+from sheng import sheng_r26_load as burst
 
 
 def counts(n, on=True):

@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import sheng_cadence as pacing
-import sheng_ui_session as session
+from sheng import sheng_cadence as pacing
+from sheng import sheng_ui_session as session
 from test_perf import line2
 
 perf = session.perf

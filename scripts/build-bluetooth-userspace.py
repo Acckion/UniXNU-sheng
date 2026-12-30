@@ -26,7 +26,7 @@ userland=out/'userland'
 subprocess.run([sys.executable,component/'tools/build-userland.py',userland,
                 '--bluetoothd',args.os_root/'usr/sbin/bluetoothd','--os',args.target,
                 '--pagesize',args.pagesize],check=True)
-subprocess.run([sys.executable,root/'scripts/stage-bluetooth-firmware.py',out,
+subprocess.run([sys.executable,root/'scripts/builders/stage-bluetooth-firmware.py',out,
                 '--source',args.firmware_source,'--fetch'],check=True)
 firmware=json.loads((out/'bluetooth-firmware.json').read_text())
 report=json.loads((userland/'report.json').read_text())

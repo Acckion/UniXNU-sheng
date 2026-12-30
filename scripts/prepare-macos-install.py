@@ -53,7 +53,7 @@ def main():
                        for window in ctx.board['userdata']['windows']
                        for name in ('manifest.header.bin', 'trusted-key.bin', 'verification.json'))
         if not has_policy_files(policies) and not has_policy_files(shipped_policies):
-            raise SystemExit('Import the selected boot image policies with scripts/import-root-policies.py before reusing them')
+            raise SystemExit('Import the selected boot image policies with scripts/packaging/import-root-policies.py before reusing them')
         print('Reusing the selected profile signed root policy inputs.')
         return
     policies.mkdir(parents=True, exist_ok=True)

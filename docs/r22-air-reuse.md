@@ -62,9 +62,9 @@ paired USB connection and limits the device stream to one PID. The host
 persists only elapsed receiver times, a category and numeric counters.
 
 ```sh
-python3 scripts/sheng_metal_stats.py --process backboardd --seconds 150 --capture "$RUN/backboardd.jsonl"
-python3 scripts/sheng_metal_stats.py --process SpringBoard --seconds 150 --capture "$RUN/spring.jsonl"
-python3 scripts/sheng_perf.py --usb "$RUN/perf.jsonl" --seconds 150 --wait 60
+python3 scripts/sheng/sheng_metal_stats.py --process backboardd --seconds 150 --capture "$RUN/backboardd.jsonl"
+python3 scripts/sheng/sheng_metal_stats.py --process SpringBoard --seconds 150 --capture "$RUN/spring.jsonl"
+python3 scripts/sheng/sheng_perf.py --usb "$RUN/perf.jsonl" --seconds 150 --wait 60
 ```
 
 Start the commands in separate terminals. Hand off a connected device to one

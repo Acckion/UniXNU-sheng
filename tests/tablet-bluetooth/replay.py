@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from sheng_tablet_bluetooth import adapt
+from sheng.sheng_tablet_bluetooth import adapt
 
 bt = Path(os.environ.get('QCA_BLUETOOTH_DIR') or ROOT / 'drivers/QcaBluetooth')
 with tempfile.TemporaryDirectory(prefix='sheng-bt-') as d:

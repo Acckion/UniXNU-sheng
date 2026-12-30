@@ -3,7 +3,7 @@
 from pathlib import Path
 import runpy
 
-analyze = runpy.run_path(str((Path(__file__).resolve().parents[1] / 'analyze-sheng-frame-timing.py')))['analyze']
+analyze = runpy.run_path(str((Path(__file__).resolve().parents[1] / 'diagnostics/analyze-sheng-frame-timing.py')))['analyze']
 initial = '''K1 t=1.000s rp15 dr140 kpx24273 cs0 bl0 np0 gpu=0us
 W1 t=1.000s +0ms offer=1ms done=-1ms
 '''

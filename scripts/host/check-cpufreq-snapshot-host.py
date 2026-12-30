@@ -88,7 +88,7 @@ int host_sysctl_lut_test(void) {
 
 
 def check_decoder():
-    decoder_path = ROOT / 'scripts/decode-cpufreq-lut.py'
+    decoder_path = ROOT / 'scripts/diagnostics/decode-cpufreq-lut.py'
     spec = importlib.util.spec_from_file_location('decode_cpufreq_lut', decoder_path)
     decoder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(decoder)

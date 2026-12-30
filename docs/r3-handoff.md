@@ -66,7 +66,7 @@ On the next attended start, record the current screen before rebooting. If the U
 The early path requires the dedicated GPT layout, root plan, a valid log region and both opt-in flags. It can write tail checkpoints before the regular writer starts. With a matching header the writer's normal slots include USB controller, XDCI and role information in the system group. A fresh checkpoint can coexist with an old header.
 
 ```sh
-python3 -B scripts/summarize-sheng-startup.py --window "$SAVED_WINDOW" --tag dual-r3
+python3 -B scripts/diagnostics/summarize-sheng-startup.py --window "$SAVED_WINDOW" --tag dual-r3
 python3 -B tests/dual/test_startup.py
 ```
 
@@ -120,7 +120,7 @@ The [service check](../scripts/check-apple-services.py) reads the lower job labe
 
 ### Reading the timeline
 
-For historical data, R3 used `--tag dual-r3` and R3D used `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
+For historical data, R3 used `--tag dual-r3` and R3D used `--tag dual-r3d`. Use the tag from the actual boot. Never retag a saved log. The [decoder](../scripts/diagnostics/summarize-sheng-startup.py) reads only an existing 32 MiB window. `first_observed` gives a retained slot and its elapsed `writer_seconds`. The log writer starts after power-on and the circular buffer can discard older slots. Missing observations are unknown. Absence of an IRQ in one sample does not identify a cable or controller fault.
 
 | Field | What the retained sample supports |
 | --- | --- |

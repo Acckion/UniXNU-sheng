@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def run(component, work):
-    driver = runpy.run_path(str(HERE.parents[1] / 'scripts/sheng_tablet_drivers.py'))
+    driver = runpy.run_path(str(HERE.parents[1] / 'scripts/sheng/sheng_tablet_drivers.py'))
     source = driver['stage'](component, driver['AUDIO'], work).read_text()
 
     def block(start, stop):

@@ -10,13 +10,13 @@ import runpy
 import struct
 import subprocess
 import sys
-import sheng_data_volume
+from sheng import sheng_data_volume
 from sheng_graphics import check_package
 from sheng_addon import read as read_addon
-import sheng_ui_policy
-import sheng_refresh as refresh
-import sheng_display_mount as mount
-import sheng_ipad_features as features
+from sheng import sheng_ui_policy
+from sheng import sheng_refresh as refresh
+from sheng import sheng_display_mount as mount
+from sheng import sheng_ipad_features as features
 import tempfile
 import time
 import tomllib
@@ -425,8 +425,8 @@ def build(args):
     service_checks["check_mount_probe"](final)
     sheng_data_volume.verify(tree, seed.read_bytes(), final)
     final_image = Image(final)
-    import sheng_ioa2
-    import sheng_software_aes
+    from sheng import sheng_ioa2
+    from sheng import sheng_software_aes
     check(sheng_ioa2.check_image(final_image, Image) == proof["audio"], "different IOAudio2 bindings")
     check(sheng_software_aes.check_image(final_image, Image) == proof["service"], "different platform service")
     record = load(kernel.with_suffix(".json"))

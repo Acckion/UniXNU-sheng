@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import sheng_ioa2 as audio
+from sheng import sheng_ioa2 as audio
 
 
 def thunk(target, site, slide):

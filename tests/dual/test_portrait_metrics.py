@@ -7,8 +7,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sheng_metal_stats as m
-import sheng_ui_session as ui
+from sheng import sheng_metal_stats as m
+from sheng import sheng_ui_session as ui
 
 
 def msg(kind, tick, **fields):

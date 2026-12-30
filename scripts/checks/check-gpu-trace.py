@@ -6,7 +6,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
-spec = importlib.util.spec_from_file_location('trace', (Path(__file__).resolve().parents[1] / 'decode-gpu-trace.py'))
+spec = importlib.util.spec_from_file_location('trace', (Path(__file__).resolve().parents[1] / 'diagnostics/decode-gpu-trace.py'))
 trace = importlib.util.module_from_spec(spec); spec.loader.exec_module(trace)
 
 class TraceTests(unittest.TestCase):

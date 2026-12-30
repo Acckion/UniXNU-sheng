@@ -37,7 +37,7 @@ if not {'amss.bin', 'm3.bin', 'board-2.bin'} <= firmware_manifest.keys():
 shutil.rmtree(out / 'firmware', ignore_errors=True)
 (out / 'firmware').mkdir()
 # Derived BDFs must be reproducible on a clean checkout, not fetched under an upstream filename.
-from sheng_wifi_bdf import derive
+from sheng.sheng_wifi_bdf import derive
 if firmware_identity.get('bdf_derivation'):
     names = ('board-2.bin', 'board.bin')
     if any(not (firmware_source / n).is_file() or hashlib.sha256((firmware_source / n).read_bytes()).hexdigest() != firmware_manifest[n]['sha256'] for n in names):

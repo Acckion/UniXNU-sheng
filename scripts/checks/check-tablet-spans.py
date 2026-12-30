@@ -10,7 +10,7 @@ import tempfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import sheng_tablet_drivers as tablet
+from sheng import sheng_tablet_drivers as tablet
 
 
 def check(tree, out, extra_client_check=None):

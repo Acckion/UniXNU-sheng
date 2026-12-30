@@ -141,7 +141,7 @@ def verify(directory, tree, ipsw, seed):
     check(b"-earlyu32v1-relshuf1-poster2" in entries[PLUGIN + "/NativeAdrenoMetal"][1],
           "unchanged AIR cache namespace")
     info = json.loads(entries[PLUGIN + "/gpu-build.json"][1])
-    from sheng_refresh import ROTATION_MARKERS
+    from sheng.sheng_refresh import ROTATION_MARKERS
     profile = verify_receipt(device, report["graphics"], info["driver_rev"])
     driver = entries[PLUGIN + "/NativeAdrenoMetal"][1]
     ui_probe = profile >= Profile.UI

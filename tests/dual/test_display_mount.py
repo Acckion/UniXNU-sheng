@@ -13,8 +13,8 @@ import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sheng_display_mount as m
-import sheng_refresh as r
+from sheng import sheng_display_mount as m
+from sheng import sheng_refresh as r
 
 SAMPLE = "synthetic-resource"
 CHECK = sha256(SAMPLE.encode()).hexdigest()

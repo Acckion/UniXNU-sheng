@@ -9,8 +9,8 @@ import unittest
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sheng_stock_audio import Acdb, DAP_STABLE_VOLUME_OVERRIDES, Invalid, Reader, apm, apply_dap_override, backend, make_plan, tdm_config, route_boundaries
-from sheng_cs35_firmware import coefficients, controls, firmware, register
+from sheng.sheng_stock_audio import Acdb, DAP_STABLE_VOLUME_OVERRIDES, Invalid, Reader, apm, apply_dap_override, backend, make_plan, tdm_config, route_boundaries
+from sheng.sheng_cs35_firmware import coefficients, controls, firmware, register
 
 
 def words(*values):
@@ -211,7 +211,7 @@ class ImportTests(unittest.TestCase):
                 route_boundaries(modules,links,deferred,bad,0x4615)
 
     def test_required_runtime_controls(self):
-        spec = importlib.util.spec_from_file_location('stock_generate', (Path(__file__).resolve().parents[1] / 'prepare-sheng-stock-audio.py'))
+        spec = importlib.util.spec_from_file_location('stock_generate', (Path(__file__).resolve().parents[1] / 'prepare/prepare-sheng-stock-audio.py'))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         controls = [dict(algorithm=alg, name=name, kind=5, bytes=4, flags=flags) for alg, name, flags in
@@ -225,7 +225,7 @@ class ImportTests(unittest.TestCase):
                 module.runtime_controls(dict(controls=bad))
 
     def test_generator_disabled_and_hash_failure(self):
-        spec = importlib.util.spec_from_file_location('stock_generate', (Path(__file__).resolve().parents[1] / 'prepare-sheng-stock-audio.py'))
+        spec = importlib.util.spec_from_file_location('stock_generate', (Path(__file__).resolve().parents[1] / 'prepare/prepare-sheng-stock-audio.py'))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as tmp:

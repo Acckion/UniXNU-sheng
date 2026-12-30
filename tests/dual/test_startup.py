@@ -7,7 +7,7 @@ import re
 import runpy
 import unittest
 
-lib = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/summarize-sheng-startup.py'))
+lib = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/diagnostics/summarize-sheng-startup.py'))
 summarize, decode = lib['summarize'], lib['events']
 block, slots, first, span = (lib[k] for k in ('BLOCK', 'COUNT', 'FIRST', 'SPAN'))
 TAG = 'dual-r3'

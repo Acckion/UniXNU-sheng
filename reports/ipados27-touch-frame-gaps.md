@@ -68,7 +68,7 @@ The GPU hard interrupt queues CP preemption completion on a serialized thread ca
 Run these commands in the sheng device repository. Set `RUN` to the directory produced by the log reader.
 
 ```sh
-python3 scripts/decode-sheng-touchpath.py "$RUN/diag/files/kernel.touchpath.bin" --jsonl paths.jsonl
-python3 scripts/sheng-latency-report.py "$RUN/diag" --frames-only
-python3 scripts/sheng-springboard-profile.py "$RUN/diag/files/kernel.latency.bin"
+python3 scripts/diagnostics/decode-sheng-touchpath.py "$RUN/diag/files/kernel.touchpath.bin" --jsonl paths.jsonl
+python3 scripts/diagnostics/sheng-latency-report.py "$RUN/diag" --frames-only
+python3 scripts/diagnostics/sheng-springboard-profile.py "$RUN/diag/files/kernel.latency.bin"
 ```

@@ -41,7 +41,7 @@ and their holds stay intact.
 The one governor writer publishes 19 unsigned words through a bounded
 snapshot. A failed read returns the profile with valid=0 and zero payload.
 The host validates vectors, differences, boot stamps, modes and loss.
-Use scripts/sheng_perf.py for captures. Use scripts/sheng_scene_phases.py
+Use scripts/sheng/sheng_perf.py for captures. Use scripts/sheng/sheng_scene_phases.py
 with the capture paths and --slots FIRST LAST for a complete touch run.
 Governor counts cover the preceding snapshot through the end of the last
 slot. Missing edge snapshots produce a null bracket. No count is assigned

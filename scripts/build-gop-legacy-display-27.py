@@ -29,10 +29,14 @@ MACOS = os.environ.get('UNIXNU_XNU_TARGET') == 'macosx'
 if ARCH != 'arm64e' or IOS_VERSION.split('.')[0] != '27' or (BUILD, MACOS) not in (('24A446', False), ('26C5035r', True)):
     raise SystemExit('This Legacy display builder supports arm64e iPadOS 27 (24A446) and macOS 27.3 (26C5035r).')
 ROOT = Path(__file__).resolve().parents[1]
+DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or (ROOT / 'kits/sheng').resolve().parent)
+# Use the selected board for ABI fixtures, including incremental kernel assemblies.
+BOARD_SCRIPTS = DEVICE / 'scripts'
+ABI_DIR = BOARD_SCRIPTS / 'abi'
 OUT = ROOT / 'build/native-legacy-display'
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
-ABI_PATH = Path(__file__).resolve().with_name(f'legacy-display-{BUILD}.json')
+ABI_PATH = (ABI_DIR / f'legacy-display-{BUILD}.json')
 abi = json.loads(ABI_PATH.read_text())
 # IOService's vtable length in this kernel and the pure-virtual target of the collection: fixed for iPadOS 27, recorded
 # in the fixture for macOS.
@@ -205,12 +209,11 @@ for i in range(BASE, len(slots)):
 header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance_size"]},"Actual original instance extent");\n'
 (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
-DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or (ROOT / 'kits/sheng').resolve().parent)
 tablet_sources = []
 if not MACOS and BUILD == '24A446':
     import runpy
     from kernel_target import check_object
-    adapter = DEVICE / 'scripts/sheng_tablet_drivers.py'
+    adapter = DEVICE / 'scripts/sheng/sheng_tablet_drivers.py'
     drivers = runpy.run_path(str(adapter))
     display_copy = drivers['recompile_display'](ROOT, OUT, check_object)
     tablet_sources += [adapter, display_copy, DEVICE / 'patches/tablet-display/logical-blank.patch']
@@ -359,9 +362,7 @@ def compile_cpp_asm(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
-# Incremental local assemblies also expose the board via UNIXNU_DEVICE.
-if os.environ.get("UNIXNU_DEVICE"):
-    sys.path.append(str(Path(os.environ["UNIXNU_DEVICE"]) / "scripts"))
+sys.path.insert(0, str(BOARD_SCRIPTS))
 from sheng_graphics import kernel_interaction
 
 interaction = "1" if kernel_interaction(os.environ) else "0"
@@ -457,7 +458,7 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 # The HID source is the tree's refer link (a clean pinned clone of the feed), not a hand-placed copy.
 print(run(['python3', ROOT / 'scripts/build-sheng-source-drivers.py', '--tree', ROOT, '--device', DEVICE], text=True), end='')
 SRC = ROOT / 'build/sheng-source-drivers'
-hid_abi = json.loads(Path(__file__).resolve().with_name(f'hid-device-{BUILD}.json').read_text())
+hid_abi = json.loads((ABI_DIR / f'hid-device-{BUILD}.json').read_text())
 hid_slots = [(int(t, 16), int(d, 16)) for t, d in hid_abi['slots']]
 hid_pure = {i for i, (t, _) in enumerate(hid_slots) if t == PURE_TARGET}
 
@@ -601,7 +602,7 @@ input_objects = [hid_late, keyboard_late, OUT / 'hid-bindings.o', OUT / 'hid-add
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
 # Native ALS IOHIDEventService (ShengAlsHidService.cpp): compiled with the same pinned public IOHIDFamily
 # headers as NativeHidInput/KeyboardCover. Verify against the exact target collection.
-ALS_HID_ABI_PATH = Path(__file__).resolve().with_name(f'hid-event-service-{BUILD}.json')
+ALS_HID_ABI_PATH = (ABI_DIR / f'hid-event-service-{BUILD}.json')
 if not MACOS:
     ALS_HID_ABI_PATH = Path(__file__).resolve().with_name('sheng_als_abi.py')
 HAS_ALS_HID = not MACOS or ALS_HID_ABI_PATH.is_file()
@@ -796,7 +797,7 @@ if USE_NATIVE_IOA2_AUDIO:
                     ('-Oz', '-I', str(IOA2 / 'include'), '-iquote', str(IOA2 / 'src'), '-iquote', str(KITS)))
     patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py',
                  '--in', IOA2_OUT / 'NativeIOA2Audio.raw.s', '--out', IOA2_OUT / 'NativeIOA2Audio.s']
-    import sheng_ioa2
+    from sheng import sheng_ioa2
     # The driver defaults to a different 24A446 target. The J820AP check at
     # prelink is mandatory even for CLI builds without a cache environment.
     kc_env = os.environ.get('UNIXNU_KERNELCACHE_DECOMPRESSED') or os.environ.get('UNIXNU_KERNELCACHE')
@@ -821,7 +822,7 @@ for stem in ('QcomMdt', 'FatVolume', 'QcomQrtr', 'ShengQrtr', 'ShengAls', 'Sheng
     board_objects.append(board_dir / (stem + '.o'))
 # Local stock tuning is consumed by this existing board builder, never by a
 # second packager. An absent manifest emits an explicit empty descriptor.
-stock_generator = DEVICE / 'scripts/prepare-sheng-stock-audio.py'
+stock_generator = DEVICE / 'scripts/prepare/prepare-sheng-stock-audio.py'
 stock_args = ['python3', stock_generator, '--out', board_dir / 'stock-audio']
 stock_manifest = os.environ.get('SHENG_STOCK_AUDIO_MANIFEST')
 if stock_manifest:
@@ -864,11 +865,11 @@ if tablet_discovery:
     tablet_sources += [wifi_builder, WIFI / drivers['AWDL'], proto, DEVICE / 'patches/tablet-awdl/cn-discovery.patch']
     wifi_cmd.append('--tablet-awdl')
 board_objects += [Path(line.split(' ', 1)[1]) for line in run(wifi_cmd, text=True).splitlines() if line.startswith('OBJ ')]
-board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-qca-bluetooth.py', BLUETOOTH,
+board_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', DEVICE / 'scripts/builders/build-qca-bluetooth.py', BLUETOOTH,
     board_dir / 'qca-bluetooth', '--tree', ROOT] + (['--tablet-discovery'] if tablet_discovery else []), text=True).splitlines() if line.startswith('OBJ ')]
 input_objects += board_objects
 # USB device mode: the native SM8550 subclass of the original AppleUSBXDCI of this fileset.
-usb_abi = json.loads(Path(__file__).resolve().with_name(f'usb-xdci-{BUILD}.json').read_text())
+usb_abi = json.loads((ABI_DIR / f'usb-xdci-{BUILD}.json').read_text())
 usb_slots = [(int(t, 16), int(d, 16)) for t, d in usb_abi['slots']]
 usb_methods = {int(k): v for k, v in usb_abi['methods'].items()}
 usb_pure = {i for i, (t, _) in enumerate(usb_slots) if t == PURE_TARGET}
@@ -912,7 +913,7 @@ usb_header += f'}};\nstatic_assert(sizeof(AppleUSBXDCI)=={usb_abi["instance_size
 (USB_OUT / 'OriginalUsbXdciABI.h').write_text(usb_header)
 # Host mode: the native subclass of the original AppleUSBXHCI, in the same object. IOService slots the original overrides are declared so
 # that the native vtable reaches them.
-xhci_abi = json.loads(Path(__file__).resolve().with_name(f'usb-xhci-{BUILD}.json').read_text())
+xhci_abi = json.loads((ABI_DIR / f'usb-xhci-{BUILD}.json').read_text())
 xhci_slots = [(int(t, 16), int(d, 16)) for t, d in xhci_abi['slots']]
 xhci_methods = {int(k): v for k, v in xhci_abi['methods'].items()}
 xhci_names = ({int(k): v for k, v in xhci_abi['macros'].items()} if 'macros' in xhci_abi else
@@ -966,7 +967,7 @@ usb_flags = ('-I', str(USB_OUT), '-I', str(USB), '-I', str(KITS))
 usb_source = USB / 'QcomDwc3.cpp'
 if not MACOS and BUILD == '24A446':
     import runpy
-    adapt = runpy.run_path(str(DEVICE / 'scripts/sheng_usb_ready.py'))['adapt']
+    adapt = runpy.run_path(str(DEVICE / 'scripts/sheng/sheng_usb_ready.py'))['adapt']
     usb_flags += ('-DSHENG_TABLET_USB_READY=1',)
     adapted = USB_OUT / 'QcomDwc3.cpp'
     adapted.write_text(adapt(usb_source.read_text()))
@@ -1042,7 +1043,7 @@ IRIS_OUT.mkdir(parents=True, exist_ok=True)
 # Same paired C and C++ configuration as fuxi 5449614. Retain the sheng
 # firmware, clocks, transport and client access checks.
 iris_encoder = BUILD == '24A446' and not MACOS and PAGE_SIZE == 16384
-input_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', ROOT / 'scripts/build-qcom-iris.py', IRIS, IRIS_OUT / 'c',
+input_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', DEVICE / 'scripts/builders/build-qcom-iris.py', IRIS, IRIS_OUT / 'c',
     '--tree', ROOT, *(['--encoder'] if iris_encoder else [])], text=True).splitlines() if line.startswith('OBJ ')]
 for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):
     compile_c(ROOT / 'kits/Sm8550Platform' / (stem + '.c'), IRIS_OUT / (stem + '.o'))
@@ -1065,7 +1066,7 @@ HAS_UVC = False
 if (CAM / 'include/QcomCamPipeline.h').exists() and (CAM / 'kernel/QcomCameraDarwin.cpp').exists():
     CAM_OUT = board_dir / 'qcom-camera'
     CAM_OUT.mkdir(parents=True, exist_ok=True)
-    input_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', DEVICE / 'scripts/build-qcom-camera.py', CAM, CAM_OUT / 'c',
+    input_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', DEVICE / 'scripts/builders/build-qcom-camera.py', CAM, CAM_OUT / 'c',
         '--tree', ROOT], text=True).splitlines() if line.startswith('OBJ ')]
     cam_flags = ('-I', str(CAM / 'include'), '-I', str(CAM / 'kernel'), '-Oz')
     compile_cpp(CAM / 'kernel/QcomCameraDarwin.cpp', CAM_OUT / 'QcomCameraDarwin.o', cam_flags)
@@ -1073,7 +1074,7 @@ if (CAM / 'include/QcomCamPipeline.h').exists() and (CAM / 'kernel/QcomCameraDar
     input_objects += [CAM_OUT / 'QcomCameraDarwin.o', CAM_OUT / 'CameraProbe.o']
     if MACOS and BUILD == '26C5035r' and (DEVICE / 'package/ShengVirtualUvc.cpp').exists():
         import importlib.util
-        uvc_spec = importlib.util.spec_from_file_location('build_sheng_uvc', DEVICE / 'scripts/build-sheng-uvc.py')
+        uvc_spec = importlib.util.spec_from_file_location('build_sheng_uvc', DEVICE / 'scripts/builders/build-sheng-uvc.py')
         uvc_mod = importlib.util.module_from_spec(uvc_spec)
         uvc_spec.loader.exec_module(uvc_mod)
         input_objects += uvc_mod.build_virtual_uvc(
@@ -1092,7 +1093,7 @@ print(f'USB: {len(usb_bindings)} original bindings, {usb_vt} and {xhci_vt} match
 if MACOS:
     ETH_OUT = board_dir / 'ethernet'
     ETH_OUT.mkdir(parents=True, exist_ok=True)
-    eth_abi = json.loads(Path(__file__).resolve().with_name(f'net-ether-{BUILD}.json').read_text())
+    eth_abi = json.loads((ABI_DIR / f'net-ether-{BUILD}.json').read_text())
     require(eth_abi['kernelcache_sha256'] == abi['kernelcache_sha256'], 'Ethernet fixture of the same collection')
     macsdk = run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
     # The SDK declares IONetworkController's reserved slots 2-5 unused; the shipped family uses them (outputStart,
@@ -1178,13 +1179,13 @@ if MACOS or BUILD == '24A446':
     AES_OUT = board_dir / 'software-aes'
     AES_OUT.mkdir(parents=True, exist_ok=True)
     if MACOS:
-        aes_abi = json.loads(Path(__file__).resolve().with_name(f'software-aes-{BUILD}.json').read_text())
+        aes_abi = json.loads((ABI_DIR / f'software-aes-{BUILD}.json').read_text())
         aes_source = ROOT / 'drivers/SoftwareAES/NativeAES.cpp'
         aes_probe = KITS / 'SoftwareAesProbe.cpp'
     else:
         # The phone and tablet use different 24A446 collections. Keep the
         # tablet's own method addresses and the software-key-only provider.
-        import sheng_software_aes
+        from sheng import sheng_software_aes
         from kc_image import Image
         kc_file = os.environ.get('UNIXNU_KERNELCACHE_DECOMPRESSED') or os.environ.get('UNIXNU_KERNELCACHE')
         require(kc_file, 'set UNIXNU_KERNELCACHE_DECOMPRESSED to the J820AP kernelcache')
@@ -1308,10 +1309,10 @@ sources = motion_sources + tablet_sources + [ROOT / 'drivers/GopFramebuffer/Nati
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ROOT / 'drivers/GopFramebuffer/NativeLatchSchedule.h',
            ROOT / 'drivers/GopFramebuffer/NativeScanReturn.h', ROOT / 'drivers/GopFramebuffer/NativeSnapshotPin.h',
            ROOT / 'drivers/GopFramebuffer/NativeTimedPresent.h', source,
-           ROOT / 'scripts' / ABI_PATH.name, keystore_source, KITS / 'AksDiagExport.h',
+           ABI_PATH, keystore_source, KITS / 'AksDiagExport.h',
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
            ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreIdentityFile.h',
-           ROOT / f'scripts/hid-device-{BUILD}.json', hid_probe]
+           ABI_DIR / f'hid-device-{BUILD}.json', hid_probe]
 if interaction_extra: sources.append(KITS / 'ShengInteraction.h')
 sources += [KITS / name for name in ('CpuFreqProbe.cpp', 'ShengUiPolicy.h', 'CpuFreqSnapshot.h', 'ThermalPolicy.h', 'ThermalProbe.h', 'ThermalProbe.cpp', 'ThermalLevel.h', 'ThermalLevel.cpp', 'GpuPowerProbe.cpp', 'GpuDcvsPolicy.h', 'GpuIfpc.h', 'GpuLlcc.h')]
 sources += [KITS / name for name in ('BluetoothProbe.cpp', 'BluetoothFirmware.h', 'BluetoothHciTrace.h', 'WcnPower.h')]
@@ -1322,19 +1323,19 @@ if USE_NATIVE_IOA2_AUDIO:
     sources += [IOA2 / 'include/NativeIOA2Audio.h', IOA2 / 'include/NativeIOA2Core.h', IOA2 / 'include/OriginalIOAudio2ABI.h',
                 IOA2 / 'src/NativeIOA2Core.c', IOA2 / 'src/NativeIOA2Audio.cpp', IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S',
                 IOA2 / 'scripts/patch_ioa2_asm.py', Path(sheng_ioa2.__file__)]
-sources += [ROOT / 'scripts/build-qca-bluetooth.py', BLUETOOTH / 'tools/source-lock.json']
+sources += [DEVICE / 'scripts/builders/build-qca-bluetooth.py', BLUETOOTH / 'tools/source-lock.json']
 sources += [Path(name) for name in json.loads((board_dir / 'qca-bluetooth/report.json').read_text())['source']]
 for directory in ('include', 'src', 'shim', 'out/linux'):
     sources += sorted((BLUETOOTH / directory).rglob('*.h'))
 sources += [ROOT / 'kits/Sm8550Platform' / name for name in ('Sm8550GeniUart.h', 'Sm8550QupDma.h',
             'dpu/Sm8550Dpu9Catalog.h', 'dpu/Sm8550Dpu9Planes.h', 'dpu/Sm8550Dpu9Color.h', 'dpu/Sm8550Dpu9Sync.h')]
-sources += [KITS / 'VideoProbe.cpp', KITS / 'VideoToolboxProbe.cpp', ROOT / 'scripts/build-qcom-iris.py', IRIS / 'tools/source-lock.json',
+sources += [KITS / 'VideoProbe.cpp', KITS / 'VideoToolboxProbe.cpp', DEVICE / 'scripts/builders/build-qcom-iris.py', IRIS / 'tools/source-lock.json',
             ROOT / 'kits/Sm8550Platform/Sm8550VideoCc.c', ROOT / 'kits/Sm8550Platform/Sm8550AppsSmmu.c']
 if (CAM / 'include/QcomCamPipeline.h').exists() and (CAM / 'kernel/QcomCameraDarwin.cpp').exists():
-    sources += [KITS / 'CameraProbe.cpp', DEVICE / 'scripts/build-qcom-camera.py']
+    sources += [KITS / 'CameraProbe.cpp', DEVICE / 'scripts/builders/build-qcom-camera.py']
     if HAS_UVC:
         sources += [DEVICE / 'package/ShengVirtualUvc.cpp', DEVICE / 'package/ShengUvcProto.h',
-                    DEVICE / 'scripts/build-sheng-uvc.py', DEVICE / 'scripts/usb-uvc-26C5035r.json']
+                    DEVICE / 'scripts/builders/build-sheng-uvc.py', DEVICE / 'scripts/abi/usb-uvc-26C5035r.json']
     sources += [Path(name) for name in json.loads((board_dir / 'qcom-camera/c/report.json').read_text())['source']]
     for directory in ('include', 'kernel', 'src'):
         sources += sorted((CAM / directory).rglob('*.h')) + sorted((CAM / directory).glob('*.cpp'))
@@ -1368,16 +1369,16 @@ if MACOS:
     sources += [ROOT / 'drivers/SoftwareAES/NativeAES.cpp', ROOT / 'drivers/SoftwareAES/OriginalAESABI.h',
                 KITS / 'SoftwareAesProbe.cpp', KITS / 'FairPlayIdentity.cpp', KITS / 'FairPlayIdentity.h',
                 KITS / 'ShengExternalDisplay.cpp',
-                Path(__file__).resolve().with_name(f'software-aes-{BUILD}.json')]
+                (ABI_DIR / f'software-aes-{BUILD}.json')]
 if HAS_ALS_HID:
     sources += [KITS / 'ShengAlsHidCore.h', KITS / 'ShengAlsHidService.cpp', ALS_HID_ABI_PATH]
 if keyboard_firmware is not None:
     sources += [keyboard_firmware]
-sources += [DEVICE / 'scripts' / name for name in ('prepare-sheng-stock-audio.py', 'sheng_stock_audio.py', 'sheng_cs35_firmware.py')]
+sources += [stock_generator, DEVICE / 'scripts/sheng/sheng_stock_audio.py', DEVICE / 'scripts/sheng/sheng_cs35_firmware.py']
 sources += [Path(item['path']) for item in stock_report['inputs']]
 if stock_manifest:
     sources += [Path(stock_manifest).resolve()]
-sources += [DEVICE / 'scripts/sheng_usb_ready.py', USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
+sources += [DEVICE / 'scripts/sheng/sheng_usb_ready.py', USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ABI_DIR / f'usb-xdci-{BUILD}.json', ABI_DIR / f'usb-xhci-{BUILD}.json']
 
 
 def source_name(path):

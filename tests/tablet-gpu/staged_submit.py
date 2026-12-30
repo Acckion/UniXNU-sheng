@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 device = Path(__file__).resolve().parents[2]
-board = runpy.run_path(str(device / "scripts/sheng_tablet_drivers.py"))
+board = runpy.run_path(str(device / "scripts/sheng/sheng_tablet_drivers.py"))
 tree = Path(sys.argv[1]).resolve(strict=True)
 kit = tree / "drivers/Adreno740"
 with tempfile.TemporaryDirectory(prefix="sheng-submit-") as tmp:

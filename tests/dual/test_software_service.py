@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sheng_software_aes as service
+from sheng import sheng_software_aes as service
 
 
 class TabletService(unittest.TestCase):

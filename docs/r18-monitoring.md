@@ -32,10 +32,10 @@ Use Python 3.12 or later. Live recording requires pymobiledevice3, a previously 
 
 ```sh
 umask 077
-python3 -B scripts/sheng_perf.py --usb "$OUT/take.jsonl" --wait 60 --seconds 1200
-python3 -B scripts/sheng_perf.py --input "$OUT/take.jsonl" > "$OUT/report.json"
-python3 -B scripts/sheng_perf.py --input "$OUT/take.jsonl" --from-slot 22 --to-slot 29
-python3 -B scripts/sheng_perf.py --window "$PRIVATE_WINDOW" --compare-usb "$OUT/take.jsonl"
+python3 -B scripts/sheng/sheng_perf.py --usb "$OUT/take.jsonl" --wait 60 --seconds 1200
+python3 -B scripts/sheng/sheng_perf.py --input "$OUT/take.jsonl" > "$OUT/report.json"
+python3 -B scripts/sheng/sheng_perf.py --input "$OUT/take.jsonl" --from-slot 22 --to-slot 29
+python3 -B scripts/sheng/sheng_perf.py --window "$PRIVATE_WINDOW" --compare-usb "$OUT/take.jsonl"
 ```
 
 Use the last command only with a previously saved 32 MiB v5 window from the same boot, raw or gzip. A window retains up to 509 committed slots. With a two-second period a 20-minute test outlives the first slots. A comparison checks the common rows and distinguishes overwritten rows from missing internal rows. A USB timeout preserves prior samples and returns nonzero. Replay the file even if the USB command failed.

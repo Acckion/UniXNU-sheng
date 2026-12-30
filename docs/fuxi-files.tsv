@@ -248,7 +248,7 @@ scripts/build-fuxi-runtime.py	c480bb728b81f9bc7a2c904761b36c49cbf7252e	partial	s
 scripts/build-fuxi-touch-hid-27.py	a8c63cca7c48983e97165ddc8357c3268bf945ed	tablet	scripts/build-gop-legacy-display-27.py
 scripts/build-fuxi-usb-27.py	9f76fa99302e06c5f1ea0d200ce6badbb24ff3ab	tablet	scripts/checks/check-tablet-io.py
 scripts/build-fuxi-uvc.py	b0bc92be250f38c23a483bd3b373f36098dc8d99	tablet	scripts/checks/check-tablet-io.py
-scripts/build-qca-bluetooth.py	b370e9dc643896053e326df8a4c1af7dd1b7b35c	tablet	scripts/build-qca-bluetooth.py
+scripts/build-qca-bluetooth.py	b370e9dc643896053e326df8a4c1af7dd1b7b35c	tablet	scripts/builders/build-qca-bluetooth.py
 scripts/build-qcom-iris.py	9126ba343e3f034da53ca8156a03d57a4a13ddac	tablet	scripts/checks/check-tablet-io.py
 scripts/build-wifi-userspace.py	6552d5977f50b706c0b504e9ca77e4df98c9f97f	tablet	scripts/build-wifi-userspace.py
 scripts/check-fuxi-pmgr-layout.py	ff969f1cce09b76605ce9f2b7864c71b798f5de3	tablet	board.toml

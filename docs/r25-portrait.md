@@ -42,7 +42,7 @@ observations. They cannot identify a particular shader invocation, the UV
 matrix or a stale image. Do not apply a global turn to the panel or all
 textures.
 
-Use `scripts/sheng_rotation_paths.py FILE START END` on the filtered
+Use `scripts/sheng/sheng_rotation_paths.py FILE START END` on the filtered
 backboardd JSONL. Endpoints are submission counts from one process.
 Unmatched partitions, incomplete streams, resets and legacy traces do
 not provide a usable correction rule.

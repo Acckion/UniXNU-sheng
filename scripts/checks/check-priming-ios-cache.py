@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ios_cache_evidence import ROOT, load, require, sha, validate
+from sheng.ios_cache_evidence import ROOT, load, require, sha, validate
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--stage-dir', type=Path, required=True)
@@ -102,7 +102,7 @@ finally:subprocess.run(['hdiutil','detach',physical],capture_output=True,check=T
 require(sha(snapshot)==capture['sha256'],'Snapshot unchanged by readonly extraction')
 (work/'worker-output.log').write_text(output)
 report=dict(evidence='actual original iOS runtime in offline QEMU, real Turnip/IR3 startup cache, software peer executes no shader',
-    checker_sha256=sha(Path(__file__)),evidence_module_sha256=sha(ROOT/'scripts/ios_cache_evidence.py'),**{key:checked[key] for key in ['stage_report_sha256','observation_sha256','candidate_sha256']},
+    checker_sha256=sha(Path(__file__)),evidence_module_sha256=sha(ROOT/'scripts/sheng/ios_cache_evidence.py'),**{key:checked[key] for key in ['stage_report_sha256','observation_sha256','candidate_sha256']},
     ios_driver_input_sha256=s['driver_input_sha256'],ios_driver_uuid=s['driver_identity']['macho_uuid'],ios_bridge_sha256=s['ios_bridge_sha256'],
     runtime_base_revision=s['runtime_base_revision'],runtime_patches_sha256=s['runtime_patches_sha256'],snapshot_sha256=capture['sha256'],
     cache_manifest=manifest,cache_manifest_sha256=summary[64:96].hex(),cache_record_sha256=summary[16:48].hex(),cache_record_bytes=words[1],

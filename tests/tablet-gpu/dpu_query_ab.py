@@ -10,7 +10,7 @@ import tempfile
 
 BOARD = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BOARD / 'scripts'))
-import sheng_tablet_drivers as tablet  # noqa: E402
+from sheng import sheng_tablet_drivers as tablet  # noqa: E402
 
 def checked(path, digest):
     data = path.read_bytes()

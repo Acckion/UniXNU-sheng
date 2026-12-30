@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import sheng_metal_stats as stats
+from sheng import sheng_metal_stats as stats
 
 REGION = "nmv2-sheng-region-v1 n=16 ext=10 disjoint=8 later=3 full=0"
 AIR = "nmv2-sheng-air-v1 q=16 hit=9 miss=7 store=6 evict=0 purge=0 entries=6 bytes=8192"
