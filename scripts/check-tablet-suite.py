@@ -47,6 +47,8 @@ def cases(a):
         ('tests/tablet-gpu/staged_submit.py', a.tree),
         ('tests/workspace/test_inputs.py',),
         ('tests/workspace/test_layout.py',),
+        ('tests/workspace/test_fuxi_alignment.py',),
+        ('scripts/fuxi/alignment.py', '--metal', a.metal),
         ('tests/workspace/test_display_codegen.py',),
         ('tests/tablet-gpu/test_profiles.py',),
         ('tests/tablet-gpu/expand_profiles.py', '--tree', a.tree, '--metal', a.metal),

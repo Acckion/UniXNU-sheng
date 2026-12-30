@@ -23,7 +23,9 @@ METAL = PREP["BASE"]
 RUNTIME = "19d7e705ad716b3659908a7bc2eb7536de0b65e0"
 ADRENO = "9bf9160945029173f2c64a688f8caed8d74927c5"
 CORE = "e839161d2405ef2fcb4bea26ba72e6203aabc1bf"
-FUXI = "6f0cb0da31890bd6b0b8b56804c2adaed4c3002c"
+# Both pinned references have the same GPU contract checked below.
+REFERENCE = runpy.run_path(str(DEVICE / "scripts/fuxi/alignment.py"))
+GPU_REFERENCES = {REFERENCE["SOURCE"], REFERENCE["GPU_BASELINE"]}
 FUXI_METAL = "13fdbead63070f54d7f0a95dfbbac80874fc1c81"
 
 
@@ -122,7 +124,7 @@ def tree(stage):
 
 
 def upstream(fuxi):
-    require(git(fuxi, "rev-parse", "HEAD") == FUXI, "unexpected fuxi revision")
+    require(git(fuxi, "rev-parse", "HEAD") in GPU_REFERENCES, "unexpected fuxi revision")
     require(git(fuxi, "rev-parse", "HEAD:drivers/NativeMetal") == FUXI_METAL, "unexpected fuxi gitlink")
     source = git(fuxi, "show", "HEAD:package/GpuDcvsPolicy.h")
     first = source.index("typedef struct {\n    uint64_t busy[SHENG_GPU_SPAN_MAX]")
