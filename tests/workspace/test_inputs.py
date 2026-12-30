@@ -28,6 +28,24 @@ class Preflight(unittest.TestCase):
         with self.assertRaises(ValueError):
             CHECK["check_patches"]([a, b], receipt)
 
+    def test_wrong_kernel_version(self):
+        profile = {"os": {"xnu_revision": "original"}}
+        self.assertEqual(CHECK["check_revision"](profile, {"commit": "original"}), "original")
+        with self.assertRaisesRegex(ValueError, "commit"):
+            CHECK["check_revision"](profile, {"commit": "another"})
+
+    def test_declared_board_and_tree_commands(self):
+        board, tree = self.root / "board", self.root / "tree"
+        for root in (board, tree):
+            (root / "scripts").mkdir(parents=True)
+        (board / "scripts/a.py").touch()
+        (tree / "scripts/b.py").touch()
+        config = {"profiles": [{"tool": "device:scripts/a.py"}, {"preflight": ["scripts/b.py --flag"]}]}
+        self.assertEqual(CHECK["check_tools"](config, board, tree), 2)
+        for name in ("device:scripts/b.py", "scripts/a.py", "scripts/../scripts/b.py"):
+            with self.assertRaisesRegex(ValueError, "board tool"):
+                CHECK["check_tools"]({"tool": name}, board, tree)
+
     def test_overlay_and_stale_script_detection(self):
         core, board, tree = (self.root / s for s in ("core", "board", "tree"))
         for path in core, board, tree:

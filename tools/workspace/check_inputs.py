@@ -5,6 +5,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import shlex
 import tomllib
 
 
@@ -55,12 +56,45 @@ def check_scripts(scripts, layers):
     return len(expected)
 
 
+def declarations(data):
+    if isinstance(data, dict):
+        for value in data.values():
+            yield from declarations(value)
+    elif isinstance(data, list):
+        for value in data:
+            yield from declarations(value)
+    elif isinstance(data, str) and data.startswith(("device:scripts/", "scripts/")):
+        yield shlex.split(data)[0]
+
+
+def check_tools(config, board, tree):
+    """Resolve device: inputs against the checkout and other tools against the overlay."""
+    tools = set(declarations(config))
+    if not tools:
+        raise ValueError("no script declarations in board.toml")
+    for name in sorted(tools):
+        root = board if name.startswith("device:") else tree
+        path = Path(name.removeprefix("device:"))
+        if ".." in path.parts or not (root / path).is_file():
+            raise ValueError(f"missing or invalid board tool: {name}")
+    return len(tools)
+
+
+def check_revision(profile, receipt):
+    revision = profile["os"]["xnu_revision"]
+    if not revision or revision != receipt["commit"]:
+        raise ValueError("the saved XNU commit does not match the OS profile")
+    return revision
+
+
 def inspect(status, receipt, core):
     if (not status["configured"] or status["configuration"] != "sheng_ipados27_defconfig"
             or Path(status["device"]).resolve() != BOARD
             or status["board"]["board"]["name"] != "sheng"
             or Path(status["profiles"]["os"]).name != "ipados-27.0.1-24A446"):
         raise ValueError("use status for this checkout and the sheng 24A446 profile")
+    profile = Path(status["profiles"]["os"]) / "profile.toml"
+    revision = check_revision(tomllib.loads(profile.read_text()), receipt)
     paths = [Path(p) for p in status["patch_order"]]
     order_hash = check_patches(paths, receipt["patches"])
     tree = Path(status["output"]) / "tree"
@@ -68,10 +102,11 @@ def inspect(status, receipt, core):
     if not all(path.is_dir() for path in (layers[0], layers[2], tree / "scripts")):
         raise ValueError("core, board and assembled scripts are required")
     count = check_scripts(tree / "scripts", layers)
+    tools = check_tools(tomllib.loads((BOARD / "board.toml").read_text()), BOARD, tree)
     return dict(configuration=status["configuration"], components=len(status["components"]),
-                scripts=count, kernel_patches=len(paths), board_patches=sum(
+                scripts=count, declared_tools=tools, kernel_patches=len(paths), board_patches=sum(
                     p.resolve().is_relative_to(BOARD) for p in paths),
-                series_sha256=order_hash, kernel_source=receipt["commit"])
+                series_sha256=order_hash, kernel_source=revision)
 
 
 def main():
