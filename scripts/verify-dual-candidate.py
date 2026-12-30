@@ -112,6 +112,16 @@ def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
                 performance='needs-device', portrait='needs-device', temperature='needs-device')
 
 
+def control_path(a):
+    """Keep a full rebuild's runtime and driver checks on its own tree."""
+    staged = a.tree.parent / 'kernel/kernel.macho'
+    if a.control_kernel is None:
+        return staged
+    require(a.reference_r25t and a.policy_trial and staged.samefile(a.policy_trial[0])
+            and a.policy_trial[1].is_relative_to(a.tree), 'control requires a matching R26 build tree')
+    return a.control_kernel
+
+
 def main():
     os.umask(0o077)
     a = parse_options(__doc__)
@@ -126,7 +136,7 @@ def main():
     require(hashfile(dt) == 'ffdbcd7481ed11069ee6cdb0f8322894c0ec7c49bdedae04b632752047015b90'
             and hashfile(vad) == 'fb4535df6bbb4ea362b2108d607ecd4c216f6bc7f59c012c9ebd47742361a375',
             'different J820AP tree or speaker tuning')
-    kernel = a.tree.parent / 'kernel/kernel.macho'
+    kernel = control_path(a)
     native_path = a.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
     if a.reference_r25t:
         require(a.policy_trial and not any(v for k, v in vars(a).items()
@@ -138,15 +148,16 @@ def main():
         require(bool(a.policy_trial) == bool(a.reference_r23p), 'missing or extraneous R23P control')
         require(not a.reference_r24 or a.policy_trial, 'extraneous R24 control')
     if a.query_trial or a.policy_trial:
-        control = hashfile(kernel)
+        baseline = kernel
+        baseline_hash = hashfile(baseline)
         kernel, native_path = a.query_trial or a.policy_trial
         trial = json.loads(kernel.with_suffix('.json').read_text())
-        require(control == 'a97dfa94e0658599ae512d6bce421b48e3d1572a32498803acc66a4563cd2024'
+        require(baseline_hash == 'a97dfa94e0658599ae512d6bce421b48e3d1572a32498803acc66a4563cd2024'
                 and trial['inputs']['native_sha256'] == hashfile(native_path)
                 and trial['candidate_sha256'] == proof['candidate_sha256']
                 and trial['adreno_abi_sha256'] == proof['adreno_abi_sha256']
                 == hashfile(a.tree / 'drivers/Adreno740/NativeAdrenoABI.h')
-                and proof['candidate_sha256'] != control, 'foreign trial or runtime baseline')
+                and proof['candidate_sha256'] != baseline_hash, 'foreign trial or runtime baseline')
         if a.policy_trial:
             require(ui.kernel_tag(native_path.read_bytes()) == ui.kernel_tag(kernel.read_bytes()),
                     'policy mode changed in prelink')
@@ -418,7 +429,8 @@ def main():
             '--kernel', native_path,
             '--payload-report', a.report], text=True))
     if a.query_trial or a.policy_trial:
-        require(hashfile(native_path) == trial['inputs']['native_sha256'] and hashfile(kernel) == proof['candidate_sha256'],
+        require(hashfile(baseline) == baseline_hash and hashfile(native_path) == trial['inputs']['native_sha256']
+                and hashfile(kernel) == proof['candidate_sha256'],
                 'trial input changed while checking')
     require(hashfile(a.image) == receipt['file_sha256'], 'image changed while checking')
     summary = dict(build='24A446', device='sheng', device_tested=False, release='host-candidate',

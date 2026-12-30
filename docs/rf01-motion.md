@@ -2,6 +2,12 @@
 
 The RF01N integration retains the balanced R26 scheduler and fixed memory window. Build the dual payload with `--ui-review balanced` and pass both the display JSON with `--mount-tree` and the stock 24A446 J820AP IM4P with `--stock-tree`. The pinned QSH submodule provides sensor clients for the tablet transport. Display and audio defaults preserve existing preferences.
 
+For a full kernel build, run the dual verifier with the new runtime's own
+staged tree, both matching policy trial files and the archived R25T reference.
+Pass the original R20 kernel with `--control-kernel`. Its pinned hash still applies.
+The verifier checks the two archived display files against their digests
+and the current display adapter against its own packaging rules.
+
 ## Panel and sensor axes
 
 Face the glass with the front camera above and USB on the right. The portrait top is the short edge opposite USB. The original [R25T observations](r25-portrait.md) recorded USB down as upside down. The integrated image now sets `/product/display0/display-rotation` to 270° and `/chosen/display-boot-rotation` to 90°. Together they preserve the landscape boot frame. AssistiveTouch uses this portrait reference even without motion events.

@@ -72,6 +72,8 @@ def parse_options(description):
                    type=lambda v: Path(v).resolve(strict=True),
                    help='compare R7 against the installed two-layer R6')
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--control-kernel', type=lambda v: Path(v).resolve(strict=True),
+                   help='pinned R20 kernel when --tree is the freshly built R26 trial')
     trials = p.add_mutually_exclusive_group()
     trials.add_argument('--policy-trial', nargs=2, metavar=('PRELINKED', 'NATIVE'),
                         type=lambda v: Path(v).resolve(strict=True),

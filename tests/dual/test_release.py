@@ -13,6 +13,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 import zlib
 
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
@@ -472,6 +473,49 @@ class ControlImage(unittest.TestCase):
         del new['1']
         with self.assertRaises(ValueError):
             check(old, new)
+
+    def test_integrated_r25t_display_migration(self):
+        from sheng.brightness import b1
+        from sheng_release import compare
+
+        base = 'addons/NativeAdrenoMetal.bundle/'
+        manifest = base + 'gpu-build.json'
+        def bundle(label):
+            return {base + 'NativeAdrenoMetal': (0o755, label.encode()),
+                    base + '_CodeSignature/CodeResources': (0o644, label.encode()),
+                    manifest: (0o644, json.dumps(dict(unsigned_executable_sha256=label * 64)).encode()),
+                    'wifi-bin/sheng-selfcheck': (0o755, label.encode())}
+
+        common = {str(i): (0o644, b'asset') for i in range(62)}
+        legacy = {name: (0o755, name.encode()) for name in compare.R25T_DISPLAY}
+        digests = {name: hashlib.sha256(value).hexdigest() for name, (_, value) in legacy.items()}
+        service, library = (b1.OVERLAY + '/' + name for name in (b1.SERVICE, b1.LIBRARY))
+        endpoint = b'host display\0' + b1.INSTALL_NAME.encode() + b'\0'
+        adapter = b'DisplayBrightnessFactorWithFade\0BKDisplayBrightnessController\0initBLControl:\0' + endpoint
+        old = common | bundle('a') | legacy
+        new = common | bundle('b') | {service: (0o755, endpoint), library: (0o755, adapter)}
+        def check(left, right):
+            return compare.compare_metal(left, right, integrated=True)
+
+        with patch.object(b1, 'ENDPOINT_SHA256', hashlib.sha256(endpoint).hexdigest()):
+            with self.assertRaises(ValueError):
+                check(old, new)  # Invented bytes cannot pass the real control hashes.
+            with patch.dict(compare.R25T_DISPLAY, digests):
+                result = check(old, new)
+                self.assertEqual(result['unchanged_files'], 62)
+                self.assertEqual(set(result['runtime_changed']), set(new) - set(common))
+                with self.assertRaises(ValueError):
+                    compare.compare_metal(old, new)
+                for name in legacy:
+                    with self.assertRaises(ValueError):
+                        check(old | {name: (0o755, b'wrong control')}, new)
+                for change in ({service: (0o755, b'other')}, {library: (0o755, b'other')},
+                               {library: (0o644, adapter)}, {'0': (0o644, b'unrelated')},
+                               {'1': (0o755, b'asset')}, {'extra': (0o644, b'asset')}):
+                    with self.assertRaises(ValueError):
+                        check(old, new | change)
+                with self.assertRaises(ValueError):
+                    check(old, common | bundle('b') | legacy)
 
     def test_r22_metal_only_contract(self):
         api = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))

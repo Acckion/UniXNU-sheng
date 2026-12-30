@@ -6,8 +6,10 @@ import hashlib
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import tomllib
 import struct
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +44,24 @@ def serialize(tree, path=root):
 
 
 class MotionClass(unittest.TestCase):
+    def test_control_is_separate_only_for_a_matching_r26_tree(self):
+        select = runpy.run_path(str(SCRIPTS / 'verify-dual-candidate.py'))['control_path']
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            tree, control = root / 'tree', root / 'baseline'
+            staged, native = root / 'kernel/kernel.macho', tree / 'native'
+            tree.mkdir()
+            staged.parent.mkdir()
+            for path in (staged, control, native):
+                path.touch()
+            args = dict(tree=tree, reference_r25t=True, policy_trial=[staged, native], control_kernel=control)
+            self.assertEqual(select(SimpleNamespace(**args)), control)
+            self.assertEqual(select(SimpleNamespace(**(args | dict(control_kernel=None)))), staged)
+            for change in (dict(reference_r25t=None), dict(policy_trial=None),
+                           dict(policy_trial=[control, native]), dict(policy_trial=[staged, control])):
+                with self.assertRaises(ValueError):
+                    select(SimpleNamespace(**(args | change)))
+
     def test_roundtrip(self):
         tree = fake()
         tree[product+('maps',)] = {'name': b'maps\0', 'empty': b''}

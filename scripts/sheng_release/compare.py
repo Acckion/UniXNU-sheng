@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 
 from sheng import sheng_refresh as refresh, sheng_ui_policy as ui
+from sheng.brightness import b1
 from sheng_addon import require
 from .common import hashfile, menu, pack, payload
 
@@ -223,17 +224,33 @@ def compare_graphics(before, after, previous, target):
                       payload.KERNEL + '.trustcache'}, 'unexpected graphics file changes')
 
 
+# Read-only identifiers of the two files in the archived R25T display overlay.
+R25T_DISPLAY = {
+    'sheng-b1/libexec/backboardd': 'e23b63bf05c68204ad0b14ab93a6be7b390411ae748e1f831abda9d2c3c21b1d',
+    'sheng-b1/lib/UniXNUAppSync.dylib': 'a81e8c34006f85225c220b82693555d56896bd5b70ddeda4969a835475a74b4a',
+}
+
+
 def compare_metal(left, right, *, integrated=False):
-    """Identify the changed binary and require the same shader pack, ABI and non-GPU bytes."""
+    """Require an exact archive delta, including the display migration on integrated builds."""
     base = 'addons/NativeAdrenoMetal.bundle/'
     manifest = base + 'gpu-build.json'
     program = base + 'NativeAdrenoMetal'
     changed = {program, manifest, base + '_CodeSignature/CodeResources'}
+    require(len(left) == len(right) == 68, 'Metal runtime inventory')
     if integrated:
+        require(left.keys() - right.keys() == R25T_DISPLAY.keys() and
+                right.keys() - left.keys() == b1.FILES, 'unexpected display migration')
+        for path, digest in R25T_DISPLAY.items():
+            mode, data = left[path]
+            require(mode == 0o755 and hashlib.sha256(data).hexdigest() == digest, 'wrong R25T display file')
+        b1.verify_overlay(right)
         changed.add('wifi-bin/sheng-selfcheck')
-    require(len(left) == 68 and left.keys() == right.keys(), 'Metal runtime inventory')
-    require(all(left[k][0] == right[k][0] for k in left), 'Metal file modes')
-    require({k for k in left if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
+    else:
+        require(left.keys() == right.keys(), 'Metal runtime inventory')
+    common = left.keys() & right.keys()
+    require(all(left[k][0] == right[k][0] for k in common), 'Metal file modes')
+    require({k for k in common if left[k] != right[k]} == changed, 'unexpected Metal runtime change')
     before, after = (json.loads(entries[manifest][1]) for entries in (left, right))
     key = 'unsigned_executable_sha256'
     require(before.keys() == after.keys() and {k for k in before if before[k] != after[k]} == {key},
@@ -242,7 +259,7 @@ def compare_metal(left, right, *, integrated=False):
         value = info[key]
         require(isinstance(value, str) and len(value) == 64 and
                 all(c in '0123456789abcdef' for c in value), 'invalid Metal digest')
-    return dict(runtime_changed=sorted(changed), unchanged_files=len(left)-len(changed),
+    return dict(runtime_changed=sorted(changed | (right.keys() - common)), unchanged_files=len(common)-len(changed),
                 plugin_sha256=hashlib.sha256(right[program][1]).hexdigest(), shader_pack_equal=True)
 
 
