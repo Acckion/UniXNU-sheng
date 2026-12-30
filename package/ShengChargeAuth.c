@@ -447,3 +447,6 @@ uint32_t sheng_charge_auth_wait_ms(const ShengChargeAuth *a, uint64_t now) {
     }
     return a->due_ms > now ? (uint32_t)(a->due_ms - now) : 1;
 }
+
+// sheng vs fuxi: Keep the tablet dual-gauge request sequence so both battery paths use their own
+// charger responses.

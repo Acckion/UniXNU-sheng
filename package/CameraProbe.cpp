@@ -43,3 +43,6 @@ extern "C" void sheng_camera_probe(void)
     (void)qcom_camera_probe();
 #endif
 }
+
+// sheng vs fuxi: Leave the phone camera pipeline out. Only use the tablet camera path where its
+// board provider is available.

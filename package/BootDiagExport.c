@@ -2227,3 +2227,6 @@ int boot_diag_stream(boot_diag_emit_t emit, void *arg) {
   IOFreeAligned(chunk, DiagChunk);
   return rc;
 }
+
+// sheng vs fuxi: Keep the tablet display, input and scheduling exports for the existing diagnostic
+// readers. Avoid phone-only clock dependencies.

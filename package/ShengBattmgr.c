@@ -778,3 +778,6 @@ int sheng_battmgr_should_request_user_active(int power_change, int wake_on_ac, i
     if (!wake_on_ac && panel_off) return 0;
     return 1;
 }
+
+// sheng vs fuxi: Read the tablet second gauge and board properties instead of polling the phone
+// wireless charging endpoints.

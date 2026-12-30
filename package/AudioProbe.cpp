@@ -2219,3 +2219,6 @@ extern "C" void sheng_audio_probe(void) {
 #endif
     thread_deallocate(thread);
 }
+
+// sheng vs fuxi: Use the tablet stream, speaker and DSP routing helpers. The phone amplifier
+// sequence targets a different circuit.

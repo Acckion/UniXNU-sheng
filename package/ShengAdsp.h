@@ -28,3 +28,5 @@ int sheng_adsp_send(ShengAdspChannel *channel, const void *data, uint32_t length
 }
 #endif
 #endif
+
+// sheng vs fuxi: Raise the message bound from 560 to 1200 bytes to match the tablet QRTR transport.

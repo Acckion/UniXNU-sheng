@@ -102,3 +102,6 @@ int main(void) {
   printf("PASS: arbiter v7 APID lookup (decoys, other EE, refused versions), cell read, masked write, denied and failed transactions, timeout\n");
   return 0;
 }
+
+// sheng vs fuxi: Exercise the sheng reset helper through the tablet include path. There is no phone
+// bootloader-cell clear operation to test.

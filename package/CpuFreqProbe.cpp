@@ -1968,3 +1968,6 @@ extern "C" void sheng_cpufreq_probe(void) {
 #endif
     }
 }
+
+// sheng vs fuxi: Use sheng interaction samples, thermal data and cluster votes. The phone
+// skin-temperature inputs do not exist here.

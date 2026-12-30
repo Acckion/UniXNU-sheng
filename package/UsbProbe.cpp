@@ -54,3 +54,6 @@ extern "C" void sheng_usb_probe(void) {
     thread_t thread = nullptr;
     if (kernel_thread_start(worker, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
 }
+
+// sheng vs fuxi: Keep the tablet service and controller startup path to match the sheng USB ABI and
+// reconnect handling.

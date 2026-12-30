@@ -376,3 +376,6 @@ static inline unsigned thermal_level_step_multi(
     return level;
 }
 #endif
+
+// sheng vs fuxi: Keep tablet trip points and charger inputs so level changes use the sheng sensor
+// set.

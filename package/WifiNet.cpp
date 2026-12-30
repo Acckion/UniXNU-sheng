@@ -1576,3 +1576,6 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
 #endif
 }
 #endif
+
+// sheng vs fuxi: Retain the tablet interface and OS guards. The ported connection state machine
+// stays isolated in fuxi-wifi for reuse.

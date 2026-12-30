@@ -613,3 +613,6 @@ int main(void)
     printf("PASS: thermal_policy_host (CPU E-first shedding, ACK P curves, gold shed + MT release, game knee, anti-LMh soft cap, mem_bcm cap, DDR hyst, GPU DCVS & thermal ceiling)\n");
     return 0;
 }
+
+// sheng vs fuxi: Test sheng per-domain caps and thermal boundaries rather than the phone boost
+// constants.

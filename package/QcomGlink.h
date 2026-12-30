@@ -98,3 +98,6 @@ uint32_t qcom_glink_tx_avail(const QcomGlinkFifo *f);
 }
 #endif
 #endif
+
+// sheng vs fuxi: Expose the tablet DSP channel structure and omit SDX70 intent buffers that have no
+// consumer on this board.

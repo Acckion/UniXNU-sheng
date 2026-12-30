@@ -579,3 +579,6 @@ int ar_amdb_version_result(const ArAnswer *a, uint32_t expected_mid, ArModuleVer
     if (result.response_status || result.parameter_error || result.error_code) return ArModuleQueryFailed;
     return result.is_present ? ArModulePresent : ArModuleAbsent;
 }
+
+// sheng vs fuxi: Keep the tablet AudioReach payload builders and response handling for the sheng
+// DSP graph and control messages.

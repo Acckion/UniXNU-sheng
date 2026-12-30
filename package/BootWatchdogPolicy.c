@@ -320,3 +320,6 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  printf("sheng bring-up watchdogd launch policy: %d (hardware watchdog not implemented)\n",error);
  return error;
 }
+
+// sheng vs fuxi: Retain tablet service, device-tree and startup policies. The phone memory and
+// background defaults target a different OS profile.

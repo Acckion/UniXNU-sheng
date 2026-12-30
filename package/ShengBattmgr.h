@@ -181,3 +181,6 @@ int sheng_battmgr_should_request_user_active(int power_change, int wake_on_ac, i
 }
 #endif
 #endif
+
+// sheng vs fuxi: Describe both tablet gauges and the matching board property IDs so the battery
+// reader interprets the DSP replies correctly.

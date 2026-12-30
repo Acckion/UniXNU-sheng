@@ -682,3 +682,6 @@ extern "C" void sheng_video_probe(void)
     if (!enabled) return;
     if (start() && qcom_iris_video_publish) qcom_iris_video_publish();
 }
+
+// sheng vs fuxi: Vote through sheng RPMh and board resources. The phone multimedia rail
+// implementation assumes a different power topology.

@@ -351,3 +351,6 @@ extern "C" void native_source_storage_start(void)
     ufsBench();
     startup_mark("storage-return");
 }
+
+// sheng vs fuxi: Keep the tablet root, scratch and log window handling. The dual layout must not
+// assume that Android userdata contains the root.

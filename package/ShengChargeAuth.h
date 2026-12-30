@@ -51,3 +51,6 @@ void sheng_charge_auth_timeout(ShengChargeAuth *, uint64_t now_ms);
 uint32_t sheng_charge_auth_wait_ms(const ShengChargeAuth *, uint64_t now_ms);
 
 #endif
+
+// sheng vs fuxi: Match the tablet charge-state machine. Omit phone-only verification phases with no
+// corresponding DSP transaction.

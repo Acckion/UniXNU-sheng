@@ -44,3 +44,6 @@ int sheng_wifi_firmware_read(const char *name, uint8_t **data, size_t *size) {
   if (error) { if (buffer) IOFreeData(buffer, length); return error; }
   *data = buffer; *size = length; return 0;
 }
+
+// sheng vs fuxi: Allow the tablet board.bin input so firmware selection can use the local WCN7850
+// calibration layout.

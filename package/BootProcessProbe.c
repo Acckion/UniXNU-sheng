@@ -147,3 +147,6 @@ void boot_process_snapshot(void) {
  boot_process_passes=published_passes;boot_process_seen=published_seen;
  __atomic_store_n(&publish_lock,0,__ATOMIC_RELEASE);
 }
+
+// sheng vs fuxi: Retain the tablet process sampler. The UI trace and worker run separately so
+// sampling stays off the startup path.

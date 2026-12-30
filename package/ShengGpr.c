@@ -133,3 +133,6 @@ int gpr_spf_timeout(GprSpfProbe *s)
     s->timeouts++;
     return retry_or_stop(s) == SpfDone ? SpfDone : SpfIgnored;
 }
+
+// sheng vs fuxi: Validate the tablet packet fields and retain request tracking so audio control
+// replies are matched to their command.

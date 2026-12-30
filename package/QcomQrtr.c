@@ -265,3 +265,6 @@ uint32_t qcom_servloc_answer(const QcomPdDomain *domains, unsigned count, const 
     put16(out + 5, (uint32_t)(p - out - QCOM_QMI_HEADER));
     return (uint32_t)(p - out);
 }
+
+// sheng vs fuxi: Allow 1200-byte packets and dispatch service events for tablet DSP clients,
+// including sensor discovery.

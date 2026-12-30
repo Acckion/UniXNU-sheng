@@ -33,3 +33,6 @@ void boot_process_start(void) {
     printf("log: process stack worker could not start\n");
   }
 }
+
+// sheng vs fuxi: Start the tablet process sampler on its own worker so diagnostics do not block the
+// boot thread.

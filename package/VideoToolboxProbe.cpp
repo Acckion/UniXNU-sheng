@@ -12,3 +12,6 @@ extern "C" void qcom_iris_video_publish(void)
 {
     native_vtpv_stats[0] = vt_paravirt_attach() ? -1 : 1;
 }
+
+// sheng vs fuxi: Keep the tablet paravirtual attachment path. The phone user-client registration
+// has no matching provider here.

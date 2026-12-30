@@ -455,3 +455,6 @@ static inline ShengGpuDcvsDecision sheng_gpu_dcvs_decide(
 }
 
 #endif /* SHENG_GPU_DCVS_POLICY_H */
+
+// sheng vs fuxi: Use tablet activity and idle limits to coordinate GPU frequency with the sheng
+// display and thermal policy.

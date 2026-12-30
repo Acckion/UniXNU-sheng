@@ -711,3 +711,6 @@ extern "C" void sheng_bluetooth_probe(void) {
     else native_bluetooth_stats[0]=3;
     if(bt.log>=2 && kernel_thread_start(processWatch,nullptr,&thread)==KERN_SUCCESS)thread_deallocate(thread);
 }
+
+// sheng vs fuxi: Add tablet discovery and power callbacks so the shared controller follows sheng
+// sleep and wake notifications.

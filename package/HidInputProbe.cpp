@@ -385,3 +385,6 @@ void native_hid_input_probe(void) {
 }
 }
 
+
+// sheng vs fuxi: Use tablet key and wake routing. The phone touch and button providers cannot
+// handle the sheng keyboard and lid.

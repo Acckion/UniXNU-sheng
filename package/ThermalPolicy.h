@@ -896,3 +896,6 @@ static inline struct sheng_gpu_dcvs_decision sheng_gpu_dcvs_decide(
 }
 
 #endif
+
+// sheng vs fuxi: Use tablet cluster limits and temperature curves. The phone turbo thresholds were
+// measured with a different cooling design.
