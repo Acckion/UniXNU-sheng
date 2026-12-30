@@ -4,6 +4,7 @@ Prints one line "OBJ <path>" per object. The module fetches its pinned public so
 import hashlib, json, shlex, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+# sheng vs fuxi: Use the staged script directory, not the caller's current directory, to resolve the tablet toolchain.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kernel_target import TRIPLE
 
@@ -17,6 +18,7 @@ subprocess.run(['bash', str(module / 'tools/fetch-sources.sh')], check=True, std
 subprocess.run(['bash', str(module / 'tools/prepare.sh')], check=True, stdout=subprocess.DEVNULL)
 clang = subprocess.run(['xcrun', '-f', 'clang'], check=True, capture_output=True, text=True).stdout.strip()
 resource = subprocess.run([clang, '-print-resource-dir'], check=True, capture_output=True, text=True).stdout.strip() + '/include'
+# sheng vs fuxi: Keep -Os and the existing shared debug build flag. The tablet trace and AWDL checks use this exact radio build.
 flags = ['-target', TRIPLE, '-mkernel', '-Os', '-g0', '-ffreestanding', '-fno-builtin', '-fno-common', '-fno-strict-aliasing', '-fwrapv',
          '-fno-stack-protector', '-Wno-incompatible-pointer-types', '-Wno-error', '-fno-delete-null-pointer-checks', '-mgeneral-regs-only', '-momit-leaf-frame-pointer', '-std=gnu11', '-w',
          f'-fmacro-prefix-map={module}=Ath12kWifi',
@@ -49,6 +51,7 @@ for line in (module / 'tools/sources.txt').read_text().splitlines():
         src = module / 'out' / name
     else:
         src = module / name
+    # sheng vs fuxi: The tablet builds a private protocol copy so its discovery channel policy never modifies the shared driver.
     if name == 'src/nw_awdl_proto.c' and '--tablet-awdl' in sys.argv[3:]:
         # The 24A446 board adapter validates the pinned source and patch.
         src = out / 'sheng' / 'nw_awdl_proto.c'
@@ -87,6 +90,7 @@ with ThreadPoolExecutor(8) as pool:
     raw_objects = list(pool.map(build, jobs))
 
 # The module's global names (sock_release, kernel_sendmsg, ...) are common in a kernel: give every one the prefix nwk_ except the entry points the board uses.
+# sheng vs fuxi: Only export the tablet call surface. The phone-only off-channel and data path controls have no sheng caller.
 keep = {'_nw_wifi_start', '_nw_wifi_step', '_nw_wifi_stop', '_nw_wifi_stats', '_nw_wifi_set_events', '_nw_wifi_scan',
         '_nw_wifi_scan_frequencies', '_nw_wifi_bss_count',
         '_nw_wifi_bss_get', '_nw_wifi_connect', '_nw_wifi_disconnect', '_nw_wifi_teardown_pending', '_nw_wifi_tx', '_nw_wifi_status_get', '_nw_wifi_where',

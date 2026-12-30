@@ -5,6 +5,7 @@ enters a repository); this script only checks it against its SHA-256 and copies 
 import argparse
 from pathlib import Path
 
+# sheng vs fuxi: The tablet extractor already supplies its Iris firmware. Reuse the board manifest and VideoProbe digest to avoid bundling a phone blob.
 from sheng.stage_firmware import ROOT, stage
 
 p = argparse.ArgumentParser(description=__doc__)

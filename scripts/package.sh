@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# sheng vs fuxi: Keep the tablet packaging entry point at this shared name. Use pack-sheng-dual.py for the 24A446 dual menu.
 # UniXNU-sheng packaging entrypoint.
 # Builds and packages boot.img, payload.img, kernel.macho and package.manifest.json
 # via UniXNU's "unixnu release" pipeline.
@@ -125,6 +126,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# sheng vs fuxi: Retain the supported iPadOS and macOS profile selection. The phone-only V57AP default is incompatible.
 case "${OS_RAW:-macos}" in
   macos|macos-27|macos-27.3-26C5035r)
     OS_ARG="macos-27"
@@ -248,6 +250,7 @@ if [ "$SKIP_EXTRACT" = 1 ]; then
   export UNIXNU_ALLOW_MISSING_FIRMWARE=1
 fi
 
+# sheng vs fuxi: The tablet needs its own device root, RAM variants and release inputs. Do not import the phone seed or partition plan.
 RELEASE_ARGS=(release -D "$DEVICE" --os "$OS_ARG" --gpu-backend "$GPU_BACKEND")
 [ -n "$UEFI_ARG" ] && RELEASE_ARGS+=(--uefi "$UEFI_ARG")
 [ "$INIT_DATA" = 1 ] && RELEASE_ARGS+=(--init-data)
@@ -329,6 +332,7 @@ if [ -z "$CONFIG_DIR_NAME" ]; then
     17) CONFIG_DIR_NAME="sheng" ;;
   esac
 fi
+# sheng vs fuxi: Locate the sheng build products using their tablet profile directory and firmware RAM variant.
 WORK_DIR="$ROOT/out/sheng/$OS_PROFILE/$CONFIG_DIR_NAME"
 if [ -f "$WORK_DIR/boot/boot.img" ]; then
   cp -f "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot-${PRIMARY_RAM_GB}gb.img"

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+# sheng vs fuxi: Stage a tablet Data add-on for both supported hosts. The phone-only V57AP layout and firmware source do not apply.
 root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('output',type=Path)
@@ -22,6 +23,7 @@ out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
 component=(args.component or Path(os.environ.get('QCA_BLUETOOTH_DIR',root/'drivers/QcaBluetooth'))).resolve()
 if not (component/'include/qbt.h').is_file():
     parser.error('QcaBluetooth module directory missing: '+str(component))
+# sheng vs fuxi: Delegate BlueTool and service staging to the pinned transport, using the tablet firmware source and page size.
 userland=out/'userland'
 subprocess.run([sys.executable,component/'tools/build-userland.py',userland,
                 '--bluetoothd',args.os_root/'usr/sbin/bluetoothd','--os',args.target,
@@ -36,6 +38,7 @@ names=('sbin','lib') if args.target=='macos27' else ('bluetooth-bin','bluetooth-
 report['directories']={names[0]:'userland/bin',names[1]:'userland/lib',
                        firmware['firmware_prefix']:firmware['firmware_prefix']}
 report['firmware']=firmware
+# sheng vs fuxi: Keep the tablet mount marker so startup checks can distinguish the new upper layer from an old Data copy.
 # A unique upper entry lets the kernel verify the executable union mount.
 marker=dict(native_input_sha256=report['native_input_sha256'],
             files={name:item['sha256'] for name,item in report['files'].items()})
