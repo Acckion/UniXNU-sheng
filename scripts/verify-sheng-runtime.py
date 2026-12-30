@@ -34,6 +34,7 @@ OTHER = {PLUGIN + "/" + name for name in
 MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 AUTH_LIB = "lib/libunixnu_apple_auth_store.dylib"
 AUTH_BIN = "bin/unixnu-anisetted"
+AUTH_NACD = "bin/unixnu-nacd"
 AUTH_SAPD = "bin/unixnu-sapd"
 AUTH_ENGINES = {"bin/unixnu-fp-engines/libCoreFP.so", "bin/unixnu-fp-engines/libstoreapi.so",
                 "bin/unixnu-fp-engines/AOSKit_x86_64.zlib"}
@@ -159,6 +160,9 @@ def verify(directory, tree, ipsw, seed):
         other |= {"daemons/org.unixnu.anisetted.plist"}
         binaries = auth_report.get("binaries", [])
         check("unixnu-anisetted" in binaries, "missing anisetted binary")
+        if "unixnu-nacd" in binaries:
+            apps.add(AUTH_NACD)
+            other |= {"daemons/org.unixnu.nacd.plist"}
         if "unixnu-sapd" in binaries:
             apps.add(AUTH_SAPD)
             other |= AUTH_ENGINES | {"daemons/org.unixnu.sapd.plist"}

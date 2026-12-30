@@ -15,6 +15,7 @@ CHECK = "sheng-selfcheck"
 LABEL = "org.unixnu." + CHECK
 JOB = LABEL + ".plist"
 ANISETTED_LABEL = "org.unixnu.anisetted"
+NACD_LABEL = "org.unixnu.nacd"
 SAPD_LABEL = "org.unixnu.sapd"
 
 
@@ -112,6 +113,9 @@ def receipt(report, output):
         check("/System/Library/LaunchDaemons/" + ANISETTED_LABEL + ".plist" in jobs,
               "missing anisetted job")
         binaries = report.get("apple_auth_store", {}).get("binaries", [])
+        if "unixnu-nacd" in binaries:
+            check("/System/Library/LaunchDaemons/" + NACD_LABEL + ".plist" in jobs,
+                  "missing nacd job")
         if "unixnu-sapd" in binaries:
             check("/System/Library/LaunchDaemons/" + SAPD_LABEL + ".plist" in jobs,
                   "missing sapd job")

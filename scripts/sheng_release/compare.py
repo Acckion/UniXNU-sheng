@@ -235,10 +235,11 @@ def compare_metal(left, right, *, integrated=False):
     new_overlay = {
         'sheng-backlight/lib/ShengBacklight.dylib', 'sheng-backlight/libexec/backboardd',
         'lib/libunixnu_apple_auth_store.dylib',
-        'bin/unixnu-anisetted', 'bin/unixnu-sapd',
+        'bin/unixnu-anisetted', 'bin/unixnu-nacd', 'bin/unixnu-sapd',
         'bin/unixnu-fp-engines/libCoreFP.so', 'bin/unixnu-fp-engines/libstoreapi.so',
         'bin/unixnu-fp-engines/AOSKit_x86_64.zlib',
-        'daemons/org.unixnu.anisetted.plist', 'daemons/org.unixnu.sapd.plist',
+        'daemons/org.unixnu.anisetted.plist', 'daemons/org.unixnu.nacd.plist',
+        'daemons/org.unixnu.sapd.plist',
     }
     if any(name.startswith('appsync/') for name in right):
         # The 24A446 runtime now carries the B1 backlight paths, AppleAuthStore and AppSync.
@@ -257,6 +258,7 @@ def compare_metal(left, right, *, integrated=False):
         added_jobs = set(new_jobs) - set(old_jobs)
         require(set(old_jobs) <= set(new_jobs) and
                 added_jobs == {'/System/Library/LaunchDaemons/org.unixnu.anisetted.plist',
+                               '/System/Library/LaunchDaemons/org.unixnu.nacd.plist',
                                '/System/Library/LaunchDaemons/org.unixnu.sapd.plist'} and
                 all(new_jobs[k] == old_jobs[k] for k in old_jobs) and
                 {k: v for k, v in old_cache.items() if k != 'LaunchDaemons'} ==

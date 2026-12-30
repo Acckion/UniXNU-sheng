@@ -70,6 +70,7 @@ APPS = {
 OS_CACHE = 'System/Library/xpc/launchd.plist'
 OWNER = {'org.unixnu.wifi.supplicant', tablet.LABEL, tablet.ANISETTED_LABEL}
 SAPD_LABEL = tablet.SAPD_LABEL
+NACD_LABEL = tablet.NACD_LABEL
 DAEMONS = '/System/Library/LaunchDaemons/'
 STOCK_PROBE = DAEMONS + 'com.apple.backboardd.plist'
 OWNER_PROBE = DAEMONS + tablet.JOB
@@ -99,7 +100,7 @@ def path(job):
 def index(cache):
     # Several unrelated stock jobs have alternative files with the same label.
     # Compare every one by its original path, enforcing uniqueness on selected jobs.
-    selected = OWNER | {SAPD_LABEL} | {
+    selected = OWNER | {SAPD_LABEL, NACD_LABEL} | {
         'com.apple.' + name for members in GROUPS.values() for name in members.split()}
     jobs = {}
     for key, job in cache['LaunchDaemons'].items():
@@ -301,7 +302,10 @@ def check_addon(root, system, addon):
     sapd = 'bin/unixnu-sapd' in entries or 'daemons/' + SAPD_LABEL + '.plist' in entries
     require(('bin/unixnu-sapd' in entries) == ('daemons/' + SAPD_LABEL + '.plist' in entries),
             'partial sapd runtime')
-    owners = OWNER | ({SAPD_LABEL} if sapd else set())
+    nacd = 'bin/unixnu-nacd' in entries or 'daemons/' + NACD_LABEL + '.plist' in entries
+    require(('bin/unixnu-nacd' in entries) == ('daemons/' + NACD_LABEL + '.plist' in entries),
+            'partial nacd runtime')
+    owners = OWNER | ({SAPD_LABEL} if sapd else set()) | ({NACD_LABEL} if nacd else set())
     allowed = ('addons/', 'wifi-bin/', 'bluetooth-bin/', 'bluetooth-lib/', 'etc/wifi/', 'xpc/',
                'daemons/', 'sheng-backlight/', 'firmware/', 'wallpaper/', 'wallpaper-834/',
                'wallpaper-floating/', 'wallpaper-floating-834/', 'lib/', 'bin/', 'appsync/')
@@ -317,6 +321,7 @@ def check_addon(root, system, addon):
         'org.unixnu.wifi.supplicant': 'wifi-bin/unixnu-wpa_supplicant',
         tablet.LABEL: 'wifi-bin/sheng-selfcheck',
         tablet.ANISETTED_LABEL: 'bin/unixnu-anisetted',
+        NACD_LABEL: 'bin/unixnu-nacd',
         SAPD_LABEL: 'bin/unixnu-sapd',
     }
     for label in owners:
@@ -331,11 +336,14 @@ def check_addon(root, system, addon):
             jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
             'unexpected startup privileges')
     auth_plists = {
-        tablet.ANISETTED_LABEL: tablet.HERE.parent / 'drivers/AppleAuthStore/anisetted/org.unixnu.anisetted.plist',
+        tablet.ANISETTED_LABEL: tablet.HERE.parent / 'patches/apple-auth-store/plists/org.unixnu.anisetted.plist',
+        NACD_LABEL: tablet.HERE.parent / 'patches/apple-auth-store/plists/org.unixnu.nacd.plist',
         SAPD_LABEL: tablet.HERE.parent / 'drivers/AppleAuthStore/sapd/org.unixnu.sapd.plist',
     }
     for label, plist_path in auth_plists.items():
         if label == SAPD_LABEL and not sapd:
+            continue
+        if label == NACD_LABEL and not nacd:
             continue
         require(entries['daemons/' + label + '.plist'][1] == plist_path.read_bytes(),
                 'unexpected account service plist')
@@ -344,6 +352,8 @@ def check_addon(root, system, addon):
     require(b'AAAbsintheSapd' in entries['lib/libunixnu_apple_auth_store.dylib'][1],
             'AppleAuthStore lacks the sheng sapd Absinthe route')
     auth_exact = {'lib/libunixnu_apple_auth_store.dylib', 'bin/unixnu-anisetted'}
+    if nacd:
+        auth_exact |= {'bin/unixnu-nacd'}
     if sapd:
         auth_exact |= {'bin/unixnu-sapd', 'bin/unixnu-fp-engines/libCoreFP.so',
                        'bin/unixnu-fp-engines/libstoreapi.so', 'bin/unixnu-fp-engines/AOSKit_x86_64.zlib'}

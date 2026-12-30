@@ -400,46 +400,57 @@ def build_apple_auth_store(device, work, pagesize, deps_cache):
     daemons_dir = stage / "daemons"
     bin_dir.mkdir(parents=True, exist_ok=True)
     daemons_dir.mkdir(parents=True, exist_ok=True)
+    deps_cache.mkdir(parents=True, exist_ok=True)
 
-    shutil.copytree(auth_dir / "compat", source / "compat")
-    shutil.copytree(auth_dir / "anisetted", source / "anisetted")
-    (source / "scripts").mkdir(parents=True)
-    shutil.copy2(auth_dir / "scripts/build-compat.py", source / "scripts/build-compat.py")
-    compat_patch = (device / "patches/apple-auth-store/sheng-absinthe.patch").resolve(strict=True)
-    check(compat_patch.is_file(), "missing sheng AppleAuthStore compatibility patch")
-    run("git", "-C", source.resolve(), "apply", compat_patch)
+    shutil.copytree(auth_dir, source, symlinks=True,
+                    ignore=shutil.ignore_patterns(".git"))
+    for patch_name in ("sheng-native-ios.patch", "sheng-absinthe.patch"):
+        patch = (device / "patches/apple-auth-store" / patch_name).resolve(strict=True)
+        check(patch.is_file(), "missing sheng AppleAuthStore patch " + patch_name)
+        run("git", "-C", source.resolve(), "apply", "--whitespace=nowarn", patch)
     run(sys.executable, source / "scripts/build-compat.py",
         "--output", compat_out,
         "--target", "arm64e-apple-ios27.0",
         "--pagesize", str(pagesize))
 
     anisetted_bin = bin_dir / "unixnu-anisetted"
-    run(sys.executable, auth_dir / "scripts/build-anisetted.py",
+    run(sys.executable, source / "scripts/build-anisetted.py",
         "--cache-dir", deps_cache,
         "--output", anisetted_bin,
         "--target", "arm64e-apple-ios27.0",
         "--pagesize", str(pagesize),
         "--sign")
-    shutil.copy2(auth_dir / "anisetted/org.unixnu.anisetted.plist",
+    shutil.copy2(source / "anisetted/org.unixnu.anisetted.plist",
                  daemons_dir / "org.unixnu.anisetted.plist")
 
     built_bins = ["unixnu-anisetted"]
+    if os.environ.get("UNIXNU_ENABLE_NACD", "1") == "1":
+        nacd_bin = bin_dir / "unixnu-nacd"
+        run(sys.executable, source / "nacd/scripts/build-nacd.py",
+            "--cache-dir", deps_cache / "nacd",
+            "--unicorn-cache-dir", deps_cache / "unicorn-ios",
+            "--output", nacd_bin,
+            "--pagesize", str(pagesize),
+            "--sign")
+        shutil.copy2(source / "nacd/org.unixnu.nacd.plist",
+                     daemons_dir / "org.unixnu.nacd.plist")
+        built_bins.append("unixnu-nacd")
     if os.environ.get("UNIXNU_ENABLE_SAPD", "1") == "1":
         sapd_bin = bin_dir / "unixnu-sapd"
         fp_engines_dir = bin_dir / "unixnu-fp-engines"
         fp_engines_dir.mkdir(parents=True, exist_ok=True)
-        run(sys.executable, auth_dir / "sapd/scripts/build-sapd.py",
+        run(sys.executable, source / "sapd/scripts/build-sapd.py",
             "--cache-dir", deps_cache / "unicorn-ios",
             "--output", sapd_bin,
             "--pagesize", str(pagesize),
             "--sign")
-        run(sys.executable, auth_dir / "sapd/scripts/fetch-fp-engines.py",
+        run(sys.executable, source / "sapd/scripts/fetch-fp-engines.py",
             "--cache-dir", deps_cache / "fp-engines",
             "--output", fp_engines_dir)
-        run(sys.executable, auth_dir / "sapd/scripts/fetch-aoskit.py",
+        run(sys.executable, source / "sapd/scripts/fetch-aoskit.py",
             "--cache-dir", deps_cache / "aoskit",
             "--output", fp_engines_dir)
-        shutil.copy2(auth_dir / "sapd/org.unixnu.sapd.plist",
+        shutil.copy2(source / "sapd/org.unixnu.sapd.plist",
                      daemons_dir / "org.unixnu.sapd.plist")
         built_bins.append("unixnu-sapd")
 

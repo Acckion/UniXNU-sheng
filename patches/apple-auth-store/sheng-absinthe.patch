@@ -1,22 +1,38 @@
-# sheng vs fuxi: route AppleAccount Absinthe signing through the local sapd daemon on non-SEP tablet hardware.
 diff --git a/compat/AppleAuthStoreCompat.mm b/compat/AppleAuthStoreCompat.mm
+index cbfe472..40c9d52 100644
 --- a/compat/AppleAuthStoreCompat.mm
 +++ b/compat/AppleAuthStoreCompat.mm
-@@ -10218,6 +10218,13 @@ hook_aa_absinthe_signer_sig(id self, SEL _cmd, NSData *data, void (^completion)(
- 					rw_log("unixnu_auth[%s]: AAAbsintheSigner bridge unavailable/timeout -> orig fallback (in_len=%zu)\n",
+@@ -10520,6 +10520,7 @@ hook_rui_load_req_main(id self, SEL _cmd, NSMutableURLRequest *req)
+ }
+ 
+ static void (*orig_aa_absinthe_signer_sig)(id, SEL, NSData *, void (^)(NSData *, NSError *));
++static uint32_t g_aa_sapd_diag_cnt = 0u;
+ static void
+ hook_aa_absinthe_signer_sig(id self, SEL _cmd, NSData *data, void (^completion)(NSData *, NSError *))
+ {
+@@ -10554,9 +10555,20 @@ hook_aa_absinthe_signer_sig(id self, SEL _cmd, NSData *data, void (^completion)(
+ 				rw_aa_login_diag_append("AAAbsintheBridge", "absinthe_sign",
+ 				    0L, (long)in_len, 0);
+ 				if (diag && __atomic_fetch_add(&g_nac_diag_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
+-					rw_log("unixnu_auth[%s]: AAAbsintheSigner bridge unavailable/timeout -> orig fallback (in_len=%zu)\n",
++					rw_log("unixnu_auth[%s]: AAAbsintheSigner bridge unavailable/timeout -> sapd fallback (in_len=%zu)\n",
  					    g_proc, in_len);
  				}
 +				NSData *sapdSig = unixnu_sapd_absinthe_sign(bodyCopy);
 +				if (sapdSig != nil && sapdSig.length > 0u) {
 +					rw_aa_login_diag_append("AAAbsintheSapd", "absinthe_sign",
 +					    1L, (long)in_len, (int)sapdSig.length);
++					if (__atomic_fetch_add(&g_aa_sapd_diag_cnt, 1u, __ATOMIC_RELAXED) < 16u) {
++						rw_log("unixnu_auth[%s]: AAAbsintheSapd ok=1 in=%zu out=%d\n",
++						    g_proc, in_len, (int)sapdSig.length);
++					}
 +					cb(sapdSig, nil);
 +					return;
 +				}
  				if (orig_fn != NULL) {
  					orig_fn(self, _cmd, bodyCopy, cb);
  				} else {
-@@ -10228,13 +10235,18 @@ hook_aa_absinthe_signer_sig(id self, SEL _cmd, NSData *data, void (^completion)(
+@@ -10567,13 +10579,22 @@ hook_aa_absinthe_signer_sig(id self, SEL _cmd, NSData *data, void (^completion)(
  		return;
  	}
  
@@ -32,12 +48,16 @@ diff --git a/compat/AppleAuthStoreCompat.mm b/compat/AppleAuthStoreCompat.mm
  				NSData *sapdSig = unixnu_sapd_absinthe_sign(bodyCopy);
 +				rw_aa_login_diag_append("AAAbsintheSapd", "absinthe_sign",
 +				    (sapdSig != nil && sapdSig.length > 0u) ? 1L : 0L,
-+				    (long)in_len,
-+				    sapdSig != nil ? (int)sapdSig.length : 0);
++				    (long)in_len, sapdSig != nil ? (int)sapdSig.length : 0);
++				if (__atomic_fetch_add(&g_aa_sapd_diag_cnt, 1u, __ATOMIC_RELAXED) < 16u) {
++					rw_log("unixnu_auth[%s]: AAAbsintheSapd ok=%d in=%zu out=%d\n",
++					    g_proc, (sapdSig != nil && sapdSig.length > 0u) ? 1 : 0,
++					    in_len, sapdSig != nil ? (int)sapdSig.length : 0);
++				}
  				cb(sapdSig, nil);
  			}
  		});
-@@ -10282,7 +10294,7 @@ hook_aa_absinthe_hdrs(id self, SEL _cmd, id data, id flowID, void (^completion)(
+@@ -10840,7 +10861,7 @@ hook_aa_absinthe_hdrs(id self, SEL _cmd, id data, id flowID, void (^completion)(
  	if (rw_proc_wants_nac_signer_hooks(g_proc)) {
  		rw_nac_signer_conf_t nac_conf;
  		rw_read_cached_nac_conf(&nac_conf);
@@ -46,3 +66,45 @@ diff --git a/compat/AppleAuthStoreCompat.mm b/compat/AppleAuthStoreCompat.mm
  	}
  	if (rw_aa_should_skip_absinthe_ex(rw_anisette_configured_url() != nil, completion != nil, nac_bridge_active)) {
  		if (__atomic_fetch_add(&g_aa_absinthe_log_cnt, 1, __ATOMIC_RELAXED) < 4) {
+@@ -10923,6 +10944,7 @@ hook_aa_login_acct_parse(id self, SEL _cmd, NSInteger httpStatus, id responseBod
+  * ONLY these two token-exchange requests keeps all other setup.icloud.com,
+  * AppStore, appstored, and cloudd traffic 100% native iOS.
+  */
++static uint32_t g_aa_align_diag_cnt = 0u;
+ static id
+ rw_align_aa_token_exchange_req(id reqObj, const char *hookTag)
+ {
+@@ -10953,6 +10975,17 @@ rw_align_aa_token_exchange_req(id reqObj, const char *hookTag)
+ 	}
+ 	[mreq setValue:(NSString *)ciObj forHTTPHeaderField:@"X-MMe-Client-Info"];
+ 	[mreq setValue:(NSString *)didObj forHTTPHeaderField:@"X-Mme-Device-Id"];
++	if (__atomic_fetch_add(&g_aa_align_diag_cnt, 1u, __ATOMIC_RELAXED) < 16u) {
++		char ciBuf[96] = "none";
++		const char *cis = [(NSString *)ciObj UTF8String];
++		if (cis != NULL) {
++			rw_aa_sanitize_diag_text(cis, strlen(cis), ciBuf, sizeof(ciBuf));
++		}
++		rw_log("unixnu_auth[%s]: AAAlignReq tag=%s ep=%s cli=[%s] dev_len=%lu\n",
++		    g_proc, hookTag != NULL ? hookTag : "aa",
++		    rw_aa_login_safe_endpoint(reqUrlStr.UTF8String),
++		    ciBuf[0] != 0 ? ciBuf : "empty", (unsigned long)[(NSString *)didObj length]);
++	}
+ 	[mreq setValue:(NSString *)didObj forHTTPHeaderField:@"Device-UDID"];
+ 	[mreq setValue:(NSString *)didObj forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
+ 	if ([mreq valueForHTTPHeaderField:@"X-Client-UDID"] != nil) {
+@@ -11167,6 +11200,7 @@ hook_aa_ctx_appleid_hdrs(id self, SEL _cmd, id session, id task, id response,
+ 					    reqHasAuth, reqHasMd, hasImd, hasRinfo,
+ 					    hasNas, hasNasE, hadDevId, srlLen, reqBodyLen);
+ 					rw_aa_raw_diag_append("AATokenExchWire", wbuf);
++					rw_log("unixnu_auth[%s]: AATokenExchWire %s\n", g_proc, wbuf);
+ 				}
+ 				cb(shouldRetry, [m copy]);
+ 				return;
+@@ -11419,6 +11453,7 @@ hook_aa_resp_init_media(__attribute__((ns_consumed)) id self, SEL _cmd,
+ 			    rw_aa_login_safe_endpoint(u.UTF8String),
+ 			    httpSt, dlen, ctBuf, keysBuf, mmSt2, mmLen, mmH6, ckLen, ckH6, msgBuf);
+ 			rw_aa_raw_diag_append("AATokenExchResp", rbuf);
++			rw_log("unixnu_auth[%s]: AATokenExchResp %s\n", g_proc, rbuf);
+ 		} else if (u != nil && ((long)hr.statusCode == 401L || (long)hr.statusCode == 403L) &&
+ 		    (strstr(u.UTF8String, "icloud.com") != NULL) &&
+ 		    __atomic_fetch_add(&g_aa_http401_cnt, 1u, __ATOMIC_RELAXED) < 128u) {
