@@ -1,30 +1,122 @@
-[submodule "drivers/ShengNovatekTouch"]
-	path = drivers/ShengNovatekTouch
-	url = https://github.com/UniXNU/ShengNovatekTouch.git
-[submodule "drivers/ShengPreflight"]
-	path = drivers/ShengPreflight
-	url = https://github.com/UniXNU/ShengPreflight.git
-[submodule "drivers/Ath12kWifi"]
-	path = drivers/Ath12kWifi
-	url = https://github.com/UniXNU/Ath12kWifi.git
+# sheng: keep the 21 driver paths in the order of Kerfand/UniXNU-fuxi@58bfdad.
+# Selection belongs to board.toml. A gitlink alone does not activate a driver.
+
+# sheng: Use the shared controller. Route iPadOS reads to the dedicated darwin volume on sheng.
 [submodule "drivers/ShengUfs"]
 	path = drivers/ShengUfs
 	url = https://github.com/UniXNU/ShengUfs.git
-[submodule "drivers/ShengHidInput"]
-	path = drivers/ShengHidInput
-	url = https://github.com/UniXNU/ShengHidInput.git
+
+# sheng: Use the shared radio driver and apply the tablet AWDL adaptation only in a private build copy.
+[submodule "drivers/Ath12kWifi"]
+	path = drivers/Ath12kWifi
+	url = https://github.com/UniXNU/Ath12kWifi.git
+
+# sheng: Use the shared controller transport. The tablet builder supplies its discovery policy and firmware.
 [submodule "drivers/QcaBluetooth"]
 	path = drivers/QcaBluetooth
 	url = https://github.com/UniXNU/QcaBluetooth.git
+
+# sheng: Use the shared USB controller. The tablet setup and readiness adapter remain separate.
 [submodule "drivers/QcomDwc3"]
 	path = drivers/QcomDwc3
 	url = https://github.com/UniXNU/QcomDwc3.git
+
+# sheng: Use the shared video driver with the tablet firmware and decoding setup.
 [submodule "drivers/QcomIris"]
 	path = drivers/QcomIris
 	url = https://github.com/UniXNU/QcomIris.git
-[submodule "drivers/QcomCamera"]
-	path = drivers/QcomCamera
-	url = https://github.com/UniXNU/QcomCamera.git
+
+# sheng: Use the same HID component with the sheng digitizer and key mapping.
+[submodule "drivers/ShengHidInput"]
+	path = drivers/ShengHidInput
+	url = https://github.com/UniXNU/ShengHidInput.git
+
+# sheng: Use the same audio transport. The tablet selects its own speaker layout.
+[submodule "drivers/NativeIOA2Audio"]
+	path = drivers/NativeIOA2Audio
+	url = https://github.com/UniXNU/NativeIOA2Audio.git
+
+# sheng: Reference only. The sheng audio path loads board-specific topology, firmware and routing.
+[submodule "drivers/QcomCs35l41Audio"]
+	path = drivers/QcomCs35l41Audio
+	url = https://github.com/UniXNU/QcomCs35l41Audio.git
+
+# sheng: Reference only. The tablet needs its own DPU, dual backlight and panel sequences.
+[submodule "drivers/QcomDsiDcsDisplay"]
+	path = drivers/QcomDsiDcsDisplay
+	url = https://github.com/UniXNU/QcomDsiDcsDisplay.git
+
+# sheng: Reference only. Phone camera sensors and power wiring do not describe the tablet.
+[submodule "drivers/FuxiCamera"]
+	path = drivers/FuxiCamera
+	url = https://github.com/UniXNU/FuxiCamera.git
+
+# sheng: Reference only. Sheng uses its Novatek digitizer and keyboard cover.
+[submodule "drivers/FuxiFtsTouch"]
+	path = drivers/FuxiFtsTouch
+	url = https://github.com/UniXNU/FuxiFtsTouch.git
+
+# sheng: Reference only. No tablet haptics actuator is mapped to this phone controller.
+[submodule "drivers/QcomPmicHaptics"]
+	path = drivers/QcomPmicHaptics
+	url = https://github.com/UniXNU/QcomPmicHaptics.git
+
+# sheng: Reference only. No verified tablet flash or PMIC routing is selected.
+[submodule "drivers/QcomPmicFlash"]
+	path = drivers/QcomPmicFlash
+	url = https://github.com/UniXNU/QcomPmicFlash.git
+
+# sheng: Compile only the selected sensor clients. Do not register the full phone DSP service.
 [submodule "drivers/QcomQshSensors"]
 	path = drivers/QcomQshSensors
 	url = https://github.com/UniXNU/QcomQshSensors.git
+
+# sheng: Reference only. The Wi-Fi tablet does not register a cellular baseband.
+[submodule "drivers/QcomSdx70Baseband"]
+	path = drivers/QcomSdx70Baseband
+	url = https://github.com/UniXNU/QcomSdx70Baseband.git
+
+# sheng: Reference only. The 24A446 tablet keeps the stock account path and does not select a replacement service.
+[submodule "drivers/AppleAuthStore"]
+	path = drivers/AppleAuthStore
+	url = https://github.com/UniXNU/AppleAuthStore.git
+
+# sheng: Use the original keystore-state provider selected by the tablet. It has the same source pin.
+[submodule "drivers/AppleKeyStoreState"]
+	path = drivers/AppleKeyStoreState
+	url = https://github.com/UniXNU/AppleKeyStoreState.git
+
+# sheng: Use sheng 9bf91609 for the DPU query, owned span and phase timing overlays. The phone pin is f24b2ab3.
+[submodule "drivers/Adreno740"]
+	path = drivers/Adreno740
+	url = https://github.com/UniXNU/Adreno740.git
+
+# sheng: Use the existing SM8550 CPU component. Keep the sheng scheduling and memory policy.
+[submodule "drivers/ArmCpu"]
+	path = drivers/ArmCpu
+	url = https://github.com/UniXNU/ArmCpu.git
+
+# sheng: Use sheng 526b52c1 to retain the panel and display standby patches. The phone pin is 94af4914.
+[submodule "drivers/GopFramebuffer"]
+	path = drivers/GopFramebuffer
+	url = https://github.com/UniXNU/GopFramebuffer.git
+
+# sheng: Keep sheng 6e484f52 for the kit and 19d7e705 for the runtime archive. The phone pin is 13fdbead.
+[submodule "drivers/NativeMetal"]
+	path = drivers/NativeMetal
+	url = https://github.com/UniXNU/NativeMetal.git
+
+# sheng only: The tablet uses a Novatek touch controller.
+[submodule "drivers/ShengNovatekTouch"]
+	path = drivers/ShengNovatekTouch
+	url = https://github.com/UniXNU/ShengNovatekTouch.git
+
+# sheng only: The tablet boot and panel setup use this preflight kit.
+[submodule "drivers/ShengPreflight"]
+	path = drivers/ShengPreflight
+	url = https://github.com/UniXNU/ShengPreflight.git
+
+# sheng only: Keep the existing tablet camera interfaces separate from FuxiCamera.
+[submodule "drivers/QcomCamera"]
+	path = drivers/QcomCamera
+	url = https://github.com/UniXNU/QcomCamera.git
