@@ -65,7 +65,7 @@ The former comparison used 291 entries from `6f0cb0d`. The present target has 29
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [Pinned compatibility runtime](apple-services.md) | The tablet runtime builds `libunixnu_apple_auth_store.dylib`, `unixnu-anisetted` and optional `unixnu-sapd` from the pinned submodule. Host staging is checked; device account behavior remains unverified. |
+| AppleAuthStore | [Pinned compatibility runtime](apple-services.md) | The tablet runtime builds `libunixnu_apple_auth_store.dylib`, `unixnu-anisetted` and optional `unixnu-sapd` from the pinned submodule after applying `patches/apple-auth-store/sheng-absinthe.patch` to a private source copy. Host staging is checked; device account behavior remains unverified. |
 
 ## Kernel, clocks and memory
 

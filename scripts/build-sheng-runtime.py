@@ -394,13 +394,21 @@ def build_apple_auth_store(device, work, pagesize, deps_cache):
     if not (auth_dir / "scripts/build-compat.py").is_file():
         raise SystemExit(f"Missing drivers/AppleAuthStore submodule at {auth_dir}")
     stage = work / "apple-auth-store"
+    source = stage / "source"
     compat_out = stage / "compat"
     bin_dir = stage / "bin"
     daemons_dir = stage / "daemons"
     bin_dir.mkdir(parents=True, exist_ok=True)
     daemons_dir.mkdir(parents=True, exist_ok=True)
 
-    run(sys.executable, auth_dir / "scripts/build-compat.py",
+    shutil.copytree(auth_dir / "compat", source / "compat")
+    shutil.copytree(auth_dir / "anisetted", source / "anisetted")
+    (source / "scripts").mkdir(parents=True)
+    shutil.copy2(auth_dir / "scripts/build-compat.py", source / "scripts/build-compat.py")
+    compat_patch = (device / "patches/apple-auth-store/sheng-absinthe.patch").resolve(strict=True)
+    check(compat_patch.is_file(), "missing sheng AppleAuthStore compatibility patch")
+    run("git", "-C", source.resolve(), "apply", compat_patch)
+    run(sys.executable, source / "scripts/build-compat.py",
         "--output", compat_out,
         "--target", "arm64e-apple-ios27.0",
         "--pagesize", str(pagesize))
