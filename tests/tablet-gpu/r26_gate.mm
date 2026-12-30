@@ -69,6 +69,9 @@ enum {MTLPixelFormatRGBA16Float=115, MTLTextureType2D=2};
  uint64_t _fsUsedTexSlotMaskLo, _fsUsedTexSlotMaskHi, _fsRwTexSlotMaskLo, _fsRwTexSlotMaskHi, _fsRwBufSlotMask;
  unsigned _fsFbFetchMask;
  uint8_t _shengR3Kind;
+    uint8_t _shengUVFamily;
+    uint32_t _fsInlineSamplerCount;
+    struct { uint32_t dwords[4]; } _fsInlineSamplers[3];
  NMV2Function *_fragmentFunction;
  NMV2RenderPipelineState *_shengUVPeer;
  uint64_t _fsBindlessSig,_vsBindlessSig;
@@ -194,6 +197,58 @@ static void test(unsigned expected) {
         slots.fragmentTextures[idx]=s;
         assert(run()==magic);
     }
+#if SHENG_TEST_PORTRAIT
+    assert(!shengUVFamily(nil) && !shengUVFamily(@"glass_background_sdf_minimal_lpf"));
+    assert(!shengUVFamily(@"simple_rim_lph2") && !shengUVFamily(@"fixed_frag_lph_cph_other"));
+    assert(!shengUVFamily(@"glass_background_sdf_ce_lph_alt"));
+    NSData *code = [NSData dataWithBytes:"x" length:1];
+    assert(shengSameCode(code, [NSData dataWithBytes:"x" length:1]));
+    assert(!shengSameCode(code, [NSData dataWithBytes:"y" length:1]));
+    assert(!shengSameCode(code, nil) && !shengSameCode(nil, nil));
+    assert(!shengSameCode([NSData data], [NSData data]));
+    p->_shengUVPeer=nil;
+    slots.fragmentSamplers[0]=sampler;
+    for (unsigned group: {1u,2u,3u}) {
+        p->_fsUsedTexSlotMaskLo=q->_fsUsedTexSlotMaskLo=8;
+        p->_fsUsedTexSlotMaskHi=q->_fsUsedTexSlotMaskHi=0;
+        p->_fsUsedSampSlotMask=q->_fsUsedSampSlotMask=(group==1u);
+        p->_fsInlineSamplerCount=q->_fsInlineSamplerCount=group==1u?2u:1u;
+        p->_shengR3Kind=q->_shengR3Kind=(group==3u?3u:0u);
+        NSString *name=group==1u?@"fixed_frag_lph_cpf":group==2u?@"simple_rim_lpf":@"glass_background_sdf_ce_lph";
+        p->_shengUVFamily=q->_shengUVFamily=shengUVFamily(name);
+        assert(shengUVFamily(name)==group);
+        f->_shengUVTag=0x30000u | (group==1u);
+        assert(shengPairCompatible(p,q));
+        q->_shengUVFamily=0;
+        assert(!shengPairCompatible(p,q));
+        q->_shengUVFamily=group;
+        p->_shengUVPeer=q;
+        assert(!run(0u,1u) && !run(1u,1u) && run(2u,1u));
+        assert(run(2u,0u)==(group!=1u));
+        s->_rotation=0;
+        assert(!run(2u,1u));
+        s->_rotation=3;
+        p->_fsUsedTexSlotMaskLo=16;
+        assert(!shengPairEligible(p));
+        p->_fsUsedTexSlotMaskLo=8;
+        p->_fsInlineSamplerCount=3;
+        assert(!shengPairEligible(p));
+        p->_fsInlineSamplerCount=1;
+        if (group!=1u) {
+            p->_fsInlineSamplers[0].dwords[1]=0x20;
+            assert(!shengPairEligible(p));
+            p->_fsInlineSamplers[0].dwords[1]=0;
+        }
+        p->_shengUVPeer=nil;
+    }
+    assert(shengEmit.drawFixed && shengEmit.drawRim && shengEmit.drawSdf);
+    p->_shengUVFamily=q->_shengUVFamily=0;
+    p->_shengR3Kind=q->_shengR3Kind=0;
+    p->_fsInlineSamplerCount=q->_fsInlineSamplerCount=0;
+    p->_fsUsedSampSlotMask=q->_fsUsedSampSlotMask=6;
+    p->_shengUVPeer=q;
+    f->_shengUVTag=0x30002u;
+#endif
     // The exact same command encoder alternates eligible and unrelated draws.
     for (unsigned round=0;round<100;round++) {
         assert(run(2) && e->_pipeline==q);

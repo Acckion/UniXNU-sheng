@@ -1,0 +1,173 @@
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -80,8 +80,8 @@
+     NM_AIR_FLAG_RASTER_SAMPLES_4 = 1u << 7, /* Render pipeline rasterSampleCount == 4 (air.get_num_samples) */
+     NM_AIR_FLAG_SINGLE_SAMPLE    = 1u << 8, /* Lower texture2d_ms/MS fb-fetch/sample queries to 1x 2D */
+     NM_AIR_FLAG_TIER2_ARGBUF     = 1u << 9, /* Lower air.indirect_buffer pointers as Tier-2 64-bit GlobalAddr / desc_set 2&3 */
+-    NM_AIR_FLAG_SHENG_FS_UV      = 1u << (!NM_SHENG_R26_PIXEL_GRID ? 25 + NM_SHENG_R26_QUERY_GRID :
+-                                            16 + NM_SHENG_R26_PIXEL_GRID + 3 * NM_SHENG_R26_QUERY_GRID), /* v4, rim */
++    NM_AIR_FLAG_SHENG_FS_UV      = 1u << (!NM_SHENG_R26_PIXEL_GRID ? 28 + NM_SHENG_R26_QUERY_GRID :
++                                            16 + NM_SHENG_R26_PIXEL_GRID + 3 * NM_SHENG_R26_QUERY_GRID), /* v5, guarded fixed fragments */
+     NM_AIR_FLAG_BINNING_PASS     = 1u << 10, /* Compile position-only VSC binning VS variant (ir3 v->binning) */
+ };
+ 
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -497,6 +497,23 @@
+     std::vector<nir_tex_instr *> samples;
+     std::vector<nir_tex_instr *> pixels;
+     std::vector<nir_tex_instr *> sizes;
++    // The two fixed entry points contain nullable auxiliary lookups even
++    // when specialized down to a single declared 2D color texture.
++    bool fixedEntry = false;
++    static bool fixedShape(const std::vector<NmAirBinding> &bindings) {
++        unsigned images = 0, dynamic = 0;
++        for (const auto &b : bindings) {
++            if (b.kind == NM_AIR_BIND_SAMPLER) {
++                if (b.metal_index || b.desc_set != 1u || b.desc_slot != 0u) return false;
++                ++dynamic;
++            } else if (b.kind == NM_AIR_BIND_TEXTURE) {
++                if (b.metal_index != 3u || b.desc_set != 1u || b.desc_slot != 1u ||
++                    b.tex_dim != 2u || b.tex_array || b.access != NM_AIR_ACCESS_READ) return false;
++                ++images;
++            }
++        }
++        return images == 1u && dynamic == 1u;
++    }
+     bool inlineOnly = true;
+     bool sawInline = false;
+     char reason = 's';
+@@ -911,6 +928,11 @@
+         }
+ 
+         sheng_fs_.possible = ShengFSUV::accepts(entry_.stage, opts_);
++        if (sheng_fs_.possible && !NM_SHENG_R26_PIXEL_GRID &&
++            (entry_.func_name == "fixed_frag_lph_cph" || entry_.func_name == "fixed_frag_lph_cpf")) {
++            sheng_fs_.fixedEntry = true;
++            if (!ShengFSUV::fixedShape(meta_.bindings)) sheng_fs_.deny('t');
++        }
+         // Lower entry function body (with return emission -> NIR outputs).
+         AirVal ret_dummy;
+         if (!lower_function(*entry_fn, root_vals, true, ret_dummy) || status_ != NM_AIR_OK) {
+@@ -921,6 +943,11 @@
+         }
+ 
+         if (opts_.sheng_fs_uv) {
++            if (sheng_fs_.possible && sheng_fs_.fixedEntry &&
++                (!ShengFSUV::fixedShape(meta_.bindings) || sheng_fs_.slot != 3u ||
++                 sheng_fs_.samplers != 1u || !sheng_fs_.sawInline ||
++                 meta_.inline_samplers.size() > 2u || !sheng_fs_.sizes.empty() ||
++                 !sheng_fs_.pixels.empty())) sheng_fs_.deny('t');
+             const unsigned tag = sheng_fs_.apply(b_, imageblock_stride_ || meta_.fb_fetch_mask ||
+                                     meta_.uses_shared_mem || mip_write_tex_index_ >= 0,
+                                     (unsigned)meta_.inline_samplers.size(), entry_.func_name);
+@@ -7079,13 +7106,13 @@
+     bool lower_texture_call(const std::string &name,
+                             const AirInst &inst,
+                             const std::vector<AirVal> &args,
+-                            AirVal &out) {
++                            AirVal &out, bool shengNullPad = false) {
+         if (args.empty() || !args[0].is_ptr) {
+             return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, name + " missing texture handle operand");
+         }
+ 
+         bool sheng_pixel = false;
+-        if (sheng_fs_.possible && args[0].ptr.kind != PtrKind::PredicatedOff)
++        if (sheng_fs_.possible && !sheng_fs_.fixedEntry && args[0].ptr.kind != PtrKind::PredicatedOff)
+             sheng_fs_.observe(name, args, meta_.inline_samplers, &sheng_pixel);
+         // Recursively handle dynamic PtrKind::Selected texture/sampler pointers (from Select or
+         // multi-base pointer PHI) instead of silently collapsing to sel_true!
+@@ -7108,19 +7135,19 @@
+             if (sp.sel_cond && eval_const_bool(sp.sel_cond, bv)) {
+                 std::vector<AirVal> next_args = args;
+                 next_args[arg_idx].ptr = bv ? *sp.sel_true : *sp.sel_false;
+-                return lower_texture_call(name, inst, next_args, out);
++                return lower_texture_call(name, inst, next_args, out, shengNullPad);
+             }
+             const bool t_valid = is_valid_tex_or_smp(*sp.sel_true);
+             const bool f_valid = is_valid_tex_or_smp(*sp.sel_false);
+             if (t_valid && !f_valid) {
+                 std::vector<AirVal> next_args = args;
+                 next_args[arg_idx].ptr = *sp.sel_true;
+-                return lower_texture_call(name, inst, next_args, out);
++                return lower_texture_call(name, inst, next_args, out, shengNullPad);
+             }
+             if (!t_valid && f_valid) {
+                 std::vector<AirVal> next_args = args;
+                 next_args[arg_idx].ptr = *sp.sel_false;
+-                return lower_texture_call(name, inst, next_args, out);
++                return lower_texture_call(name, inst, next_args, out, shengNullPad);
+             }
+             if (!sp.sel_cond) {
+                 return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC,
+@@ -7149,7 +7176,7 @@
+             ++dynamic_cf_depth_;
+             nir_if *nif = nir_push_if(&b_, sp.sel_cond);
+             AirVal tv;
+-            bool ok = lower_texture_call(name, inst, args_t, tv);
++            bool ok = lower_texture_call(name, inst, args_t, tv, shengNullPad);
+             if (ok && !is_void_op) {
+                 if (is_sparse && tv.is_agg && tv.agg.size() >= 2) {
+                     if (tv.agg[0].ssa) nir_store_var(&b_, res_var0, tv.agg[0].ssa, (1u << tv.agg[0].ssa->num_components) - 1u);
+@@ -7160,7 +7187,7 @@
+             }
+             nir_push_else(&b_, nif);
+             AirVal fv;
+-            if (ok) ok = lower_texture_call(name, inst, args_f, fv);
++            if (ok) ok = lower_texture_call(name, inst, args_f, fv, shengNullPad);
+             if (ok && !is_void_op) {
+                 if (is_sparse && fv.is_agg && fv.agg.size() >= 2) {
+                     if (fv.agg[0].ssa) nir_store_var(&b_, res_var0, fv.agg[0].ssa, (1u << fv.agg[0].ssa->num_components) - 1u);
+@@ -7204,7 +7231,7 @@
+                 std::vector<AirVal> next_args = args;
+                 next_args[0].ptr.null_tex_cond = nullptr;
+                 next_args[0].ptr.is_null_tex = false;
+-                return lower_texture_call(name, inst, next_args, out);
++                return lower_texture_call(name, inst, next_args, out, shengNullPad);
+             }
+             nir_variable *res_var0 = nullptr;
+             nir_variable *res_var1 = nullptr;
+@@ -7230,7 +7257,18 @@
+             ++dynamic_cf_depth_;
+             nir_if *nif = nir_push_if(&b_, nir_inot(&b_, ncond));
+             AirVal nv;
+-            const bool ok = lower_texture_call(name, inst, next_args, nv);
++            // Only skip the dummy tex0 placeholder inside its original
++            // dynamic null guard. Slot 0 of this specific layout is a
++            // sampler, never an image. Do not change the guard, the sample
++            // or its return value. A real additional binding denies the peer.
++            const auto &pad = args[0].ptr;
++            const bool guarded = sheng_fs_.possible && sheng_fs_.fixedEntry &&
++                pad.is_null_tex && pad.kind == PtrKind::Texture && !pad.metal_index &&
++                !pad.desc_slot && !pad.is_resource_array_ptr && !pad.is_promoted_tp_argbuf &&
++                args.size() > 1u && args[1].is_ptr &&
++                args[1].ptr.kind == PtrKind::InlineSampler &&
++                (name.starts_with("air.sample_texture_2d.") || name.starts_with("air.sample_texture_3d."));
++            const bool ok = lower_texture_call(name, inst, next_args, nv, guarded);
+             if (ok && !is_void_op) {
+                 if (is_sparse && nv.is_agg && nv.agg.size() >= 2) {
+                     if (nv.agg[0].ssa) nir_store_var(&b_, res_var0, nv.agg[0].ssa, (1u << nv.agg[0].ssa->num_components) - 1u);
+@@ -7268,6 +7306,14 @@
+             if (handled_sel) return true;
+         }
+ 
++        if (sheng_fs_.possible && sheng_fs_.fixedEntry && !shengNullPad) {
++            // Inspect each actual sampler leaf, not the parent condition or
++            // a nullable input awaiting dispatch. Every live sample must
++            // resolve to the one reflected, read-only texture at slot 3.
++            if (args[0].ptr.desc_slot != 1u || args[0].ptr.metal_index != 3u ||
++                !name.starts_with("air.sample_texture_2d.")) sheng_fs_.deny('t');
++            else sheng_fs_.observe(name, args, meta_.inline_samplers, &sheng_pixel);
++        }
+         const PointerRef &tex_ptr = args[0].ptr;
+         uint32_t eff_tex_dim = tex_ptr.tex_dim;
+         bool is_array = tex_ptr.tex_array;
+@@ -8072,7 +8118,7 @@
+                 const uint32_t tex_comps = nir_tex_instr_dest_size(tex);
+                 nir_def_init(&tex->instr, &tex->def, tex_comps, dbs);
+                 nir_builder_instr_insert(&b_, &tex->instr);
+-                if (sheng_fs_.possible) {
++                if (sheng_fs_.possible && !shengNullPad) {
+                     sheng_fs_.samples.push_back(tex);
+                     if (sheng_pixel) sheng_fs_.pixels.push_back(tex);
+                 }

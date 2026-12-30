@@ -275,6 +275,32 @@ class Interaction(unittest.TestCase):
 
 
 class UVSelection(unittest.TestCase):
+    def test_r26d_requires_fresh_matching_plugin_streams(self):
+        rows = geometry(slot1=0, slot3=3)
+        self.assertEqual(review.kernel_tag("R26D"), review.kernel_tag("R26"))
+        with self.assertRaises(ValueError):
+            review.geometry_span(rows, "R26D", True)
+        for group, active in (
+                ("fsemit", dict(read=3, fixed=2, other=1, bound=2, bFixed=2, drawFixed=5)),
+                ("fsmix", dict(mixed=3, both=3, tagged=3)),
+                ("rotcost", dict(cb=4, present=2, offscreen=2, segmented=1, conflict=2))):
+            for n in (256, 512):
+                data = dict.fromkeys(metal.SCHEMAS[group][1].split(), 0)
+                if n == 512:
+                    data.update(active)
+                data["n"] = n
+                rows.append([n, group, data])
+        out = review.geometry_span(rows, "R26D", True)
+        self.assertEqual(out["status"], "switched")
+        self.assertEqual(out["portrait_detail"]["fsemit"]["selected_draws"], 5)
+        self.assertEqual(out["portrait_detail"]["fsemit"]["bound_descriptors"], 2)
+        self.assertEqual(out["portrait_detail"]["rotcost"]["seals"], 2)
+        self.assertEqual(out["visual_confirmation"], "required")
+        inconsistent = next(row[2] for row in rows if row[1] == "fsemit" and row[0] == 512)
+        inconsistent["drawFixed"] = 4
+        with self.assertRaises(ValueError):
+            review.geometry_span(rows, "R26D", True)
+
     def test_common_endpoints_require_every_stream(self):
         rows = geometry()
         observed = review.geometry_span(rows, "R26", True)

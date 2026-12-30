@@ -1,0 +1,350 @@
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -495,6 +495,9 @@
+     bool possible = false;
+     unsigned slot = 0, samplers = 0;
+     std::vector<nir_tex_instr *> samples;
++    std::vector<nir_tex_instr *> pixels;
++    char reason = 's';
++    void deny(char why) { reason = why; possible = false; }
+ 
+     static bool accepts(AirStage stage, const LoweringOptions &o) {
+         return o.sheng_fs_uv && stage == AirStage::Fragment && o.bindless &&
+@@ -505,28 +508,56 @@
+             !p.is_resource_array_ptr && !p.is_promoted_tp_argbuf && p.array_length <= 1u;
+     }
+     void observe(const std::string &name, const std::vector<AirVal> &args,
+-                 const std::vector<NmAirInlineSamplerInfo> &inlined) {
++                 const std::vector<NmAirInlineSamplerInfo> &inlined,
++                 bool *pixel = nullptr) {
++        if (pixel) *pixel = false;
+         if (!possible) return;
+         if (args.size() < 3u || !args[0].is_ptr || !args[1].is_ptr ||
+             !name.starts_with("air.sample_texture_2d.")) {
+-            possible = false;
++            deny(name.starts_with("air.get_") ? 'q' :
++                 name.starts_with("air.read_texture_") ? 'r' : 'u');
+             return;
+         }
+         const PointerRef &t = args[0].ptr, &s = args[1].ptr;
+         if (!direct(t) || !direct(s) || t.kind != PtrKind::Texture || t.tex_depth ||
+             t.tex_array || t.tex_dim != 2u || t.metal_index == 0u || t.metal_index >= 128u ||
+             (slot && slot != t.metal_index) || s.metal_index >= 16u) {
+-            possible = false;
++            deny('t');
+             return;
+         }
+         slot = t.metal_index;
++        if (slot == 3u && s.kind == PtrKind::Selected && s.sel_cond && s.sel_true && s.sel_false) {
++            // dispatch_selected_arg recursively calls lower_texture_call on
++            // each live leaf. Never infer one basis from the other leaf.
++            auto plain = [](const PointerRef &p) {
++                return direct(p) && (p.kind == PtrKind::Sampler || p.kind == PtrKind::InlineSampler);
++            };
++            if (!plain(*s.sel_true) || !plain(*s.sel_false)) deny('t');
++            return;
++        }
++        if (slot == 3u && s.kind == PtrKind::InlineSampler) {
++            // Inline raw-state dedup reuses the descriptor slot. Its new
++            // temporary stage index need not point at the reused descriptor.
++            const NmAirInlineSamplerInfo *match = nullptr;
++            for (const auto &info : inlined) {
++                if (info.desc_set != 1u || info.desc_slot != s.desc_slot) continue;
++                if (match || info.unnormalized_coords > 1u) { deny('i'); return; }
++                match = &info;
++            }
++            if (!match || (match->unnormalized_coords && (!pixel || !NM_SHENG_R26_PIXEL_GRID))) {
++                deny('i');
++                return;
++            }
++            if (pixel) *pixel = !!match->unnormalized_coords;
++            return;
++        }
+         if (s.kind == PtrKind::Sampler) {
+             samplers |= 1u << s.metal_index;
+         } else if (s.kind != PtrKind::InlineSampler || s.metal_index >= inlined.size() ||
+                    inlined[s.metal_index].desc_slot != s.desc_slot ||
+                    inlined[s.metal_index].desc_set != 1u ||
+                    inlined[s.metal_index].unnormalized_coords) {
+-            possible = false;
++            deny('i');
+         }
+     }
+ 
+@@ -557,17 +588,33 @@
+ 
+     // The private shader is never published as an application function.
+     // Its paired public shader always retains the original optimized inputs.
+-    unsigned apply(nir_builder &b, bool reject) const {
++    unsigned apply(nir_builder &b, bool reject) {
+         if (reject || !possible || !slot || samples.empty()) return 0u;
+-        for (const auto *t : samples) if (!supported(t)) return 0u;
++        for (const auto *t : samples) if (!supported(t)) {
++            deny(t && t->op == nir_texop_txd ? 'g' :
++                 t && nir_tex_instr_src_index(t, nir_tex_src_offset) >= 0 ? 'o' : 's');
++            return 0u;
++        }
+         const auto cursor = b.cursor;
++        size_t pixelIndex = 0;
+         for (auto *t : samples) {
+             const int i = nir_tex_instr_src_index(t, nir_tex_src_coord);
+             auto *src = &t->src[i].src;
+             nir_def *uv = src->ssa;
+             b.cursor = nir_before_instr(&t->instr);
+-            nir_def *xy[2] = { nir_fsub(&b, nir_imm_float(&b,1.f), nir_channel(&b,uv,1)),
+-                               nir_channel(&b,uv,0) };
++            // The selector checks a logical 2032 x 3048 RGBA16F root.
++            // sample() addresses pixel centers, not integer read() indices.
++            const bool px = pixelIndex < pixels.size() && pixels[pixelIndex] == t;
++            if (px) ++pixelIndex;
++            nir_def *x = nir_channel(&b,uv,0), *y = nir_channel(&b,uv,1);
++            if (px && NM_SHENG_R26_PIXEL_GRID == 2) {
++                // Inputs already scaled to the logical grid. Keep half
++                // centers continuous and rotate in normalized space.
++                x = nir_fmul_imm(&b, x, 3048.f / 2032.f);
++                y = nir_fmul_imm(&b, y, 2032.f / 3048.f);
++            }
++            nir_def *xy[2] = { nir_fsub(&b, nir_imm_float(&b,px ? 2032.f : 1.f), y),
++                               x };
+             nir_src_rewrite(src, nir_vec(&b,xy,2));
+         }
+         b.cursor = cursor;
+@@ -778,6 +825,8 @@
+                 if (tag && binding.metal_index == (tag>>16u) && binding.desc_set == 1u &&
+                     binding.tex_dim == 2u && !binding.tex_array && binding.access == NM_AIR_ACCESS_READ)
+                     std::snprintf(binding.name, sizeof(binding.name), "__nm_r26_uv_%06x", tag);
++                else if (!tag && binding.metal_index == 3u)
++                    std::snprintf(binding.name, sizeof(binding.name), "__nm_r26_no_%c", sheng_fs_.reason);
+             }
+         }
+         eliminate_redundant_u8_txf_casts();
+@@ -6928,8 +6977,9 @@
+             return fail(NM_AIR_ERR_UNSUPPORTED_INTRINSIC, name + " missing texture handle operand");
+         }
+ 
++        bool sheng_pixel = false;
+         if (sheng_fs_.possible && args[0].ptr.kind != PtrKind::PredicatedOff)
+-            sheng_fs_.observe(name, args, meta_.inline_samplers);
++            sheng_fs_.observe(name, args, meta_.inline_samplers, &sheng_pixel);
+         // Recursively handle dynamic PtrKind::Selected texture/sampler pointers (from Select or
+         // multi-base pointer PHI) instead of silently collapsing to sel_true!
+         if (args[0].ptr.kind == PtrKind::PredicatedOff) {
+@@ -7914,7 +7964,10 @@
+                 const uint32_t tex_comps = nir_tex_instr_dest_size(tex);
+                 nir_def_init(&tex->instr, &tex->def, tex_comps, dbs);
+                 nir_builder_instr_insert(&b_, &tex->instr);
+-                if (sheng_fs_.possible) sheng_fs_.samples.push_back(tex);
++                if (sheng_fs_.possible) {
++                    sheng_fs_.samples.push_back(tex);
++                    if (sheng_pixel) sheng_fs_.pixels.push_back(tex);
++                }
+                 return (tex_comps == dnc) ? &tex->def : resize_vec(&tex->def, dnc);
+             };
+ 
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -49,6 +49,17 @@
+     NM_AIR_ERR_OUT_OF_MEMORY            = -15,
+ } NmAirStatus;
+ 
++/* R26 private shader experiment. An unnormalized sampler alone does
++ * not prove that its incoming texel coordinates use the physical grid.
++ * 0 keep the base PSO, 1 physical 3048x2032, 2 logical 2032x3048.
++ * Build all four consuming translation units with one identical mode. */
++#ifndef NM_SHENG_R26_PIXEL_GRID
++#define NM_SHENG_R26_PIXEL_GRID 0
++#endif
++#if NM_SHENG_R26_PIXEL_GRID < 0 || NM_SHENG_R26_PIXEL_GRID > 2
++#error Unsupported sheng pixel grid
++#endif
++
+ enum NmAirCompileFlags {
+     NM_AIR_FLAG_ALLOW_FP16      = 1u << 0, /* Preserve native 16-bit half ALU (mad.f16) */
+     NM_AIR_FLAG_BINDLESS        = 1u << 1, /* Emit A740 bindless_resource_ir3 descriptors */
+@@ -60,7 +71,7 @@
+     NM_AIR_FLAG_RASTER_SAMPLES_4 = 1u << 7, /* Render pipeline rasterSampleCount == 4 (air.get_num_samples) */
+     NM_AIR_FLAG_SINGLE_SAMPLE    = 1u << 8, /* Lower texture2d_ms/MS fb-fetch/sample queries to 1x 2D */
+     NM_AIR_FLAG_TIER2_ARGBUF     = 1u << 9, /* Lower air.indirect_buffer pointers as Tier-2 64-bit GlobalAddr / desc_set 2&3 */
+-    NM_AIR_FLAG_SHENG_FS_UV      = 1u << 12, /* scoped FS coordinate variant */
++    NM_AIR_FLAG_SHENG_FS_UV      = 1u << (13 + NM_SHENG_R26_PIXEL_GRID), /* FS variant v2, one private key per grid */
+     NM_AIR_FLAG_BINNING_PASS     = 1u << 10, /* Compile position-only VSC binning VS variant (ir3 v->binning) */
+ };
+ 
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -3376,6 +3376,15 @@
+         ready{0}, active{0}, slot1{0}, slot2{0}, slot3{0}, later{0};
+ };
+ static ShengUVCounters shengUV;
++// Same tick as fsuv. Counts slot 3 mixed descriptor emissions, not draws.
++struct ShengMixCounters {
++    std::atomic<unsigned long long> mixed{0}, tagged{0}, inlineOnly{0}, both{0}, multiple{0},
++        unknown{0}, hasPx{0}, ineligible{0}, failed{0}, missing{0},
++        mismatch{0}, query{0}, read{0}, op{0}, texture{0},
++        sampler{0}, offset{0}, gradient{0}, other{0};
++};
++static ShengMixCounters shengMix;
++
+ 
+ // Only the private PSO writes a binding name to identify the sampler indices actually
+ // referenced by the lowered samples. It survives AIR serialization and cloning.
+@@ -3420,6 +3429,26 @@
+            shengBlur.other.load(std::memory_order_relaxed),
+            shengBlur.match.load(std::memory_order_relaxed));
+     if (shengUVMode()) {
++        os_log(nm_v2_os_log(), "nmv2-sheng-fsmix-v1 n=%{public}u mixed=%{public}llu tagged=%{public}llu inlineOnly=%{public}llu both=%{public}llu multiple=%{public}llu unknown=%{public}llu hasPx=%{public}llu ineligible=%{public}llu failed=%{public}llu missing=%{public}llu mismatch=%{public}llu query=%{public}llu read=%{public}llu op=%{public}llu texture=%{public}llu sampler=%{public}llu offset=%{public}llu gradient=%{public}llu other=%{public}llu",
++               n, shengMix.mixed.load(std::memory_order_relaxed),
++               shengMix.tagged.load(std::memory_order_relaxed),
++               shengMix.inlineOnly.load(std::memory_order_relaxed),
++               shengMix.both.load(std::memory_order_relaxed),
++               shengMix.multiple.load(std::memory_order_relaxed),
++               shengMix.unknown.load(std::memory_order_relaxed),
++               shengMix.hasPx.load(std::memory_order_relaxed),
++               shengMix.ineligible.load(std::memory_order_relaxed),
++               shengMix.failed.load(std::memory_order_relaxed),
++               shengMix.missing.load(std::memory_order_relaxed),
++               shengMix.mismatch.load(std::memory_order_relaxed),
++               shengMix.query.load(std::memory_order_relaxed),
++               shengMix.read.load(std::memory_order_relaxed),
++               shengMix.op.load(std::memory_order_relaxed),
++               shengMix.texture.load(std::memory_order_relaxed),
++               shengMix.sampler.load(std::memory_order_relaxed),
++               shengMix.offset.load(std::memory_order_relaxed),
++               shengMix.gradient.load(std::memory_order_relaxed),
++               shengMix.other.load(std::memory_order_relaxed));
+         os_log(nm_v2_os_log(), "nmv2-sheng-fsuv-v2 n=%{public}u programs=%{public}llu skipped=%{public}llu reads=%{public}llu tagged=%{public}llu shape=%{public}llu dynamic=%{public}llu embedded=%{public}llu noSampler=%{public}llu badSampler=%{public}llu badPack=%{public}llu ready=%{public}llu active=%{public}llu slot1=%{public}llu slot2=%{public}llu slot3=%{public}llu later=%{public}llu",
+                n, shengUV.programs.load(std::memory_order_relaxed),
+                shengUV.skipped.load(std::memory_order_relaxed),
+@@ -13454,6 +13483,7 @@
+     uint32_t _fsCoordXyRegid;
+     uint32_t _shengUVTag;
+     BOOL _shengUVRequested;
++    char _shengUVReason;
+     uint32_t _fsCoordZwRegid;
+     uint32_t _fsStencilrefRegid;
+     uint32_t _fsIjRegid[7];
+@@ -13775,6 +13805,7 @@
+     NMV2Function *_fragmentFunction;
+     uint8_t _shengR3Kind;
+     NMV2RenderPipelineState *_shengUVPeer; // owned by the original only
++    char _shengUVReason; // frozen before publishing the original PSO
+     NSArray<NMV2Function *> *_vertexLinkedFunctions;
+     NSArray<NMV2Function *> *_fragmentLinkedFunctions;
+     NmV2ResourceInfo _vsRes;
+@@ -15650,6 +15681,38 @@
+         shengBlurIncrement(r3.csCap);
+ }
+ // Inline samplers are already packed using A6XX_TEX_SAMP_1_UNNORM_COORDS.
++// Keep declarations and the lowering outcome separate. An embedded
++// descriptor is not necessarily consumed by this particular draw.
++static inline void shengR3Mixed(__unsafe_unretained NMV2RenderPipelineState *p, bool tagged) {
++    shengBlurIncrement(shengMix.mixed);
++    const uint32_t count = p->_fsInlineSamplerCount;
++    const uint32_t mask = p->_fsUsedSampSlotMask;
++    if (count && !mask) shengBlurIncrement(shengMix.inlineOnly);
++    else if (count) shengBlurIncrement(shengMix.both);
++    else if (__builtin_popcount(mask)>1) shengBlurIncrement(shengMix.multiple);
++    else shengBlurIncrement(shengMix.unknown);
++    for (uint32_t j=0; j<count && j<kNMV2MaxInlineSamplers; ++j) {
++        if (p->_fsInlineSamplers[j].dwords[1] & 0x20u) {
++            shengBlurIncrement(shengMix.hasPx);
++            break;
++        }
++    }
++    if (tagged) { shengBlurIncrement(shengMix.tagged); return; }
++    switch (p->_shengUVReason) {
++    case 0:   shengBlurIncrement(shengMix.ineligible); break;
++    case 'b': shengBlurIncrement(shengMix.failed); break;
++    case 'm': shengBlurIncrement(shengMix.missing); break;
++    case 'x': shengBlurIncrement(shengMix.mismatch); break;
++    case 'q': shengBlurIncrement(shengMix.query); break;
++    case 'r': shengBlurIncrement(shengMix.read); break;
++    case 'u': shengBlurIncrement(shengMix.op); break;
++    case 't': shengBlurIncrement(shengMix.texture); break;
++    case 'i': shengBlurIncrement(shengMix.sampler); break;
++    case 'o': shengBlurIncrement(shengMix.offset); break;
++    case 'g': shengBlurIncrement(shengMix.gradient); break;
++    default:  shengBlurIncrement(shengMix.other); break;
++    }
++}
+ // Classify only a unique declared sampler. A shader can also use integer reads.
+ static inline unsigned shengR3Sampler(__unsafe_unretained NMV2RenderCommandEncoder *e) {
+     __unsafe_unretained NMV2RenderPipelineState *p = e->_pipeline;
+@@ -15755,6 +15818,8 @@
+     if (!slot) shengBlurIncrement(r3.slot0);
+     if (single) shengBlurIncrement(r3.one);
+     const unsigned sampler = shengR3Sampler(e);
++    if (sampler == 3u && slot == 3u && shengUVMode())
++        shengR3Mixed(p, e->_shengUVBase != nil);
+     if (sampler == 1) shengBlurIncrement(r3.norm);
+     else if (sampler == 2) shengBlurIncrement(r3.texel);
+     else if (sampler == 3) shengBlurIncrement(r3.mixed);
+@@ -23997,6 +24062,7 @@
+         fn->_usesBufferVaTable = NO;
+         fn->_imageblockSampleBytes = 0;
+         fn->_shengUVTag = 0u;
++        fn->_shengUVReason = 0;
+         fn->_mipWriteSlotCount = 0u;
+         fn->_mipWriteTexIndex = 0u;
+         fn->_mipWriteBaseSlot = 0u;
+@@ -24058,8 +24124,12 @@
+             }
+             if ((req.flags & NM_AIR_FLAG_SHENG_FS_UV) && fn->_shengUVRequested &&
+                 b.kind == NM_AIR_BIND_TEXTURE && b.desc_set == 1u && b.tex_dim == 2u && !b.tex_array &&
+-                b.access == NM_AIR_ACCESS_READ)
++                b.access == NM_AIR_ACCESS_READ) {
+                 fn->_shengUVTag = shengUVTag(b.name, b.desc_set, b.metal_index);
++                if (!fn->_shengUVTag && b.metal_index == 3u &&
++                    !strncmp(b.name, "__nm_r26_no_", 12u) && !b.name[13])
++                    fn->_shengUVReason = b.name[12];
++            }
+             if (b.desc_slot == NM_A740_SLOT_BUF_VA_TABLE &&
+                 strcmp(b.name, "__nm_buf_va_table") == 0) {
+                 fn->_usesBufferVaTable = YES;
+@@ -26146,6 +26216,7 @@
+     // Fresh compiler inputs still start without a paired program.
+     fn->_shengUVRequested = src->_shengUVRequested;
+     fn->_shengUVTag = src->_shengUVTag;
++    fn->_shengUVReason = src->_shengUVReason;
+     fn->_immWordsData = src->_immWordsData;
+     fn->_immConstOffsetVec4 = src->_immConstOffsetVec4;
+     fn->_constsUboIdx = src->_constsUboIdx;
+@@ -52181,11 +52252,12 @@
+ 
+ - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                                              error:(NSError **)error {
+-    return [self _newShengRenderState:descriptor paired:NO error:error];
++    return [self _newShengRenderState:descriptor paired:nullptr error:error];
+ }
+ 
+ - (id<MTLRenderPipelineState>)_newShengRenderState:(MTLRenderPipelineDescriptor *)descriptor
+-                                            paired:(BOOL)makePeer error:(NSError **)error {
++                                            paired:(char *)peerReason error:(NSError **)error {
++    const BOOL makePeer = peerReason != nullptr;
+     NM_CPUPROF_SCOPE(kNmProfNewPSO);
+     NMV2DeviceState *st = nm_v2_state(self);
+     if (!st || !st->_dev) {
+@@ -52373,7 +52445,10 @@
+     if (vsResolvedLinked.count > 0) missingLinked += (uint32_t)vsResolvedLinked.count;
+     if (fsResolvedLinked.count > 0) missingLinked += (uint32_t)fsResolvedLinked.count;
+ #endif
+-    if (makePeer && (!fsFn || !fsFn->_shengUVRequested || !fsFn->_shengUVTag)) return nil;
++    if (makePeer && (!fsFn || !fsFn->_shengUVRequested || !fsFn->_shengUVTag)) {
++        *peerReason = fsFn && fsFn->_shengUVReason ? fsFn->_shengUVReason : 'm';
++        return nil;
++    }
+     // Contract 7 strict honesty: NEVER succeed without compiled A740 IR3 bytecode for BOTH stages.
+     if (!vsFn->_ir3Bytecode || vsFn->_ir3Bytecode.length == 0 ||
+         !fsFn->_ir3Bytecode || fsFn->_ir3Bytecode.length == 0) {
+@@ -54182,8 +54257,10 @@
+         // Use the complete normal linker for an independent matched state. No
+         // raw shader address swap, no mutation of the application descriptor.
+         @autoreleasepool {
++            char why = 'b';
+             NMV2RenderPipelineState *alt =
+-                (NMV2RenderPipelineState *)[self _newShengRenderState:descriptor paired:YES error:nullptr];
++                (NMV2RenderPipelineState *)[self _newShengRenderState:descriptor paired:&why error:nullptr];
++            pso->_shengUVReason = alt ? 'x' : why;
+             if (shengPairCompatible(pso,alt)) {
+                 pso->_shengUVPeer = alt;
+                 shengBlurIncrement(shengUV.programs);

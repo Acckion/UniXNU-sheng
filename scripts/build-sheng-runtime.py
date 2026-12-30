@@ -296,6 +296,31 @@ def metal_sources(tree, work):
         ):
             if hashlib.sha256((source / relative).read_bytes()).hexdigest() != signature:
                 raise ValueError("different R26 source " + relative)
+    use_portrait = os.environ.get("SHENG_R26D", "0")
+    if use_portrait not in ("0", "1") or (use_portrait == "1" and use_interaction != "1"):
+        raise ValueError("R26D requires the R26 compositor")
+    if use_portrait == "1":
+        # Keep the original R26 byte-for-byte reproducible. Never apply a
+        # later stage directly to upstream or to a locally edited compiler.
+        for name, signature in (
+            ("sheng-fs-uv-r26mix.patch", "dd76eff3bbdd9ca333e0833aa28ab59136f2567daf8f0b9528f9938375add609"),
+            ("sheng-fs-uv-r26query.patch", "83f765f907dab8c538fecc8af55298d6f2a3c305b71aa83afc8e0e1b6f2096af"),
+            ("sheng-fs-uv-r26rim.patch", "20011236175935dcc0ff8dfb8df7c5c41c5f4607dfafd127556407fd22ceb160"),
+            ("sheng-fs-uv-r26fixed.patch", "12513385a7fdb0df40a16e417e4ddf4fa635fc78f39757d13576c9b54f193911"),
+            ("sheng-fs-uv-r26emit.patch", "09af5417619ceccb394caa8ac16d24ab0ea88b46b745c6fea27f0b02af797ea5"),
+        ):
+            patch = HERE.parent / "patches/tablet-gpu" / name
+            if hashlib.sha256(patch.read_bytes()).hexdigest() != signature:
+                raise ValueError("unreviewed R26D patch " + name)
+            apply_checked(patch)
+            patches.append(patch)
+        for relative, signature in (
+            ("cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h", "69a2495365c85ad81e5b1790e9eb05c75c8e1ff6c1e37053d5e1422a90e4e00a"),
+            ("cpp/air-to-nir/src/air_to_nir.cpp", "14294048ed33c8c3302417268d1ae74a55088fb2c8b334435723956dc0ae7349"),
+            ("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm", "f2c3efbe2f0d9b70794a88588171ca604b2a148a06c793469813d3be2575ed8d"),
+        ):
+            if hashlib.sha256((source / relative).read_bytes()).hexdigest() != signature:
+                raise ValueError("different R26D source " + relative)
     (source / ".driver-rev").write_text(pin + "\n")
     receipt = dict(original=pin, patches={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in patches})

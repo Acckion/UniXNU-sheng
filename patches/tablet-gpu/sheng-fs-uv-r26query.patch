@@ -1,0 +1,188 @@
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -60,6 +60,15 @@
+ #error Unsupported sheng pixel grid
+ #endif
+ 
++/* Scoped single-inline-sampler private PSO, queried dimensions only.
++ * 0 reject dimensions, 1 physical pre-rotation, 2 logical view. */
++#ifndef NM_SHENG_R26_QUERY_GRID
++#define NM_SHENG_R26_QUERY_GRID 1
++#endif
++#if NM_SHENG_R26_QUERY_GRID < 0 || NM_SHENG_R26_QUERY_GRID > 2
++#error Unsupported sheng query grid
++#endif
++
+ enum NmAirCompileFlags {
+     NM_AIR_FLAG_ALLOW_FP16      = 1u << 0, /* Preserve native 16-bit half ALU (mad.f16) */
+     NM_AIR_FLAG_BINDLESS        = 1u << 1, /* Emit A740 bindless_resource_ir3 descriptors */
+@@ -71,7 +80,7 @@
+     NM_AIR_FLAG_RASTER_SAMPLES_4 = 1u << 7, /* Render pipeline rasterSampleCount == 4 (air.get_num_samples) */
+     NM_AIR_FLAG_SINGLE_SAMPLE    = 1u << 8, /* Lower texture2d_ms/MS fb-fetch/sample queries to 1x 2D */
+     NM_AIR_FLAG_TIER2_ARGBUF     = 1u << 9, /* Lower air.indirect_buffer pointers as Tier-2 64-bit GlobalAddr / desc_set 2&3 */
+-    NM_AIR_FLAG_SHENG_FS_UV      = 1u << (13 + NM_SHENG_R26_PIXEL_GRID), /* FS variant v2, one private key per grid */
++    NM_AIR_FLAG_SHENG_FS_UV      = 1u << (16 + NM_SHENG_R26_PIXEL_GRID + 3 * NM_SHENG_R26_QUERY_GRID), /* v3, private keys only */
+     NM_AIR_FLAG_BINNING_PASS     = 1u << 10, /* Compile position-only VSC binning VS variant (ir3 v->binning) */
+ };
+ 
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -496,6 +496,9 @@
+     unsigned slot = 0, samplers = 0;
+     std::vector<nir_tex_instr *> samples;
+     std::vector<nir_tex_instr *> pixels;
++    std::vector<nir_tex_instr *> sizes;
++    bool inlineOnly = true;
++    bool sawInline = false;
+     char reason = 's';
+     void deny(char why) { reason = why; possible = false; }
+ 
+@@ -512,6 +515,21 @@
+                  bool *pixel = nullptr) {
+         if (pixel) *pixel = false;
+         if (!possible) return;
++        // Defer every rewrite until all samples and queries are known. A
++        // get_width in an unrelated texture operation must never opt in.
++        if (NM_SHENG_R26_QUERY_GRID &&
++            (name == "air.get_width_texture_2d" || name.starts_with("air.get_width_texture_2d.") ||
++             name == "air.get_height_texture_2d" || name.starts_with("air.get_height_texture_2d."))) {
++            if (args.empty() || !args[0].is_ptr) { deny('q'); return; }
++            const auto &q = args[0].ptr;
++            if (!direct(q) || q.kind != PtrKind::Texture || q.tex_depth || q.tex_array ||
++                q.tex_dim != 2u || q.metal_index != 3u || (slot && slot != q.metal_index)) {
++                deny('q');
++                return;
++            }
++            slot = 3u;
++            return;
++        }
+         if (args.size() < 3u || !args[0].is_ptr || !args[1].is_ptr ||
+             !name.starts_with("air.sample_texture_2d.")) {
+             deny(name.starts_with("air.get_") ? 'q' :
+@@ -526,6 +544,8 @@
+             return;
+         }
+         slot = t.metal_index;
++        if (s.kind != PtrKind::InlineSampler) inlineOnly = false;
++        else sawInline = true;
+         if (slot == 3u && s.kind == PtrKind::Selected && s.sel_cond && s.sel_true && s.sel_false) {
+             // dispatch_selected_arg recursively calls lower_texture_call on
+             // each live leaf. Never infer one basis from the other leaf.
+@@ -561,12 +581,35 @@
+         }
+     }
+ 
+-    static bool supported(const nir_tex_instr *t) {
++    static bool zeroLodSize(const nir_tex_instr *q) {
++        if (!q || q->op != nir_texop_txs || q->is_array || q->is_shadow ||
++            q->sampler_dim != GLSL_SAMPLER_DIM_2D || q->num_srcs != 2u ||
++            q->def.num_components != 2u || q->def.bit_size != 32u ||
++            q->dest_type != nir_type_uint32 ||
++            nir_tex_instr_src_index(q, nir_tex_src_texture_handle) < 0) return false;
++        const int i = nir_tex_instr_src_index(q, nir_tex_src_lod);
++        if (i < 0) return false;
++        auto *lod = q->src[i].src.ssa;
++        if (!lod || lod->num_components != 1u || lod->bit_size != 32u) return false;
++        const auto a = nir_scalar_resolved(lod, 0);
++        return nir_scalar_is_const(a) && nir_scalar_as_uint(a) == 0u;
++    }
++    static bool safeOffset(nir_def *v) {
++        // Both the input and the quarter turn must fit the signed offset.
++        if (!v || v->num_components != 2u || v->bit_size != 32u) return false;
++        for (unsigned c=0; c<2; ++c) {
++            const auto a = nir_scalar_resolved(v,c);
++            if (!nir_scalar_is_const(a) || nir_scalar_as_int(a)<-7 || nir_scalar_as_int(a)>7)
++                return false;
++        }
++        return true;
++    }
++    static bool supported(const nir_tex_instr *t, bool rim) {
+         if (!t || t->is_array || t->is_shadow || t->sampler_dim != GLSL_SAMPLER_DIM_2D ||
+             t->coord_components != 2u ||
+             !(t->op == nir_texop_tex || t->op == nir_texop_txl || t->op == nir_texop_txb))
+             return false;
+-        unsigned coords = 0, tex = 0, smp = 0;
++        unsigned coords = 0, tex = 0, smp = 0, offsets = 0;
+         for (unsigned i=0; i<t->num_srcs; ++i) {
+             const auto &s = t->src[i];
+             switch (s.src_type) {
+@@ -580,7 +623,10 @@
+             case nir_tex_src_lod:
+             case nir_tex_src_min_lod:
+             case nir_tex_src_bias: break;
+-            default: return false; // includes offset, projector, gradient and compare
++            case nir_tex_src_offset:
++                if (!rim || ++offsets != 1u || !safeOffset(s.src.ssa)) return false;
++                break;
++            default: return false; // includes projector, gradient and compare
+             }
+         }
+         return coords == 1u && tex == 1u && smp == 1u;
+@@ -588,14 +634,31 @@
+ 
+     // The private shader is never published as an application function.
+     // Its paired public shader always retains the original optimized inputs.
+-    unsigned apply(nir_builder &b, bool reject) {
++    unsigned apply(nir_builder &b, bool reject, unsigned inlineCount = 0) {
+         if (reject || !possible || !slot || samples.empty()) return 0u;
+-        for (const auto *t : samples) if (!supported(t)) {
++        const bool scoped = slot == 3u && inlineOnly && sawInline && inlineCount == 1u &&
++                            !samplers && pixels.empty();
++        for (auto *q : sizes) if (!scoped || !NM_SHENG_R26_QUERY_GRID || !zeroLodSize(q)) {
++            deny('q');
++            return 0u;
++        }
++        for (const auto *t : samples) if (!supported(t,scoped && sizes.empty())) {
+             deny(t && t->op == nir_texop_txd ? 'g' :
+                  t && nir_tex_instr_src_index(t, nir_tex_src_offset) >= 0 ? 'o' : 's');
+             return 0u;
+         }
+         const auto cursor = b.cursor;
++        if (NM_SHENG_R26_QUERY_GRID == 1) {
++            // A logical texture has Wah x Hah = 2032 x 3048 pixels. The
++            // shader's source grid before (1-v,u) is Hah x Wah. Swizzle
++            // only the results of these level-zero 2D size instructions.
++            const unsigned yx[2] = {1u,0u};
++            for (auto *q : sizes) {
++                b.cursor = nir_after_instr(&q->instr);
++                nir_def *dims = nir_swizzle(&b, &q->def, yx, 2);
++                nir_def_rewrite_uses_after(&q->def,dims);
++            }
++        }
+         size_t pixelIndex = 0;
+         for (auto *t : samples) {
+             const int i = nir_tex_instr_src_index(t, nir_tex_src_coord);
+@@ -616,6 +679,15 @@
+             nir_def *xy[2] = { nir_fsub(&b, nir_imm_float(&b,px ? 2032.f : 1.f), y),
+                                x };
+             nir_src_rewrite(src, nir_vec(&b,xy,2));
++            // A texel offset is a vector. Unlike the sample position, the
++            // transformed difference carries no translation or half texel.
++            const int oi = nir_tex_instr_src_index(t, nir_tex_src_offset);
++            if (oi >= 0) {
++                auto *off = &t->src[oi].src;
++                const int dx = (int)nir_scalar_as_int(nir_scalar_resolved(off->ssa,0));
++                const int dy = (int)nir_scalar_as_int(nir_scalar_resolved(off->ssa,1));
++                nir_src_rewrite(off, nir_imm_ivec2(&b,-dy,dx));
++            }
+         }
+         b.cursor = cursor;
+         return (slot << 16u) | samplers;
+@@ -816,7 +888,8 @@
+ 
+         if (opts_.sheng_fs_uv) {
+             const unsigned tag = sheng_fs_.apply(b_, imageblock_stride_ || meta_.fb_fetch_mask ||
+-                                    meta_.uses_shared_mem || mip_write_tex_index_ >= 0);
++                                    meta_.uses_shared_mem || mip_write_tex_index_ >= 0,
++                                    (unsigned)meta_.inline_samplers.size());
+             // Only the private candidate's texture reflection carries the tag.
+             // Unmodified user functions keep their own names and cache bytes.
+             for (auto &binding : meta_.bindings) {
+@@ -7466,6 +7539,7 @@
+             }
+             nir_def_init(&tex->instr, &tex->def, res_comps, 32);
+             nir_builder_instr_insert(&b_, &tex->instr);
++            if (sheng_fs_.possible) sheng_fs_.sizes.push_back(tex);
+             nir_def *val = (res_comps > 1) ? nir_channel(&b_, &tex->def, std::min(comp, res_comps - 1)) : &tex->def;
+             out.type_id = inst.type_id;
+             out.ssa = cast_sysval_to_type(val, inst.type_id);

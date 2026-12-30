@@ -16,6 +16,12 @@ import time
 
 PROCESSES = ("backboardd", "WindowServer", "SpringBoard", "Preferences", "com.apple.WebKit.GPU")
 SCHEMAS = {
+    "rotcost": ("nmv2-sheng-rotcost-v1", "n cb present offscreen followers segmented wait reverse "
+                "loadFull loadPart forward phys conflict signal cpuBlit eventWait shadow"),
+    "fsemit": ("nmv2-sheng-fsemit-v1", "n read fixed rim sdf other bound bFixed bRim bSdf bOther "
+               "drawFixed drawRim drawSdf drawOther skipSlot identical"),
+    "fsmix": ("nmv2-sheng-fsmix-v1", "n mixed tagged inlineOnly both multiple unknown hasPx ineligible "
+              "failed missing mismatch query read op texture sampler offset gradient other"),
     "fsuv": ("nmv2-sheng-fsuv-v2", "n programs skipped reads tagged shape dynamic embedded noSampler badSampler badPack ready active slot1 slot2 slot3 later"),
     "rotpath": ("nmv2-sheng-rotpath-v1", "n target0 target1 target3 tGpu tShadow tPlain tLogical tPhysical tCrop fetch dirty barrier blit src0 src1 src3 anonymous cs0 cs1 cs3 csWrite csCap"),
     "rotpack": ("nmv2-sheng-rotpack-v1", "n vertex shared unknown write read view gpu shadow plain cold reversed covered copied physVA checked badVA badPitch badWH logical physical hwWH"),
@@ -71,6 +77,12 @@ def decode(text):
             return None
         if group == "fsuv" and not uv_valid(data):
             return None
+        if group == "fsmix" and not mix_valid(data):
+            return None
+        if group == "rotcost" and not cost_valid(data):
+            return None
+        if group == "fsemit" and not emitted_valid(data):
+            return None
         if group == "screen":
             if (sorted([data["pw"], data["ph"]]) != [2032, 3048] or
                     any(not 0 < data[k] <= 16384 for k in "fw fh cw ch sw sh ww wh".split()) or
@@ -84,6 +96,29 @@ def decode(text):
             return None
         return group, data
     return None
+
+
+def emitted_valid(d):
+    # Descriptor emissions and individual draw selections have different units.
+    pairs = (("bFixed", "fixed"), ("bRim", "rim"), ("bSdf", "sdf"), ("bOther", "other"))
+    return (sum(d[k] for _, k in pairs) == d["read"] and
+            sum(d[b] for b, _ in pairs) == d["bound"] and
+            all(d[b] <= d[k] for b, k in pairs))
+
+
+def cost_valid(d):
+    # A command may split more than once. One present may use multiple textures.
+    return (d["present"] + d["offscreen"] == d["cb"] and
+            max(d["segmented"], d["wait"]) <= d["cb"] and
+            d["loadFull"] + d["loadPart"] <= d["reverse"])
+
+
+def mix_valid(d):
+    """One descriptor occurrence per family and outcome, independent of draw count."""
+    return (sum(d[k] for k in ("inlineOnly", "both", "multiple", "unknown")) == d["mixed"] and
+            d["hasPx"] <= d["inlineOnly"] + d["both"] and
+            sum(d[k] for k in ("tagged", "ineligible", "failed", "missing", "mismatch",
+                "query", "read", "op", "texture", "sampler", "offset", "gradient", "other")) == d["mixed"])
 
 
 def uv_valid(d):
@@ -179,6 +214,22 @@ def summarize(records):
             continue
         delta = {k: b[k] - a[k] for k in a if k not in CURRENT}
         result = dict(samples=len(rows), status="observed", receiver_ms=[t0, t1], delta=delta)
+        if kind in ("rotcost", "fsemit"):
+            valid = cost_valid if kind == "rotcost" else emitted_valid
+            if not valid(delta) or not all(valid(row) for _, row in rows):
+                out[kind] = dict(samples=len(rows), status="incomplete")
+                continue
+            if kind == "rotcost":
+                result.update(commands=delta["cb"], seals=sum(
+                    delta[k] for k in ("signal", "conflict", "cpuBlit", "eventWait", "shadow")))
+            else:
+                result.update(bound_descriptors=delta["bound"], selected_draws=sum(
+                    delta[k] for k in ("drawFixed", "drawRim", "drawSdf", "drawOther")))
+        if kind == "fsmix":
+            if not mix_valid(delta) or any(not mix_valid(row) for _, row in rows):
+                out[kind] = dict(samples=len(rows), status="incomplete")
+                continue
+            result.update(mixed_bindings=delta["mixed"], paired_bindings=delta["tagged"])
         if kind == "fsuv":
             if not uv_valid(delta):
                 out[kind] = dict(samples=len(rows), status="incomplete")

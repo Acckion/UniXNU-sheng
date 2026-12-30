@@ -18,7 +18,9 @@ PANEL = ("supports-apt",)
 MOUNT = ("display-rotation", "display-scale", "surface-type")
 CHOSEN = ("display-rotation", "display-boot-rotation", "display-scale", "dot-pitch", "dot-pitch-float")
 GESTALT = ("SupportsPerseus", "MainScreenScale", "MainScreenWidth", "MainScreenHeight")
-SOURCES = {"backboardd": ("blur", "compose", "rotpath", "rotpack", "rotsample", "rotflow", "fsuv"), "SpringBoard": ("screen",), "Preferences": ("screen",)}
+SOURCES = {"backboardd": ("blur", "compose", "rotpath", "rotpack", "rotsample", "rotflow", "fsuv",
+                          "fsmix", "rotcost", "fsemit"),
+           "SpringBoard": ("screen",), "Preferences": ("screen",)}
 
 
 def allowed(data, keys):

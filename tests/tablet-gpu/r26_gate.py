@@ -14,7 +14,9 @@ HERE = Path(__file__).resolve().parent
 def read_code(root, out):
     source = root / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm'
     data = source.read_bytes()
-    if hashlib.sha256(data).hexdigest() != 'a19464e29b9c47e72f416e6ad3e443d1c36cf8bfd9b5c88268a8130014d2d505':
+    digest = hashlib.sha256(data).hexdigest()
+    portrait = digest == 'f2c3efbe2f0d9b70794a88588171ca604b2a148a06c793469813d3be2575ed8d'
+    if not portrait and digest != 'a19464e29b9c47e72f416e6ad3e443d1c36cf8bfd9b5c88268a8130014d2d505':
         raise ValueError('expected the pinned R26 runtime source')
     text = data.decode()
 
@@ -33,18 +35,21 @@ def read_code(root, out):
                extract('static inline unsigned shengUVTag('))
     (out/'runtime.inc').write_text(runtime)
     (out/'frame.inc').write_text(extract('static inline bool shengBlurIsFrame('))
-    (out/'select.inc').write_text(extract('static inline bool shengPairEligible(',
+    head = 'static inline uint8_t shengUVFamily(' if portrait else 'static inline bool shengPairEligible('
+    (out/'select.inc').write_text(extract(head,
                                           'static inline NMV2RenderPipelineState *shengPairChoose(')
                                   + extract('static inline NMV2RenderPipelineState *shengPairChoose('))
+    return portrait
 
 
 def check(source, packed):
     with tempfile.TemporaryDirectory(prefix='r26-gate-') as name:
         out = Path(name)
-        read_code(source, out)
+        portrait = read_code(source, out)
         tool = out/'gate'
         subprocess.run(['xcrun', 'clang++', '-std=c++20', '-O1', '-g', '-fobjc-arc',
                         '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                        '-DSHENG_TEST_PORTRAIT='+str(int(portrait)),
                         '-fno-sanitize-recover=all', '-framework', 'Foundation', '-I', out,
                         HERE/'r26_gate.mm', '-o', tool], check=True, timeout=90)
         cases = 0
@@ -58,6 +63,8 @@ def check(source, packed):
             cases += 1
 
         expected = {'R26': ('dual-r26', 2), 'R26B': ('dual-b26', 1), 'R26C': ('dual-c26', 1)}
+        if portrait and (packed/'package-R26D').is_dir():
+            expected = {'R26D': ('dual-r26', 2)}
         for label, (tag, mode) in expected.items():
             token = 'build-tag='+tag
             args = json.loads((packed/('package-'+label)/'efi/payload/payload.json').read_bytes())['kernel_args']

@@ -12,7 +12,53 @@ import sheng_refresh as display
 import sheng_rotation_paths as rotation
 from sheng_addon import require
 
-LABELS = ("R25T", "R26B", "R26C", "R26")
+LABELS = ("R25T", "R26B", "R26C", "R26", "R26D")
+PORTRAIT_STREAMS = {"fsemit": metal.emitted_valid, "fsmix": metal.mix_valid,
+                    "rotcost": metal.cost_valid}
+
+
+def kernel_tag(label):
+    # R26D deliberately uses R26's unmodified kernel and scheduling policy.
+    # A performance log alone cannot distinguish the two graphics builds.
+    return display.RELEASES["R26" if label == "R26D" else label].encode("ascii")
+
+
+def portrait_detail(rows, start, end, delta, geometry):
+    """Strictly align the new channels to fsuv; never equate a commit to a displayed frame."""
+    detail = {}
+    for group, valid in PORTRAIT_STREAMS.items():
+        matched = []
+        prior = None
+        keys = set(metal.SCHEMAS[group][1].split())
+        for ms, family, data in rows:
+            if family != group:
+                continue
+            require(type(ms) is int and ms >= 0 and type(data) is dict and set(data) == keys and
+                    all(type(x) is int and 0 <= x < 2**64 for x in data.values()) and
+                    0 < data["n"] < 2**32 and valid(data), "invalid R26D counters")
+            if prior is not None:
+                earlier_ms, before = prior
+                require(ms >= earlier_ms and before["n"] < data["n"] and
+                        all(before[k] <= data[k] for k in data), "R26D epoch mismatch")
+            if start <= data["n"] <= end:
+                if matched:
+                    require(valid({k: data[k]-matched[-1][2][k] for k in keys}), "torn R26D counters")
+                matched.append((ms, family, data))
+            prior = ms, data
+        require(len(matched) >= 2 and matched[0][2]["n"] == start and matched[-1][2]["n"] == end,
+                "missing R26D endpoints")
+        info = metal.summarize(matched)[group]
+        require(info["status"] == "observed", "invalid R26D interval")
+        detail[group] = info
+    emit = detail["fsemit"]["delta"]
+    mix = detail["fsmix"]["delta"]
+    require(emit["read"] == delta["slot3"] and emit["bound"] <= delta["tagged"] and
+            detail["fsemit"]["selected_draws"] == delta["active"] and
+            mix["mixed"] <= min(emit["read"], geometry["mixed"]) and
+            mix["tagged"] <= delta["tagged"], "different compositor endpoints")
+    if delta["reads"] == delta["slot3"]:
+        require(mix["mixed"] == geometry["mixed"], "different mixed sampler endpoints")
+    return detail
 
 
 def thermal(rows):
@@ -46,7 +92,7 @@ def window(rows, first, last, label):
     require(label in LABELS and 0 <= first < last and len(z) == last - first + 1,
             "need a contiguous counter window")
     require(z[0]["seq"] == first, "wrong anchor")
-    tag = display.RELEASES[label].encode("ascii")
+    tag = kernel_tag(label)
     require(all(perf.policy.matches_release(r, tag) and r["start_us"] == z[0]["start_us"] for r in z),
             "unexpected adaptive mode, record layout or boot clock")
     require(not any(r["panic_us"] or any(r["lost"]) for r in z), "panic or missed frames")
@@ -136,8 +182,11 @@ def uv(rows, start, end, label, *, portrait=None):
     require(info["status"] == "observed", "incomplete UV counters")
     delta = info["delta"]
     require(delta["reads"] == values["read"], "compositor and geometry samples have different bounds")
-    require((delta["active"] == delta["ready"] if label == "R26" else z[-1][2]["active"] == 0),
+    balanced = label in ("R26", "R26D")
+    require((delta["active"] == delta["ready"] if balanced else z[-1][2]["active"] == 0),
             "unexpected shader selection")
+    if label == "R26D":
+        result["portrait_detail"] = portrait_detail(rows, start, end, delta, values)
     if portrait is False and (values["read"] or delta["ready"]):
         state = "unexpected-rotation-in-landscape"
     elif not values["read"]:
@@ -149,7 +198,7 @@ def uv(rows, start, end, label, *, portrait=None):
     elif not delta["ready"]:
         state = "sampler-or-descriptor-rejected"
     else:
-        state = "switched" if label == "R26" else "eligible-control"
+        state = "switched" if balanced else "eligible-control"
     return dict(result, status=state, matched_draws=delta["ready"], selected_draws=delta["active"],
                 counters=delta)
 
@@ -162,7 +211,7 @@ def motions(rows, label):
     """
     require(label in LABELS and rows and len({r["start_us"] for r in rows}) == 1, "wrong boot")
     require(all(a["seq"] < b["seq"] for a, b in zip(rows, rows[1:])), "reordered capture")
-    require(all(perf.policy.matches_release(r, display.RELEASES[label].encode("ascii")) for r in rows),
+    require(all(perf.policy.matches_release(r, kernel_tag(label)) for r in rows),
             "wrong version or governor")
     indexed = {r["seq"]: r for r in rows}
     results = []
@@ -194,6 +243,8 @@ def motions(rows, label):
 def geometry_span(rows, label, portrait):
     """Take common submission endpoints from one fixed-orientation capture."""
     needed = ("blur", *rotation.GROUPS) + (() if label == "R25T" else ("fsuv",))
+    if label == "R26D":
+        needed += tuple(PORTRAIT_STREAMS)
     groups = {name: set() for name in needed}
     for _, family, obj in rows:
         if family in groups:

@@ -262,6 +262,8 @@ def build(args):
     check(records.get("ui_probe", False) is (args.ui_review is not None), "wrong R25 graphics plugin")
     interaction = refresh.profile(spec["kernel_args"]) in refresh.PAIRED
     check(records.get("interaction_probe", False) is interaction, "wrong R26 graphics plugin")
+    if os.environ.get("SHENG_R26D") == "1":
+        check(interaction and records.get("portrait_probe") is True, "missing R26D compositor")
     check((sheng_ui_policy.INTERACTION in kernel.read_bytes()) == interaction, "wrong interaction kernel")
     check(records.get("texture_probe", False) is (args.ui_review == "textures" or interaction),
           "wrong R25 texture observer")
