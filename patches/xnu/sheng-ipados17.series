@@ -1,0 +1,5 @@
+# sheng: keep the three legacy tablet patches in their original order. The adjacent series belongs to the fuxi phone.
+# Board patch paths, one per line in application order.
+zzyd-sheng-audio-addon-mount.patch
+zzye-sheng-cpu-idle.patch
+zzyf-sheng-amp.patch
