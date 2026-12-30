@@ -6,12 +6,22 @@
 
 - [目录与开发入口](docs/project-layout.md)列出各模块、补丁顺序和离线检查。运行 `python3 -B scripts/check-tablet-suite.py --list` 可以查看测试列表。
 - [图形配置](patches/tablet-gpu/series.toml)按功能分六级。R26E 全部图形功能选择 `SHENG_GRAPHICS_PROFILE=transitions`，已有连续版本开关仍可用。
-- [小米 13 功能对照](docs/fuxi-port.md)及[逐文件清单](docs/fuxi-files.tsv)按小米 13 的 `58bfdad` 核对 290 个同名路径，区分平板使用的代码与只供对照的文件。
+- [小米 13 对齐规则](docs/fuxi-port.md)以 `58bfdad` 为基准。[290 个同名路径](docs/fuxi-files.tsv)和[驱动内部 1,194 个文件](docs/fuxi-driver-files.tsv)分别标明用途与差异。
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
 - [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)保留系统原生认证和授权，尚未验证登录、下载、同步或实际投递。
 
 **保护双系统分区。** 使用上面的双系统构建流程。不要执行上游 macOS 的单系统安装或格式化命令，也不要向 Android 的 `userdata` 写入 iPadOS。
+
+## 如何查一个同名文件
+
+先看[驱动选择](drivers/README.md)、[补丁顺序](patches/README.md)或[脚本入口](scripts/README.md)。在仓库根目录运行以下命令即可查到具体文件。平板仓库的子模块需要已就绪。
+
+```sh
+python3 -B scripts/fuxi/alignment.py --explain scripts/build-qca-bluetooth.py
+```
+
+`usage` 表示这条路径是否被平板采用，`local_reference` 指出平板真正使用的实现或说明，`reason` 解释选择，`change_note` 解释增删改。上例的手机脚本只供对照，平板使用 [builders 下的版本](scripts/builders/build-qca-bluetooth.py)。新增平板适配优先写在单独文件中，必须改同名文件时写明原因。
 
 ## 版本记录
 

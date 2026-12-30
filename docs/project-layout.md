@@ -4,6 +4,8 @@ Start in the board checkout for the Wi-Fi Xiaomi Pad 6S Pro 12.4. The iPadOS dua
 
 ## Where to change code
 
+Keep the [fuxi reference paths](fuxi-port.md) available when reorganizing sheng tools. Start with [driver selection](../drivers/README.md), [active patch lists](../patches/README.md) and [same-name script routing](../scripts/README.md).
+
 | Task | Entry point | Implementation |
 | --- | --- | --- |
 | Hardware, devices and components | [board.toml](../board.toml) · [DTS](../dts/sheng.dts) | [Board sources](../package/) · [component pins](../.gitmodules) |
@@ -16,7 +18,7 @@ Start in the board checkout for the Wi-Fi Xiaomi Pad 6S Pro 12.4. The iPadOS dua
 | Host regression | [Suite](../scripts/check-tablet-suite.py) · [input audit](../tools/workspace/check_inputs.py) | [Host fixtures](../scripts/host/) · [integration checks](../scripts/checks/) · [tests](../tests/) |
 | Diagnostics | [Trace readers](../scripts/diagnostics/) · [experiments](../scripts/lab/) | Read individual usage before running hardware tools. They are separate from the host suite. |
 
-Keep commands invoked directly by the board profile, UniXNU or a release recipe at their published paths. Put a new helper with its subsystem. File names of moved utilities are unchanged. To locate an older command, use `git ls-files 'scripts/*/check-tablet-clock.py'` or `python3 -B scripts/check-tablet-suite.py --list`. Run a moved utility by its new path. There is no second copy at the old path. Some pinned driver comments still refer to historical test names. Look for `check-*-host.py` in [host](../scripts/host/), `check-log-formats.py` in [checks](../scripts/checks/) and `gen-qmp-dp-table.py` in [generators](../scripts/generators/).
+Keep commands invoked directly by the board profile, UniXNU or a release recipe at their published paths. Put a new helper with its subsystem. File names of moved utilities are unchanged. To locate an older command, use `git ls-files 'scripts/*/check-tablet-clock.py'` or `python3 -B scripts/check-tablet-suite.py --list`. Run a moved utility by its new path. Three old root names now hold the fuxi versions. The sheng Bluetooth, Iris and firmware callers explicitly select `scripts/builders/`. Some pinned driver comments still refer to historical test names. Look for `check-*-host.py` in [host](../scripts/host/), `check-log-formats.py` in [checks](../scripts/checks/) and `gen-qmp-dp-table.py` in [generators](../scripts/generators/).
 
 ## Patch ordering
 
@@ -43,6 +45,7 @@ Use Python 3.12 or later and the [local build prerequisites](r1-build.md). On ma
 
 ```sh
 : "${OUT:?Set OUT to a persistent results directory}"
+python3 -B scripts/fuxi/alignment.py
 python3 -B scripts/check-tablet-suite.py --list
 python3 -B scripts/check-tablet-suite.py --host-only \
   --only test_layout.py --only test_display_codegen.py --only test_inputs.py \
@@ -52,7 +55,7 @@ python3 -B tests/dual/run_offline.py
 
 The dual runner blocks Python socket connections and name lookups before importing test modules. It supports `--only test_release.py`. The suite accepts a unique filename or an exact path, for example `--only tests/tablet-display/replay.py`.
 
-For a full check, use the pinned UniXNU tree (`U`), fuxi checkout (`F`) and NativeMetal checkout (`M`). Generate `status.json` and the staged tree (`T`) for the **same** board checkout and a fresh `UNIXNU_OUT`. Keep the saved kernel manifest (`XNU_INPUTS`) and patched source checkout (`XNU_WORK`) for the selected OS. The CLI's `tree` step can retain old files in a reused output directory.
+For a full check, use the pinned UniXNU tree (`U`), the populated fuxi checkout at `58bfdad` (`F`) and NativeMetal checkout (`M`). Generate `status.json` and the staged tree (`T`) for the **same** board checkout and a fresh `UNIXNU_OUT`. Keep the saved kernel manifest (`XNU_INPUTS`) and patched source checkout (`XNU_WORK`) for the selected OS. The CLI's `tree` step can retain old files in a reused output directory.
 
 ```sh
 python3 -B tools/workspace/check_inputs.py --unixnu "$U" \

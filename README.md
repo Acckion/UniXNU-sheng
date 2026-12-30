@@ -10,7 +10,7 @@
 | --- | --- |
 | Locate scripts and tests | [Project layout and offline checks](docs/project-layout.md) · [Test runner](scripts/check-tablet-suite.py) |
 | Choose graphics features | [Cumulative profiles](patches/tablet-gpu/series.toml) · Use `SHENG_GRAPHICS_PROFILE=transitions` for R26E. Existing flag sets remain supported. |
-| What changed from Xiaomi 13 | [Feature map](docs/fuxi-port.md) · [290 source entries](docs/fuxi-files.tsv) |
+| What changed from Xiaomi 13 | [58bfdad alignment](docs/fuxi-port.md) · [290 paths](docs/fuxi-files.tsv) · [1,194 driver files](docs/fuxi-driver-files.tsv) |
 | Reproduce the build | [Local build and limits](docs/r1-build.md) · [Dual menu](docs/dual-menu.md) |
 | Check drivers | [GPU](docs/tablet-gpu.md) · [Graphics](docs/tablet-graphics.md) · [Input](docs/tablet-input.md) · [Wi-Fi](docs/tablet-network.md) |
 | Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |

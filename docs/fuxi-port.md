@@ -4,11 +4,42 @@ This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing
 
 The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the separate account, catalogue, synchronization and push acceptance gates.
 
+## How to compare files
+
+The reviewed snapshot is [Kerfand/UniXNU-fuxi at 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69). The [path register](fuxi-files.tsv) has all 290 Git entries at the same relative path, spelling, case and mode. Of these, 206 have the same Git object, 81 retain tablet-specific contents and 3 use a different pin. Additional sheng paths are allowed.
+
+| Directory | What to check |
+| --- | --- |
+| [drivers](../drivers/README.md) | 21 gitlinks. The [nested register](fuxi-driver-files.tsv) covers 1,194 files, including 38 with different blobs in the tablet kits. |
+| [patches](../patches/README.md) | 31 unchanged patches and one list. A tablet copy of a change may already be active under another name. |
+| [scripts](../scripts/README.md) | 49 paths. Follow the tablet caller when the same basename appears in two locations. |
+| [package](../package/) | 141 shared paths. The tablet keeps 62 hardware and OS adaptations, with notes after the source to preserve existing line numbers. |
+
+**Read the columns independently.** `usage` describes the same path on sheng. `selected` means a declared input or recipe dependency, `partial` means a subset of the component, `alternate` means another profile or workflow, `host` covers host tools, tests and documentation, and `reference` means the phone file is outside the tablet path. `resolution` and `local_reference` describe how the corresponding feature is handled. `comparison` and `change_note` explain structural differences. For example, the reference [AMP patch](../patches/xnu/fuxi-amp-edge.patch) has an identical, active [tablet counterpart](../patches/xnu-12377/zzyf-sheng-amp.patch).
+
+The nested register distinguishes compiler input (`source`), dependency receipt (`dependency`), object basename (`object`), tracked build input (`tracked`), declared source (`declared`), potentially conditional header (`include`) and recipe helper (`builder`). Saved build evidence comes from the earlier `7f6bdc6` tablet tree. Other files are host or support tools, metadata, reference material or alternate paths. `kit` identifies a NativeMetal kit path supplied separately for the dual runtime. `sheng_object` and `runtime_object` name the two pre-overlay source objects. No source row certifies a final link or a device test.
+
+## Editing and verification
+
+1. Keep the upstream filename and directory. Add new hardware behavior in a sheng file or an ordered tablet overlay. For a necessary change to a common file, give the reason in a `sheng vs fuxi:` comment and update the register.
+2. Use [module comments](../.gitmodules) and the nested register for pinned drivers. Strict JSON firmware manifests and the generated `unixnu.lock` use `change_note` in the path register so these machine formats remain valid.
+3. Run the layout check from a Git checkout with populated tablet submodules. Pass the pinned phone checkout with its recorded submodule objects for a direct second comparison. The audit never checks out a different commit.
+
+```sh
+python3 -B scripts/fuxi/alignment.py
+python3 -B scripts/fuxi/alignment.py --explain scripts/build-qcom-iris.py
+python3 -B scripts/fuxi/alignment.py --fuxi "$F" --metal "$M" --status "$OUT/status.json"
+python3 -B scripts/check-fuxi-port.py --fuxi "$F" --unixnu "$U" --metal "$M" \
+  --tree "$T" --status "$OUT/status.json"
+```
+
+The first two commands use the checked-in snapshots. The full check requires the [build inputs](r1-build.md) and an assembled tree with `.cache/xnu-work`. It checks 28 phone XNU changes, the selected tablet objects and the active board series. Compare the full ordered patch set with [check_inputs.py](../tools/workspace/check_inputs.py). For an upstream update, review the exact Git objects and module pins first. Update both inventories, the snapshot constants in [alignment.py](../scripts/fuxi/alignment.py), test expectations and any affected porting records together. The port checker's `--write` only refreshes reviewed bindings. It does not approve an unknown source tree.
+
 ## Scope and source history
 
-This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-dual). It combines the shared SM8550 work from [Kerfand/UniXNU-fuxi](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) with the tablet at [698dc1a](https://github.com/UniXNU/UniXNU-sheng/tree/698dc1a5cccd17b966b98baf5c7697938208160d). The last three changes between [5449614 and 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/compare/5449614749f2d9ea230fdf8d51f4c715a8a56bfe...6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) cover the graphics notes, license and port record. Driver pins stayed the same.
+The earlier ipados27-dual integration in the [sheng fork](https://github.com/Acckion/UniXNU-sheng/tree/ipados27-dual) combined the shared SM8550 work from [Kerfand/UniXNU-fuxi](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) with the tablet at [698dc1a](https://github.com/UniXNU/UniXNU-sheng/tree/698dc1a5cccd17b966b98baf5c7697938208160d). The last three changes between [5449614 and 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/compare/5449614749f2d9ea230fdf8d51f4c715a8a56bfe...6f0cb0da31890bd6b0b8b56804c2adaed4c3002c) cover the graphics notes, license and port record. Driver pins stayed the same.
 
-[check-fuxi-port.py](../scripts/check-fuxi-port.py) validates the reference tree ID, all **291 paths**, 21 gitlinks, 30 XNU patches and the selected tablet components. It compares the exact patch order, gitlinks, blob identities and clean reverse application of previously integrated changes. File counts include tests and metadata.
+The former comparison used 291 entries from `6f0cb0d`. The present target has 290 entries. The phone added `README_zh.md`, removed two XNU diffs and replaced the earlier preferences patch with a revised file under `patches/apple-auth-store/`. The tablet retains its own kernel sequence.
 
 | Index tag | Meaning |
 | --- | --- |
@@ -16,8 +47,8 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 | included, later-pin | The change passes reverse application or a reviewed newer revision is used. |
 | adapted, tablet | A board-specific translation or a local source in the same area. The local reference identifies the implementation to inspect. |
 | partial | A subset of the reference behavior. |
-| stock-services | Apple's operating system handles the corresponding service. The reference override is absent. |
-| excluded | Omitted changes, including phone authorization helpers, alternate foreground privileges and sandbox exceptions. |
+| stock-services | Apple's operating system handles the corresponding service. The phone override remains outside the selected runtime. |
+| excluded | Changes left out of the tablet build, including phone authorization helpers, alternate foreground privileges and sandbox exceptions. |
 | phone-only, unavailable | No matching tablet hardware, ABI or working implementation in this target. |
 | test-source, metadata, phone-evidence | Comparison material only. Phone results never count toward tablet acceptance. |
 
@@ -25,11 +56,11 @@ This is the ipados27-dual branch of the [sheng fork](https://github.com/Acckion/
 
 | Xiaomi 13 component | Tablet implementation | Host evidence and remaining work |
 | --- | --- | --- |
-| ArmCpu, AppleKeyStoreState, NativeIOA2Audio | Same core revisions | The OS resolves all three. Soft lock and software keys have different guarantees from Apple hardware. Test sound and state after reboot. |
+| ArmCpu, AppleKeyStoreState, NativeIOA2Audio | Same driver revisions | The OS resolves all three. Soft lock and software keys have different guarantees from Apple hardware. Test sound and state after reboot. |
 | Ath12kWifi, QcaBluetooth, ShengHidInput, ShengUfs | Same device revisions | [Station and AWDL](tablet-network.md), board input, shared supplies and the independent UFS window have separate tests. |
 | QcomDwc3, QcomIris | Updated to 7a21e1b4 and 3944d594 | USB host guard and role tests passed. See the video fixture note below. Test USB pairing and real video on the tablet. |
 | Adreno740, GopFramebuffer | 9bf91609 and 526b52c1 | Later than fuxi. CPU-table replay already applies. The tablet keeps its dual-panel timing and pixel format. |
-| NativeMetal | Core at 6e484f52, isolated runtime at 19d7e705 | [GPU policy](tablet-gpu.md) and [texture and compiler checks](tablet-graphics.md). No measured FPS, temperature or battery gain on R1. |
+| NativeMetal | Kit at 6e484f52, isolated runtime at 19d7e705 | [GPU policy](tablet-gpu.md) and [texture and compiler checks](tablet-graphics.md). No measured FPS, temperature or battery gain on R1. |
 | FuxiFtsTouch, QcomDsiDcsDisplay | ShengNovatekTouch and the sheng dual DSI path | K2 short taps and B1 fade restore retained. The tablet has a keyboard cover and two backlight channels. Do not use the phone canvas, touch map or OLED voltage commands. |
 | QcomCs35l41Audio | Tablet AudioReach path, audio=4 | Board-specific speaker and microphone routing. Host tests cover DMA timing and control. Verify speaker output, microphone permission and Bluetooth audio separately. |
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
@@ -97,9 +128,9 @@ The tablet uses its own 24A446 ABI, USB roles and paths. The Iris build selects 
 
 ## Integrated artifacts and source boundaries
 
-The [build procedure](r1-build.md) combines the tablet kernel, native graphics, verified local runtime, unchanged same-device root policy and Data seed, [the R3 loader](r3-handoff.md) and [two-entry selector](dual-menu.md). The fuxi single-system image writer, debug shell, credential assistant, APNs credential import and V57AP trust material are excluded. For diagnostics use the unprivileged [self-check](tablet-selfcheck.md) and local [service sample reducer](../scripts/checks/check-service-sample.py). The build scripts never invoke a tablet partition writer.
+The [build procedure](r1-build.md) combines the tablet kernel, native graphics, verified local runtime, unchanged same-device root policy and Data seed, [the R3 loader](r3-handoff.md) and [two-entry selector](dual-menu.md). The tablet build excludes the fuxi single-system writer, debug utilities, credential import and V57AP policy fixtures. Their source paths in the register are for reference. For diagnostics use the unprivileged [self-check](tablet-selfcheck.md) and local [service sample reducer](../scripts/checks/check-service-sample.py). The build scripts never invoke a tablet partition writer.
 
-The source index is pinned to the [BSD-2-Clause-Patent fuxi license](https://github.com/Kerfand/UniXNU-fuxi/blob/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c/LICENSE), identical to [LICENSE](../LICENSE). Notes in individual files name the original 5449614 import point where applicable. The six copied station and AWDL header or test blobs retain the original source content. The NativeMetal helpers are taken from the phone builder, the station state and hardware integration are tablet code, and local runtime patches are listed in [tablet-gpu.md](tablet-gpu.md). The menu is a separate [GPL-3.0 tool](../tools/dual-menu/COPYING). Consult the notices in [the brightness adapter](../scripts/appsync/LICENSE), the affected XNU files and each submodule before redistribution. This checkout contains no new private operating system, account, donor or firmware image.
+The source index is pinned to the [BSD-2-Clause-Patent fuxi license](https://github.com/Kerfand/UniXNU-fuxi/blob/58bfdad8572895ab0b5055d5af529b1aa25cfc69/LICENSE), identical to [LICENSE](../LICENSE). Notes in individual files name the original 5449614 import point where applicable. The six copied station and AWDL header or test blobs retain the original source content. The NativeMetal helpers are taken from the phone builder, the station state and hardware integration are tablet code, and local runtime patches are listed in [tablet-gpu.md](tablet-gpu.md). The menu is a separate [GPL-3.0 tool](../tools/dual-menu/COPYING). Consult the notices in [the brightness adapter](../scripts/appsync/LICENSE), the affected XNU files and each submodule before redistribution. This checkout contains no new private operating system, account, donor or firmware image.
 
 ## Update after R1 packaging
 

@@ -59,7 +59,7 @@ and feature counts do not measure this build.
 The [offline workflow](project-layout.md#validate-a-change) exercises the complete NativeMetal expansion for every profile. The [ordered input manifest](../patches/tablet-gpu/series.toml) also records the MSL transformation and header copies.
 
 Run from this device checkout on a Mac with Python 3.11+, Git, Xcode and
-the iOS 27 SDK. Set `U` to the pinned UniXNU checkout, `Y` to fuxi 6f0cb0d
+the iOS 27 SDK. Set `U` to the pinned UniXNU checkout, `Y` to fuxi `58bfdad` (or `6f0cb0d` for the historical GPU comparison)
 and `OS_ROOT` to a mounted 24A446 system root. The optional `--web` check
 uses Node and glslangValidator. Drop `--os-root` or `--fuxi` if unavailable.
 

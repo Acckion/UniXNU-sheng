@@ -12,7 +12,7 @@ Use an isolated local build directory on macOS with Xcode and the iOS 27 SDK, ar
 | --- | --- |
 | D | This device checkout with its submodules at the committed gitlinks |
 | U | [UniXNU e839161](https://github.com/UniXNU/UniXNU/tree/e839161d2405ef2fcb4bea26ba72e6203aabc1bf) with the selected SoC, drivers, kits, board firmware inputs and build caches |
-| F | [Kerfand fuxi 6f0cb0d](https://github.com/Kerfand/UniXNU-fuxi/tree/6f0cb0da31890bd6b0b8b56804c2adaed4c3002c), used only for comparisons |
+| F | [Kerfand fuxi 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69), with its pinned driver objects available for offline comparison |
 | M | Independent [NativeMetal 19d7e705](https://github.com/UniXNU/NativeMetal/tree/19d7e705ad716b3659908a7bc2eb7536de0b65e0) checkout |
 | UEFI, EDK2, FD | [R18A firmware inputs](r3-handoff.md#firmware-inputs-and-checks), including the matching panic font, approved 3 MiB sheng FD and the 32 MiB placement rule for 16 KiB XNU. |
 | KC, CACHE | Decompressed 24A446 J820AP kernelcache and the three corresponding original IPSW trust caches named in [build-mounted-runtime.py](../scripts/build-mounted-runtime.py) |

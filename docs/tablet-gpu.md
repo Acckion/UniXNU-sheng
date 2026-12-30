@@ -37,7 +37,7 @@ They do not establish boot compatibility on other systems.
 
 Run in this device checkout with Python 3.11 or newer, Git and Clang with
 ASan and UBSan. Set `U` to the pinned UniXNU checkout with both driver
-submodules populated. Set `Y` to Kerfand fuxi at 6f0cb0d.
+submodules populated. Set `Y` to Kerfand fuxi at `58bfdad`. The GPU check also accepts the earlier `6f0cb0d` fixture.
 Use the generated tree for the selected device. Omit `--fuxi` or `--tree`
 when those inputs are unavailable.
 
