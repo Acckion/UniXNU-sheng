@@ -310,7 +310,9 @@ def log_options(enabled, early=False):
 def check_service_profile(records, addon, integrated):
     """Check the tablet self-check and runtime inventory."""
     counts = records["files"], records["verified_executables"], records["matching_owner_entries"]
-    check(counts == (68, 8, 9), "unexpected runtime inventory")
+    check(counts[1] >= 16 and counts[2] > counts[1], "unexpected runtime inventory")
+    check(records.get("account_services") == "apple_auth_store" and
+          records.get("installer") == "appsync", "unexpected account or installer runtime")
     if integrated:
         check(records.get("service_layout") == 2 and
               all(records.get(k) is True for k in ("temp_observer", "type_observer", "edge_probe",

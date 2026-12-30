@@ -68,7 +68,8 @@ APPS = {
     'FaceTime': 'facetime', 'FindMy': 'findmy', 'MobileSMS': 'MobileSMS',
 }
 OS_CACHE = 'System/Library/xpc/launchd.plist'
-OWNER = {'org.unixnu.wifi.supplicant', tablet.LABEL}
+OWNER = {'org.unixnu.wifi.supplicant', tablet.LABEL, tablet.ANISETTED_LABEL}
+SAPD_LABEL = tablet.SAPD_LABEL
 DAEMONS = '/System/Library/LaunchDaemons/'
 STOCK_PROBE = DAEMONS + 'com.apple.backboardd.plist'
 OWNER_PROBE = DAEMONS + tablet.JOB
@@ -98,7 +99,7 @@ def path(job):
 def index(cache):
     # Several unrelated stock jobs have alternative files with the same label.
     # Compare every one by its original path, enforcing uniqueness on selected jobs.
-    selected = OWNER | {
+    selected = OWNER | {SAPD_LABEL} | {
         'com.apple.' + name for members in GROUPS.values() for name in members.split()}
     jobs = {}
     for key, job in cache['LaunchDaemons'].items():
@@ -186,12 +187,12 @@ def resources(root, system):
                 downloaded_jetpack_cache='unobserved', container_access='unobserved')
 
 
-def compare_cache(system, candidate):
+def compare_cache(system, candidate, owners=None):
     require(set(system) == set(candidate) and all(value == candidate[key] for key, value in system.items()
                                                   if key != 'LaunchDaemons'), 'system cache metadata changed')
     base = index(system)
     current = index(candidate)
-    owners = OWNER.copy()
+    owners = set(OWNER if owners is None else owners)
     require(set(current) == set(base) | owners, 'missing or unexpected launch jobs')
     changed = {}
     additions = {'/System/Library/LaunchDaemons/' + name + '.plist' for name in owners}
@@ -297,27 +298,65 @@ def check_mount_probe(image):
 def check_addon(root, system, addon):
     check_probe_base(root)
     entries = read(addon)
-    owners = OWNER.copy()
-    forbidden = ('appsync/', 'sheng-b1/', 'lib/', 'bin/', 'coreservices/', 'apple-auth/', 'Applications/')
-    require(not any(n.startswith(forbidden) for n in entries), 'unexpected service or application tree')
+    sapd = 'bin/unixnu-sapd' in entries or 'daemons/' + SAPD_LABEL + '.plist' in entries
+    require(('bin/unixnu-sapd' in entries) == ('daemons/' + SAPD_LABEL + '.plist' in entries),
+            'partial sapd runtime')
+    owners = OWNER | ({SAPD_LABEL} if sapd else set())
+    allowed = ('addons/', 'wifi-bin/', 'bluetooth-bin/', 'bluetooth-lib/', 'etc/wifi/', 'xpc/',
+               'daemons/', 'sheng-backlight/', 'firmware/', 'wallpaper/', 'wallpaper-834/',
+               'wallpaper-floating/', 'wallpaper-floating-834/', 'lib/', 'bin/', 'appsync/')
+    require(all(n.startswith(allowed) for n in entries), 'unexpected service or application tree')
     require({n for n in entries if n.startswith('xpc/')} == {'xpc/launchd.plist', 'xpc/launchd.plist.sig'},
             'launch cache and detached signature required')
     require(entries['xpc/launchd.plist.sig'][1], 'empty cache signature')
     candidate = plistlib.loads(entries['xpc/launchd.plist'][1])
-    jobs, changed = compare_cache(system, candidate)
+    jobs, changed = compare_cache(system, candidate, owners)
     require({n for n in entries if n.startswith('daemons/')} == {'daemons/' + n + '.plist' for n in owners},
             'unexpected owner jobs')
+    owner_paths = {
+        'org.unixnu.wifi.supplicant': 'wifi-bin/unixnu-wpa_supplicant',
+        tablet.LABEL: 'wifi-bin/sheng-selfcheck',
+        tablet.ANISETTED_LABEL: 'bin/unixnu-anisetted',
+        SAPD_LABEL: 'bin/unixnu-sapd',
+    }
     for label in owners:
         file = label + '.plist'
         key, job = jobs[label]
         require(key == '/System/Library/LaunchDaemons/' + file and
                 job == plistlib.loads(entries['daemons/' + file][1]), 'launch job differs from addon')
         exe = path(job)
-        require(exe.startswith('/usr/libexec/') and entries['wifi-bin/' + Path(exe).name][0] == 0o755,
-                'missing executable for ' + label)
+        require(exe.startswith('/usr/libexec/') and owner_paths[label].split('/', 1)[1] == Path(exe).name
+                and entries[owner_paths[label]][0] == 0o755, 'missing executable for ' + label)
     require(jobs[tablet.LABEL][0] == OWNER_PROBE and
             jobs[tablet.LABEL][1] == plistlib.loads((tablet.HERE / 'tablet-selfcheck' / tablet.JOB).read_bytes()),
             'unexpected startup privileges')
+    auth_plists = {
+        tablet.ANISETTED_LABEL: tablet.HERE.parent / 'drivers/AppleAuthStore/anisetted/org.unixnu.anisetted.plist',
+        SAPD_LABEL: tablet.HERE.parent / 'drivers/AppleAuthStore/sapd/org.unixnu.sapd.plist',
+    }
+    for label, plist_path in auth_plists.items():
+        if label == SAPD_LABEL and not sapd:
+            continue
+        require(entries['daemons/' + label + '.plist'][1] == plist_path.read_bytes(),
+                'unexpected account service plist')
+    require(entries.get('lib/libunixnu_apple_auth_store.dylib', (None,))[0] == 0o755 and
+            entries.get('bin/unixnu-anisetted', (None,))[0] == 0o755, 'missing AppleAuthStore runtime')
+    auth_exact = {'lib/libunixnu_apple_auth_store.dylib', 'bin/unixnu-anisetted'}
+    if sapd:
+        auth_exact |= {'bin/unixnu-sapd', 'bin/unixnu-fp-engines/libCoreFP.so',
+                       'bin/unixnu-fp-engines/libstoreapi.so', 'bin/unixnu-fp-engines/AOSKit_x86_64.zlib'}
+    require({n for n in entries if n.startswith(('lib/', 'bin/'))} == auth_exact,
+            'unexpected account runtime tree')
+    appsync_execs = {
+        'appsync/lib/UniXNUAppSync.dylib', 'appsync/lib/libunixnu-ldid.dylib',
+        'appsync/libexec/unixnu-appinst', 'appsync/libexec/installd',
+        'appsync/helper/com.apple.MobileInstallationHelperService',
+        'appsync/coreservices/SpringBoard.app/SpringBoard',
+    }
+    require(all(entries.get(n, (None,))[0] == 0o755 for n in appsync_execs), 'missing AppSync executable overlay')
+    for marker in ('appsync/helper/UniXNUAppSync.runtime',
+                   'appsync/coreservices/SpringBoard.app/UniXNUAppSync.runtime'):
+        require(entries.get(marker) == (0o644, b'24A446\n'), 'missing AppSync runtime marker')
     exact = {'wifi-bin/sheng-selfcheck', 'wifi-bin/unixnu-wpa_supplicant'}
     require({p for p in entries if p.startswith('wifi-bin/')} == exact,
             'unexpected executable overlay')
@@ -338,13 +377,14 @@ def check_kernel(image, args):
                  b'qcom_iris_encoder_start_input', b'qcom_dwc3_usb_host_attached',
                  b'wifi-net: event subscription', b'armcpu-psci-idle=2',
                  b'gpu-ifpc=0 gpu-dcvs-boost-ms=200 gpu-dcvs-hid-boost=1', b'edge-pe-spill=1', b'sheng-batt-notify',
-                 b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ', b' platform-sleep-psci=0 platform-sleep-wake-after=15 '):
+                 b' armcpu-spi-ipi=1 armcpu-self-ipi=1 ', b' platform-sleep-psci=0 platform-sleep-wake-after=15 ',
+                 b'appsync=1 ios-auth-compat=1 ios-store-compat=1 unixnu-fp-pager=1',
+                 b'libunixnu_apple_auth_store.dylib', b'/usr/libexec/unixnu-anisetted',
+                 b'/private/var/ngpu/appsync/', b'/usr/libexec/unixnu-appinst', b'[appsync-trust]'):
         require(text in image, 'missing tablet policy ' + text.decode())
     check_mount_probe(image)
     b1.verify_kernel(image)
-    for text in (b'/private/var/ngpu/appsync/', b'/private/var/ngpu/sheng-b1/', b'libunixnu_ios_auth_compat.dylib',
-                 b'/usr/libexec/unixnu-anisetted', b'/usr/libexec/unixnu-appinst'):
-        require(text not in image, 'unexpected legacy runtime path')
+    require(b'libunixnu_ios_auth_compat.dylib' not in image, 'legacy account overlay in kernel')
     selected = {}
     for arg in args:
         key, _, value = arg.partition('=')
@@ -359,8 +399,8 @@ def check_kernel(image, args):
                 'offline-legacy-unit-scale': '2',
                 'als': '1', 'adsp': '2', 'dp': '1', 'platform-sleep': '1'}
     require(all(selected.get(k) == v for k, v in expected.items()), 'unexpected tablet boot profile')
-    forbidden = {'gpu-dcvs-boost-ms', 'data-reset', 'autoreset', 'passcode-reset', 'appsync', 'svc', 'disable-jobs', 'enable-jobs',
-                 'ios-auth-compat', 'vmm-hide', 'aks-data-identity', 'aks-keybag', 'armcpu-spi-ipi',
+    forbidden = {'gpu-dcvs-boost-ms', 'data-reset', 'autoreset', 'passcode-reset', 'svc', 'disable-jobs', 'enable-jobs',
+                 'vmm-hide', 'aks-data-identity', 'aks-keybag', 'armcpu-spi-ipi',
                  'armcpu-self-ipi', 'platform-sleep-psci', 'platform-sleep-wake-after', 'dp-uor', 'qsh-ro', 'bt-awdl-coex', 'bt-pace'}
     require(not forbidden.intersection(selected), 'unexpected boot override')
     return dict(kernel_sha256=hashlib.sha256(image).hexdigest(), profile=expected, job_visibility_probe=tablet.LABEL,

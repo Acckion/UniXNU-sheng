@@ -275,7 +275,7 @@ ramdisk_max_bytes = 199229440
 ["os_overrides"."ipados-26.5.2-23F84"]
 "remove" = ["payload.install", "payload.root_policies", "payload.runtime", "kernel.prelink.roots", "kernel.embedded_components"]
 
-# sheng: the active tablet series keeps the approved 35 board patches. Do not append
+# sheng: the active tablet series keeps the approved 39 board patches. Do not append
 # the phone series or a second copy of a patch already provided by the core.
 # This branch targets an existing 256 GiB darwin partition on the 1 TB board.
 # The core's legacy table name only supplies image sizing. Never flash userdata.
@@ -362,8 +362,8 @@ lba_bytes = 4096
 
 ["os_overrides"."ipados-27.0.1-24A446"."payload"."runtime"]
 tool = "device:scripts/build-sheng-runtime.py"
-appsync = false
-apple_auth_compat = false
+appsync = true
+apple_auth_compat = true
 
 ["os_overrides"."ipados-27.0.1-24A446"."kernel"]
 # sheng vs fuxi: use the same device series entry for the J820AP dual target.

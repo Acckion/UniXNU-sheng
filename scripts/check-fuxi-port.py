@@ -25,7 +25,7 @@ LATER = {'Adreno740': '9bf91609', 'GopFramebuffer': '526b52c1', 'NativeMetal': M
 # display/HID build. It must not also enable the phone's full DSP component.
 EMBEDDED = {'QcomQshSensors'}
 SUBSTITUTES = {
-    'AppleAuthStore': ('stock-services', 'docs/apple-services.md'),
+    'AppleAuthStore': ('tablet', 'scripts/build-sheng-runtime.py'),
     'FuxiCamera': ('unavailable', 'package/CameraProbe.cpp'),
     'FuxiFtsTouch': ('tablet', 'drivers/ShengNovatekTouch'),
     'QcomCs35l41Audio': ('tablet', 'package/AudioProbe.cpp'),
@@ -53,10 +53,10 @@ PATCH = {
     'adreno-sandbox': ('excluded', 'docs/tablet-graphics.md'),
     'vmm-present-proc-filter': ('excluded', 'docs/apple-services.md'),
     'jetpack-cache-sandbox': ('excluded', 'docs/apple-services.md'),
-    'apple-auth-store-inject': ('stock-services', 'docs/apple-services.md'),
-    'apple-auth-store-mount': ('stock-services', 'docs/apple-services.md'),
-    'appsync-runtime': ('stock-services', 'docs/apple-services.md'),
-    'appsync-user-trust': ('stock-services', 'docs/apple-services.md'),
+    'apple-auth-store-inject': ('adapted', XNU + 'fuxi-apple-auth-store-inject.patch'),
+    'apple-auth-store-mount': ('adapted', XNU + 'fuxi-apple-auth-store-mount.patch'),
+    'appsync-runtime': ('same', XNU + 'fuxi-appsync-runtime.patch'),
+    'appsync-user-trust': ('same', XNU + 'fuxi-appsync-user-trust.patch'),
 }
 SAME_FILE = {('package/'+n):('package/fuxi-wifi/'+n) for n in ('WifiStateMachine.h', 'WifiScanPolicy.h')}
 SAME_FILE.update({('package/'+n):('package/'+n) for n in
@@ -78,7 +78,7 @@ BOARD = {
     'ShengQrtr.h': 'package/ShengQrtr.c',
     'jb/FuxiDisplayWake.m': 'scripts/sheng/brightness/BacklightMode.m',
 }
-REFUSED = {'scripts/build-appsync.py', 'scripts/build-debug-ssh.py', 'package/jb/FuxiPasscode.m',
+REFUSED = {'scripts/build-debug-ssh.py', 'package/jb/FuxiPasscode.m',
            'package/fuxi-sh.m'}
 
 
@@ -133,9 +133,7 @@ def main():
     selected = {e['id'] for e in report['components']}
     used = EXACT | set(LATER) | {'ShengNovatekTouch', 'DarwinBoot', 'ArmDTPlatform'}
     need(used <= selected and selected.isdisjoint(set(SUBSTITUTES) | EMBEDDED), 'device selections differ')
-    need('install' not in board['payload'] and not board['payload']['runtime']['appsync']
-         and not board['payload']['runtime']['apple_auth_compat'],
-         'unexpected install or account override')
+    need('install' not in board['payload'], 'unexpected install profile')
     order = [Path(p).name for p in report['patch_order']]
     rules = set(alignment.series_paths(HERE, alignment.DUAL))
     modules = {e['name']: e for e in report['modules'] if e['kind'] == 'driver'}

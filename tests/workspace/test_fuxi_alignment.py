@@ -99,7 +99,7 @@ class Coverage(unittest.TestCase):
                             (audit.DUAL, 'reference'),
                             ('patches/xnu/fuxi-cpu-idle.patch', 'reference'),
                             ('patches/xnu/fuxi-platform-sleep.patch', 'selected'),
-                            ('patches/xnu/fuxi-appsync-user-trust.patch', 'selected')):
+                            ('patches/xnu/fuxi-appsync-user-trust.patch', 'reference')):
             changed = {**self.top, name: dict(self.top[name], usage=usage)}
             with self.subTest(name=name), self.assertRaises(ValueError):
                 audit.check_routes(BOARD, changed)
@@ -111,7 +111,7 @@ class Coverage(unittest.TestCase):
             ('ipados-17.7.11-21H461', audit.IPADOS17, 3),
             ('ipados-26.5.2-23F84', audit.LEGACY, 27),
             ('macos-27.3-26C5035r', audit.LEGACY, 27),
-            ('ipados-27.0.1-24A446', audit.DUAL, 35),
+            ('ipados-27.0.1-24A446', audit.DUAL, 39),
         ):
             override = config['os_overrides'].get(system, {}).get('kernel', {})
             routes = override.get('patch_series', defaults)
@@ -119,7 +119,7 @@ class Coverage(unittest.TestCase):
                 self.assertEqual([p for p in routes if p.startswith('device:')], ['device:' + manifest])
                 self.assertEqual(len(audit.series_paths(BOARD, manifest)), count)
         self.assertEqual(audit.DUAL, 'patches/xnu/series')
-        self.assertEqual(len(audit.SHARED), 9)
+        self.assertEqual(len(audit.SHARED), 13)
 
     def test_reject_split_duplicate_and_escaping_patches(self):
         with tempfile.TemporaryDirectory() as tmp:

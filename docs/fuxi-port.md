@@ -6,12 +6,12 @@ The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a l
 
 ## How to compare files
 
-The reviewed snapshot is [Kerfand/UniXNU-fuxi at 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69). The [path register](fuxi-files.tsv) has all 290 Git entries at the same relative path, spelling, case and mode. Of these, 205 have the same Git object, 82 retain tablet-specific contents and 3 use a different pin. Additional sheng paths are allowed.
+The reviewed snapshot is [Kerfand/UniXNU-fuxi at 58bfdad](https://github.com/Kerfand/UniXNU-fuxi/tree/58bfdad8572895ab0b5055d5af529b1aa25cfc69). The [path register](fuxi-files.tsv) has all 290 Git entries at the same relative path, spelling, case and mode. Of these, 202 have the same Git object, 85 retain tablet-specific contents and 3 use a different pin. Additional sheng paths are allowed.
 
 | Directory | What to check |
 | --- | --- |
 | [drivers](../drivers/README.md) | 21 gitlinks. The [nested register](fuxi-driver-files.tsv) covers 1,194 files, including 38 with different blobs in the tablet kits. |
-| [patches](../patches/README.md) | 31 unchanged patches and one adapted device list. iPadOS 27 directly uses nine of the shared XNU files. |
+| [patches](../patches/README.md) | 29 unchanged patches, two adapted AppleAuthStore hooks and one adapted device list. iPadOS 27 directly uses thirteen shared XNU files. |
 | [scripts](../scripts/README.md) | 49 paths. Follow the tablet caller when the same basename appears in two locations. |
 | [package](../package/) | 141 shared paths. The tablet keeps 62 hardware and OS adaptations, with notes after the source to preserve existing line numbers. |
 
@@ -47,7 +47,6 @@ The former comparison used 291 entries from `6f0cb0d`. The present target has 29
 | included, later-pin | The change passes reverse application or a reviewed newer revision is used. |
 | adapted, tablet | A board-specific translation or a local source in the same area. The local reference identifies the implementation to inspect. |
 | partial | A subset of the reference behavior. |
-| stock-services | Apple's operating system handles the corresponding service. The phone override remains outside the selected runtime. |
 | excluded | Changes left out of the tablet build, including phone authorization helpers, alternate foreground privileges and sandbox exceptions. |
 | phone-only, unavailable | No matching tablet hardware, ABI or working implementation in this target. |
 | test-source, metadata, phone-evidence | Comparison material only. Phone results never count toward tablet acceptance. |
@@ -66,11 +65,11 @@ The former comparison used 291 entries from `6f0cb0d`. The present target has 29
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [Stock services](apple-services.md) | The tablet uses the system account and installation services. |
+| AppleAuthStore | [Pinned compatibility runtime](apple-services.md) | The tablet runtime builds `libunixnu_apple_auth_store.dylib`, `unixnu-anisetted` and optional `unixnu-sapd` from the pinned submodule. Host staging is checked; device account behavior remains unverified. |
 
 ## Kernel, clocks and memory
 
-The [ordered series](../patches/xnu/series) selects the original fuxi CPU idle, AMP, pager release, Edge matrix, Prime, PSCI idle, CCIDX, overhead removal and memory exclusion diffs in the existing tablet order. See [kernel manifests](../patches/README.md) for other profiles. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
+The [ordered series](../patches/xnu/series) selects the original fuxi CPU idle, AMP, pager release, Edge matrix, Prime, PSCI idle, CCIDX, overhead removal and memory exclusion diffs in the existing tablet order, plus the AppleAuthStore injection and mount hooks and the AppSync runtime and user-trust changes. The two AppleAuthStore hook files are adapted to replace the generic shared blocks in this tree. See [kernel manifests](../patches/README.md) for other profiles. Prime reservation now requires GPU busy of at least 250 per thousand. CPU idle, PSCI idle, pager release, entitlement reporting and fatal handling of decryption failures are already in the assembled tree. For Jetsam, keep the 256 MiB lower bound and omit the extra trace. The 24 MHz kernel clock derives from the 19.2 MHz counter. User time follows XNU's clock trap. The release carries no replacement signed time page. Audio timing is checked at both frequencies.
 
 AS1 through R17 used a 4.75 GiB window. [R18A](r18-monitoring.md) adopts the [fuxi handoff fields](https://github.com/Kerfand/UniXNU-fuxi/blob/911327155c262359f58d28c087629714cbea505e/board.toml#L272-L279) with the sheng 16 GiB firmware map and a fixed 10 GiB XNU window. Both tables hold 64 entries. XNU can exclude holes. Neither XNU nor the GPU probe claims the outside entries on this build. Keep the audio, display and FastRPC DMA owners intact.
 

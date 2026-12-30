@@ -1,7 +1,7 @@
-# sheng vs fuxi: keep the device:patches/xnu/series entry, but apply the tablet's 35 patches in the tested order.
-# The nine fuxi-* entries are byte-identical to previously selected tablet copies.
+# sheng vs fuxi: keep the device:patches/xnu/series entry, but apply the tablet's 39 patches in the tested order.
+# The thirteen fuxi-* entries follow the pinned reference; the two AppleAuthStore hooks are adapted for the tablet layout.
 # Use sheng-* for J820AP startup, independent darwin storage, power, display and diagnostics.
-# Omit V57AP-only providers and alternate account and installation overlays.
+# Include the 24A446 AppleAuthStore compatibility and AppSync runtime.
 # The UFS driver overlay is applied separately by build-sheng-dual-ufs.py.
 fuxi-cpu-idle.patch
 fuxi-amp-edge.patch
@@ -13,6 +13,10 @@ sheng-exit-latency.patch
 sheng-unnest-trace.patch
 sheng-wifi-launchd-cache.patch
 sheng-bluetooth-runtime.patch
+fuxi-appsync-user-trust.patch
+fuxi-appsync-runtime.patch
+fuxi-apple-auth-store-mount.patch
+fuxi-apple-auth-store-inject.patch
 sheng-main-thread-profile.patch
 sheng-cache-input-diagnostic.patch
 sheng-bluetooth-exit-diagnostic.patch

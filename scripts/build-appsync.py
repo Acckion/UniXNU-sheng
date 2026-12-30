@@ -6,6 +6,8 @@ against the V57AP OS executables (installd, MobileInstallationHelperService, Spr
 without hardcoding J820AP SHA-256 pins or patching backboardd (fuxi hooks backboardd
 brightness inside NativeAdrenoMetalPlugin.mm).
 """
+# sheng vs fuxi: run the same reviewed adapter builder for sheng and report a tablet build.
+
 import argparse
 import hashlib
 import importlib.util
@@ -192,7 +194,7 @@ def build(unixnu, os_root, output, pagesize=16384):
             shutil.move(work / directory, previous)
         (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
 
-    print(f'PASS: fuxi AppSync 24A446 adapter built ({len(files)} signed files, {len(system_executables)} nested system Mach-Os)')
+    print(f'PASS: sheng AppSync 24A446 adapter built ({len(files)} signed files, {len(system_executables)} nested system Mach-Os)')
 
 
 def main():

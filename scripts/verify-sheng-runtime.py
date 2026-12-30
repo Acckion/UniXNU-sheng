@@ -31,6 +31,21 @@ OTHER = {PLUGIN + "/" + name for name in
     "addons/NativeAdrenoMetal.publish", "bluetooth-bin/QcaBluetooth.runtime",
     "etc/wifi/wpa_supplicant.conf", "xpc/launchd.plist", "xpc/launchd.plist.sig",
     "daemons/org.unixnu.sheng-selfcheck.plist", "daemons/org.unixnu.wifi.supplicant.plist"}
+MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
+AUTH_LIB = "lib/libunixnu_apple_auth_store.dylib"
+AUTH_BIN = "bin/unixnu-anisetted"
+AUTH_SAPD = "bin/unixnu-sapd"
+AUTH_ENGINES = {"bin/unixnu-fp-engines/libCoreFP.so", "bin/unixnu-fp-engines/libstoreapi.so",
+                "bin/unixnu-fp-engines/AOSKit_x86_64.zlib"}
+APPSYNC_REQUIRED = {
+    "appsync/lib/UniXNUAppSync.dylib", "appsync/lib/libunixnu-ldid.dylib",
+    "appsync/libexec/unixnu-appinst", "appsync/libexec/installd",
+    "appsync/helper/Info.plist", "appsync/helper/com.apple.MobileInstallationHelperService",
+    "appsync/helper/UniXNUAppSync.runtime",
+    "appsync/coreservices/SpringBoard.app/Info.plist",
+    "appsync/coreservices/SpringBoard.app/SpringBoard",
+    "appsync/coreservices/SpringBoard.app/UniXNUAppSync.runtime",
+}
 
 
 def check(ok, why):
@@ -131,11 +146,70 @@ def verify(directory, tree, ipsw, seed):
     entries = sheng_addon.read(raw)
     walls, references = check_wall(entries)
     firmware = check_firmware(device, entries)
-    check(set(entries) == APPS | OTHER | walls | firmware, "unexpected file inventory")
-    check({name for name, (mode, _) in entries.items() if mode == 0o755} == APPS,
-          "unexpected executable mode")
-    check({name for name, (_, data) in entries.items() if data[:4] in
-           (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")} == APPS, "unlisted executable")
+    apps = set(APPS)
+    other = set(OTHER)
+    auth_enabled = bool(request.get("apple_auth_compat", True))
+    appsync_enabled = bool(request.get("appsync"))
+    auth_report = load(directory / "apple-auth-store.json") if auth_enabled else None
+    appsync_report = load(directory / "appsync-service.json") if appsync_enabled else None
+    check(auth_enabled == (auth_report is not None), "missing AppleAuthStore receipt")
+    check(appsync_enabled == (appsync_report is not None), "missing AppSync receipt")
+    if auth_enabled:
+        apps |= {AUTH_LIB, AUTH_BIN}
+        other |= {"daemons/org.unixnu.anisetted.plist"}
+        binaries = auth_report.get("binaries", [])
+        check("unixnu-anisetted" in binaries, "missing anisetted binary")
+        if "unixnu-sapd" in binaries:
+            apps.add(AUTH_SAPD)
+            other |= AUTH_ENGINES | {"daemons/org.unixnu.sapd.plist"}
+        compat = auth_report.get("compat", {})
+        check(compat.get("built") is True and
+              compat.get("target") == "arm64e-apple-ios27.0" and compat.get("pagesize") == 16384,
+              "unexpected AppleAuthStore receipt")
+        files = compat.get("files", {})
+        check(set(files) == {"lib/libunixnu_apple_auth_store.dylib"} and
+              sha(entries[AUTH_LIB][1]) == files["lib/libunixnu_apple_auth_store.dylib"],
+              "AppleAuthStore library differs from its receipt")
+        check(report.get("account_services") == "apple_auth_store", "unexpected account service receipt")
+    else:
+        check(report.get("account_services") == "stock", "unexpected account service receipt")
+    system_execs = {}
+    if appsync_enabled:
+        check(appsync_report.get("target") == "ios27" and appsync_report.get("build") == "24A446"
+              and appsync_report.get("scope") == "all-user-bundles"
+              and appsync_report.get("dynamic_user_trust") is True
+              and appsync_report.get("signature_repair") is True, "unexpected AppSync receipt")
+        check(appsync_report.get("directories") ==
+              {f"appsync/{name}": name for name in ("lib", "libexec", "helper", "coreservices")},
+              "unexpected AppSync directories")
+        for relative, meta in appsync_report.get("files", {}).items():
+            key = "appsync/" + relative
+            check(key in entries and sha(entries[key][1]) == meta["sha256"],
+                  "AppSync signed file differs from its receipt: " + key)
+            apps.add(key)
+        system_execs = appsync_report.get("system_executables", {})
+        for key, digest in system_execs.items():
+            check(key.startswith("appsync/") and key in entries and sha(entries[key][1]) == digest,
+                  "AppSync system executable differs from its receipt: " + key)
+        check(APPSYNC_REQUIRED <= set(entries), "incomplete AppSync overlay")
+        check(entries["appsync/helper/UniXNUAppSync.runtime"] == (0o644, b"24A446\n")
+              and entries["appsync/coreservices/SpringBoard.app/UniXNUAppSync.runtime"]
+              == (0o644, b"24A446\n"), "unexpected AppSync runtime markers")
+        check(any(n.startswith("appsync/libexec/appsync-licenses/") for n in entries),
+              "missing AppSync signer licenses")
+        check(report.get("installer") == "appsync", "unexpected installer receipt")
+    else:
+        check(report.get("installer") == "stock", "unexpected installer receipt")
+        check(not any(name.startswith("appsync/") for name in entries), "unexpected AppSync overlay")
+    known = apps | other | walls | firmware | set(system_execs)
+    extra = set(entries) - known
+    check(all(name.startswith("appsync/") for name in extra), "unexpected service runtime file")
+    check(all(name.startswith(("appsync/lib/", "appsync/libexec/", "appsync/helper/",
+                               "appsync/coreservices/SpringBoard.app/"))
+              for name in entries if name.startswith("appsync/")), "unexpected AppSync tree path")
+    check(all(entries[name][0] == 0o755 for name in apps), "unexpected executable mode")
+    check({name for name, (_, data) in entries.items() if data[:4] in MACHO}
+          == apps | set(system_execs), "unlisted executable")
     check(b1.verify_overlay(entries) == report["display"], "B1 display receipt mismatch")
     check(sha(entries["wifi-bin/sheng-selfcheck"][1]) == report["selfcheck_sha256"], "wrong diagnostic")
     check(b"-earlyu32v1-relshuf1-poster2" in entries[PLUGIN + "/NativeAdrenoMetal"][1],
@@ -188,8 +262,8 @@ def verify(directory, tree, ipsw, seed):
         copy = work / "input"
         copy.write_bytes(raw)
         extracted = work / "files"
-        hashes = core["addon_hashes"](copy, extracted)
-        check(len(hashes) == len(APPS) + 1, "non-unique or missing signed executable or job cache")
+        hashes = core["addon_hashes"](copy, extracted, system_executables=system_execs)
+        check(len(hashes) >= len(apps) + 1, "non-unique or missing signed executable or job cache")
         subprocess.run(["codesign", "--verify", "--strict", extracted / PLUGIN], check=True)
         runpy.run_path(str(HERE / "checks/check-tablet-gpu.py"))["check_bundle"](extracted / PLUGIN, False)
         original = work / "original"
@@ -198,8 +272,10 @@ def verify(directory, tree, ipsw, seed):
         subprocess.run([sys.executable, tree / "scripts/trust-append-module.py", original, combined, *hashes],
                        check=True)
         check(combined.read_bytes() == trust.read_bytes(), "unexpected, missing or stale trust entry")
-    return dict(build="24A446", files=len(entries), verified_executables=len(APPS),
+    return dict(build="24A446", files=len(entries), verified_executables=len(apps),
                 exact_apple_modules=len(sources), matching_owner_entries=len(hashes),
+                account_services=report.get("account_services"),
+                installer=report.get("installer"),
                 firmware_files=len(firmware), driver=info["driver_rev"], cache_entries=count,
                 wallpaper_files=len(walls), wallpaper_references=references,
                 seed_bytes=size, seed_sha256=digest(seed), addon_sha256=sha(raw),

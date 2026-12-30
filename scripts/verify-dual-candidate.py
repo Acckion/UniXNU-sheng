@@ -393,8 +393,11 @@ def main():
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
-                and (runtime['files'], runtime['firmware_files'], runtime['cache_entries'],
-                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (68, 7, 384, 42, 612),
+                and runtime.get('account_services') == 'apple_auth_store'
+                and runtime.get('installer') == 'appsync'
+                and runtime['files'] == len(read_addon(actual[payload.KERNEL + '.gpuaddon']))
+                and (runtime['firmware_files'], runtime['cache_entries'],
+                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (7, 384, 42, 612),
                 'wrong runtime revision or incomplete archive')
         saved = w / 'services.json'
         subprocess.run([sys.executable, '-B', HERE / 'check-apple-services.py',
