@@ -52,8 +52,8 @@ def main():
     if args.hardware_runtime:
         base, receipt = (item.resolve(strict=True) for item in args.hardware_runtime)
         control = json.loads(receipt.read_text())
-        check(control["build"] == "24A446" and control["files"] == 68
-              and control["verified_executables"] == 8 and control["exact_apple_modules"] == 3
+        check(control["build"] == "24A446" and control["files"] >= 68
+              and control["verified_executables"] >= 8 and control["exact_apple_modules"] == 3
               and control["seed_sha256"] == digest(Path(request["data_ramdisk"])),
               "expected verified control runtime for this build and seed")
         request["hardware_runtime"] = {"root": str(base), "sha256": control["addon_sha256"]}

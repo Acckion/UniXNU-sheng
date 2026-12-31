@@ -17,7 +17,7 @@
 | Check rotation | [USB-down portrait, sensor axes and AssistiveTouch](docs/rf01-motion.md#panel-and-sensor-axes) |
 | Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
 
-The stock Apple service paths are included. Account sign-in, Store downloads, sync and notification delivery are unverified. No system image, account credential or board identity is published.
+The stock Apple service paths are included. Apple Account sign-in with two-factor authentication persists across reboot, a free App Store app completes purchase, download, installation and launch, and Photos iCloud sync is verified. [Apple services](docs/apple-services.md) also covers AppSync, protected-app FairPlay decryption, the Health device-to-device encryption limitation, and the remaining iCloud and APNs checks. No system image, account credential or board identity is published.
 
 **Use the dual build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
 
@@ -66,7 +66,7 @@ The [paired R5 build](docs/r1-build.md#compare-with-installed-r4) keeps the R4 r
 Part of [UniXNU](https://github.com/UniXNU/UniXNU). Xiaomi Pad 6S Pro 12.4 (`sheng`, SM8550), based on [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common).
 
 Target: **macOS 27.3 (`26C5035r`)** (16K CPU / 4K GPU hybrid, `NativeMetal`).
-iPadOS (`27` / `26` / `17`) is unmaintained and untested recently.
+The iPadOS 27 dual-boot path is documented at the top of this page.
 
 ## Status (macOS 27.3)
 
@@ -91,7 +91,7 @@ iPadOS (`27` / `26` / `17`) is unmaintained and untested recently.
 | Fingerprint | ✅ Working | FPC1020 TA, `Xiaomi Fingerprint.app`, `sudo` PAM (owner TAs) |
 | Buttons & LED | ✅ Working | Power/volume keys, status LED |
 | Camera | ✅ Working | Virtual UVC 1.1 (`QcomCamera` via `cam=1`) |
-| Apple Services | ✅ Working | Apple ID / iCloud, Mac App Store, AirPlay, Apple Music |
+| Apple Services | ✅ Working | Apple ID, Mac App Store, AirPlay, Apple Music |
 
 ## Setup, CI Build, and Flashing
 

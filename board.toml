@@ -90,6 +90,10 @@
 "dram_size" = "0x80000000"
 "skip_setup_tool" = "scripts/seed-data-skip-setup.py"
 "panic_screen" = true
+# iPadOS 27 (24A446) dasd -[_APRSMLFreezerRecommendation loadModel]: when loadTrialFreezerModel returns nil
+# (freezer_app_ranking_model.mlmodelc is absent), branch to the clean epilogue instead of passing nil to
+# +[NSURL fileURLWithPath:]. Matches the V57AP 24A446 fixup in UniXNU-fuxi.
+"text_fixups" = ["dasd,b7748,400200b4,c00c00b4"]
 # User-visible switches stay on the loader line. The iPadOS 27 SM8550 defaults
 # live in BootWatchdogPolicy.c and can be overridden here.
 # iPadOS: 120 Hz upper bound, OS may choose a longer frame interval.
@@ -275,7 +279,7 @@ ramdisk_max_bytes = 199229440
 ["os_overrides"."ipados-26.5.2-23F84"]
 "remove" = ["payload.install", "payload.root_policies", "payload.runtime", "kernel.prelink.roots", "kernel.embedded_components"]
 
-# sheng: the active tablet series keeps the approved 35 board patches. Do not append
+# sheng: the active tablet series keeps the approved 39 board patches. Do not append
 # the phone series or a second copy of a patch already provided by the core.
 # This branch targets an existing 256 GiB darwin partition on the 1 TB board.
 # The core's legacy table name only supplies image sizing. Never flash userdata.
@@ -362,8 +366,8 @@ lba_bytes = 4096
 
 ["os_overrides"."ipados-27.0.1-24A446"."payload"."runtime"]
 tool = "device:scripts/build-sheng-runtime.py"
-appsync = false
-apple_auth_compat = false
+appsync = true
+apple_auth_compat = true
 
 ["os_overrides"."ipados-27.0.1-24A446"."kernel"]
 # sheng vs fuxi: use the same device series entry for the J820AP dual target.

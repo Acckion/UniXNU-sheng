@@ -107,8 +107,8 @@ the driver leaves manual brightness alone.
 
 The [kernel display overlay](../patches/xnu/sheng-display-only.patch)
 expects the dedicated library and service together. The 24A446 runtime
-keeps AppSync disabled. There is no fallback to the old library name.
-Rebuild the kernel and runtime together. For an existing checkout,
+stages them alongside the AppleAuthStore and AppSync runtime. There is no
+fallback to the old library name. Rebuild the kernel and runtime together. For an existing checkout,
 [import the previous display service once](r1-build.md#prepare-the-display-input).
 Keep the [historical license notice](../scripts/sheng/brightness/LICENSE)
 with the Objective-C source. The other components mentioned in that

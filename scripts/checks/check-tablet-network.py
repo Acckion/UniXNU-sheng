@@ -25,6 +25,7 @@ def main():
             section("struct link_event {", "static_assert(sizeof(scan_result)"),
             section("void post_event(", "// ---- what the module tells us"),
             section("void on_connect_done(int result)", "void on_link_update("),
+            section("void on_link_update(", "// What the address configuration exchanges"),
             section("void on_scan_done() { tabletAirDone();", "#else"),
             section("volatile uint32_t sheng_wifi_sleep_off_enabled;", "\n}\nstatic bool gSleepRadioOff"),
             section("static bool gSleepRadioOff;", "\n#if !SHENG_WIFI_ETHERNET"),

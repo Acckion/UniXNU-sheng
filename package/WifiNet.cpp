@@ -6,6 +6,7 @@
 //
 // Layouts below are those the framework reads and writes; where a field's meaning is not known it is left zero. Every request is written
 // to the log (type, direction, length) and a request that is not handled is refused, so which ones the framework needs shows in the log.
+#include "WifiQuality.h"
 #ifndef SHENG_WIFI_TX_HOST_TEST
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -205,6 +206,7 @@ unsigned gScanCursor, gScanning;
 // When the channels were last scanned on the air and since when the link is up (WifiScanPolicy.h), in ms of the clock that counts sleep.
 sheng_wifi_air gAir;
 uint64_t gLinkUpMs;
+bool gLinkUp;   // the joined link is reported up to BSD and Apple80211
 uint64_t continuous_ms() { uint64_t ns = 0; absolutetime_to_nanoseconds(mach_continuous_time(), &ns); return ns / 1000000; }
 bool gUserJoin;  // the wireless daemon joined, left or switched the radio itself: the unattended test join steps aside
 uint32_t gLogged[256 / 32];
@@ -225,8 +227,26 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   const int error = sheng_kev_post(&msg);
   if (code != kEvScanDone || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
 }
+// Publish XNU's Link Quality Metric on en0 (State:/Network/Interface/en0/LinkQuality). Photos and dasd
+// pause discretionary sync when the path reports an unknown or poor LQM, so the driver must report it.
+// Called from station callbacks and the traffic thread, never from a BSD ioctl path.
+void publish_link_quality(bool stationUp, int dbm) {
+  static int lastQuality = 0x7fffffff;
+  static ifnet_t lastIf;
+#if SHENG_WIFI_ETHERNET
+  if (!gIf) gIf = sheng_ethernet_ifnet();
+#endif
+  if (!gIf) return;
+  const int quality = sheng_wifi_link_quality(gPower && !gLinkSuppressed, gLinkUp, stationUp, dbm);
+  if (ifnet_set_link_quality(gIf, quality) != 0) return;   // not fully attached yet: retry on the next update
+  if (lastIf != gIf || lastQuality != quality) {
+    lastIf = gIf; lastQuality = quality;
+    log(6, "wifi-net: en0 link quality %d", quality);
+  }
+}
 // link state for the network configuration: the interface's flags and the stack's own link events
 void post_link(bool up) {
+  gLinkUp = up;
   gLinkUpMs = up ? continuous_ms() : 0;
 #if SHENG_WIFI_ETHERNET
   sheng_ethernet_wifi_link(up);   // the family posts the link events and sets the interface's flags
@@ -240,6 +260,8 @@ void post_link(bool up) {
   msg.dv[0].data_length = sizeof payload; msg.dv[0].data_ptr = &payload;
   sheng_kev_post(&msg);
 #endif
+  nw_wifi_status st; nw_wifi_status_get(&st);
+  publish_link_quality(up && st.state == NW_STA_UP, st.signal_dbm);
 }
 
 void post_link_down(bool involuntary, int reason) {
@@ -365,6 +387,7 @@ void on_link_lost(int reason) {
 }
 void on_link_update(const nw_wifi_status *status) {
   if (!gPower || gLinkSuppressed || status->state != NW_STA_UP) return;
+  publish_link_quality(true, status->signal_dbm);
 #if SHENG_WIFI_ETHERNET
   if (status->tx_rate_100kbps) sheng_ethernet_wifi_speed(static_cast<uint64_t>(status->tx_rate_100kbps) * 100000ULL);
 #endif
@@ -1437,6 +1460,9 @@ void trafficLog(void *, wait_result_t) {
 #if SHENG_WIFI_ETHERNET
     if (!gIf) { gIf = sheng_ethernet_ifnet(); if (!gIf) continue; }
 #endif
+    // Recheck on the stats tick so enabling en0 again or a delayed ifnet attachment
+    // cannot leave the last OFF/UNKNOWN value stuck.
+    publish_link_quality(st.state == NW_STA_UP, st.signal_dbm);
     if (diagnostics && second % 10 == 0) {
       nw_control_stats control{}; nw_wifi_control_stats_get(&control);
       log(6, "wifi-net: control session %llu opened %llu closed %llu", static_cast<unsigned long long>(control.active_session),

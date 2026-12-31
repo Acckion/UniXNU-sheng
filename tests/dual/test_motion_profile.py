@@ -182,10 +182,13 @@ class MotionClass(unittest.TestCase):
                     verify(b"ShengMotionDisplay", tree, "dual-r26")
 
     def test_only_the_validated_mount_can_differ_from_r25t(self):
+        fixups = b"".join(value.encode() + b"\0" for value in
+                          tomllib.loads((SCRIPTS.parent / "board.toml").read_text())["payload"].get("text_fixups", []))
         old = fake()
         del old[product]['product-id']
         old[mount.PANEL] = {mount.ROTATION: struct.pack('<I', 90)}
-        old[mount.CHOSEN] = {mount.BOOT_KEY: struct.pack('<I', 270), 'random-seed': bytes(256)}
+        old[mount.CHOSEN] = {mount.BOOT_KEY: struct.pack('<I', 270), 'random-seed': bytes(256),
+                             'text-fixups': fixups}
         new = copy.deepcopy(old)
         new[mount.CHOSEN]['random-seed'] = bytes(range(256))
         check_tree(old, new, integrated=False)
@@ -199,6 +202,7 @@ class MotionClass(unittest.TestCase):
                     (mount.CHOSEN, mount.BOOT_KEY, struct.pack('<I', 270)),
                     (mount.CHOSEN, mount.ROTATION, bytes(4)),
                     (mount.CHOSEN, 'random-seed', bytes(256)),
+                    (mount.CHOSEN, 'text-fixups', bytes(8)),
                     (mount.PANEL, 'display-scale', bytes(4)),
                     (product, 'product-id', bytes(20))):
                 with self.subTest(key=key), patch.dict(new[path], {key: data}), self.assertRaises(ValueError):

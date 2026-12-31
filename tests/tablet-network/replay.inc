@@ -71,6 +71,49 @@ static void testSwitch() {
     tabletRadioPower(true);
 }
 
+static void testQuality() {
+    gPower = true;
+    gLinkSuppressed = false;
+    gLinkUp = false;
+    gLinkUpMs = 0;
+    linkQuality = -3;
+    linkQualityError = 0;
+    linkQualityCalls = 0;
+    radio = {};
+    radio.state = NW_STA_IDLE;
+    radio.signal_dbm = -50;
+    tabletRadioPower(true);
+    beginJoin();
+    radio.state = NW_STA_UP;
+    on_connect_done(NW_RES_OK);
+    assert(station.running && linkQuality == SHENG_WIFI_LQM_GOOD && linkQualityCalls > 0);
+    const struct { int dbm, want; } buckets[] = {
+        {-52, SHENG_WIFI_LQM_GOOD}, {-72, SHENG_WIFI_LQM_GOOD}, {-73, SHENG_WIFI_LQM_POOR},
+        {-82, SHENG_WIFI_LQM_POOR}, {-83, SHENG_WIFI_LQM_MINIMALLY_VIABLE},
+    };
+    for (const auto &b : buckets) {
+        radio.signal_dbm = b.dbm;
+        on_link_update(&radio);
+        assert(linkQuality == b.want);
+    }
+    radio.signal_dbm = 0;
+    on_link_update(&radio);
+    assert(linkQuality == SHENG_WIFI_LQM_UNKNOWN);
+    radio.signal_dbm = -127;
+    on_link_update(&radio);
+    assert(linkQuality == SHENG_WIFI_LQM_UNKNOWN);
+    // An ifnet that is not fully attached yet reports ENXIO; the next update retries and applies.
+    linkQualityError = ENXIO;
+    radio.signal_dbm = -50;
+    on_link_update(&radio);
+    assert(linkQuality == SHENG_WIFI_LQM_UNKNOWN);
+    linkQualityError = 0;
+    on_link_update(&radio);
+    assert(linkQuality == SHENG_WIFI_LQM_GOOD);
+    on_link_lost(4);
+    assert(!station.running && linkQuality == SHENG_WIFI_LQM_OFF);
+}
+
 static void testIoctls() {
     WifiAppleRssiBounds bounds{};
     assert(boundsRequest(106, {sizeof bounds, &bounds}) == 0);

@@ -33,14 +33,20 @@ from sheng_release.history import (
 def check_r25t_tree(old, new, *, integrated):
     """Validate both mounts before comparing the remaining R25T properties."""
     from sheng import sheng_display_mount as mount
+    import tomllib
 
     mount.verify_angles(old, motion=False)
     mount.verify_angles(new, motion=integrated)
     seed = 'random-seed'
     a, b = pack['chosen'](old)[seed], pack['chosen'](new)[seed]
     require(len(a) == len(b) == 256 and a != b, 'R26 invalid or reused seed')
+    expected_fixups = b"".join(value.encode() + b"\0" for value in
+                               tomllib.loads((BASE / "board.toml").read_text())["payload"].get("text_fixups", []))
+    require((pack['chosen'](new).get("text-fixups") or b"") == expected_fixups,
+            'missing signed text fixups in the boot device tree')
     expected = {p: dict(props) for p, props in old.items()}
     expected[mount.CHOSEN][seed] = b
+    expected[mount.CHOSEN]["text-fixups"] = expected_fixups
     if integrated:
         require(pack["PRODUCT"] in old and "product-id" not in old[pack["PRODUCT"]], 'unexpected baseline class')
         expected[pack["PRODUCT"]]["product-id"] = pack["public_class"](new)
@@ -409,8 +415,11 @@ def main():
         require(runtime['addon_sha256'] == meta['gpu_addon_sha256']
                 and runtime['trust_sha256'] == meta['trust_cache_sha256']
                 and runtime['driver'] == '19d7e705ad716b3659908a7bc2eb7536de0b65e0'
-                and (runtime['files'], runtime['firmware_files'], runtime['cache_entries'],
-                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (68, 7, 384, 42, 612),
+                and runtime.get('account_services') == 'apple_auth_store'
+                and runtime.get('installer') == 'appsync'
+                and runtime['files'] == len(read_addon(actual[payload.KERNEL + '.gpuaddon']))
+                and (runtime['firmware_files'], runtime['cache_entries'],
+                     runtime['wallpaper_files'], runtime['wallpaper_references']) == (7, 384, 42, 612),
                 'wrong runtime revision or incomplete archive')
         saved = w / 'services.json'
         subprocess.run([sys.executable, '-B', HERE / 'check-apple-services.py',
@@ -420,7 +429,7 @@ def main():
         services = json.loads(saved.read_text())
         indexed = [job for group in services['checked'].values() for job in group.values()]
         require(len(indexed) == 75 and len(services['checked']['nearby']) == 8
-                and services['final_jobs'] == 717
+                and services['final_jobs'] == 720
                 and len(services['checked']['tablet_ui']) == 14 and len(services['preference_panes']) == 8
                 and services['job_visibility_probe'] == 'org.unixnu.sheng-selfcheck'
                 and services['os_jobs_preserved'] is True, 'missing service checks')

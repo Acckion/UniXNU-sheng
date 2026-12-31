@@ -15,6 +15,7 @@ static_assert(SHENG_TABLET_WIFI_27 == EXPECT_STATION_MTU, "unexpected adapter ta
 #ifdef __APPLE__
 #include <sys/sockio.h>
 #endif
+#include "WifiQuality.h"
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #define SHENG_WIFI_ETHERNET 1
@@ -60,6 +61,9 @@ static unsigned linkUps, linkDowns, wirelessEvents, powerOff, powerOn;
 static uint32_t gConnectionId, gAir;
 static uint64_t gLinkUpMs, gLastPsScanMs;
 static bool gPower = true, gKeepJoin, gLinkSuppressed, gJoinPending, gAssocModern, gUserJoin;
+static bool gLinkUp;
+static int linkQuality = -3, linkQualityError;
+static unsigned linkQualityCalls;
 static int gAssocResult, m3, pending;
 static nw_wifi_status radio;
 static uint64_t continuous_ms() {assert(!locked); return nowMs;}
@@ -85,6 +89,13 @@ extern "C" void nw_wifi_status_get(nw_wifi_status *out) {*out = radio;}
 static void ifnet_set_flags(ifnet_t p, unsigned value, unsigned mask) {
     assert(p == &station && mask == IFF_RUNNING);
     p->running = (value & IFF_RUNNING) != 0;
+}
+static int ifnet_set_link_quality(ifnet_t p, int quality) {
+    assert(p == &station);
+    ++linkQualityCalls;
+    if (linkQualityError) return linkQualityError;
+    linkQuality = quality;
+    return 0;
 }
 static int sheng_kev_post(const kev_msg *msg) {
     assert(!locked);
@@ -178,9 +189,10 @@ int main(int argc, char **argv) {
     assert(tabletStationInit());
     testSleep();
     testSwitch();
+    testQuality();
     testIoctls();
     testScan();
-    printf("PASS %s: 442 valid MTUs, bounds, interface ownership, errors, link events, wake, request sizes, scan generations and 32 network switches\n", argv[1]);
+    printf("PASS %s: 442 valid MTUs, bounds, interface ownership, errors, link events, LQM buckets, wake, request sizes, scan generations and 32 network switches\n", argv[1]);
 #else
     assert(ioctlCase(gIf, &request) == 0 && !calls && station.mtu == 1500);
     assert(sentinel.mtu == 1500 && other.mtu == 1500 && !setError && kKernelRequest == &sentinel);

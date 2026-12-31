@@ -76,7 +76,7 @@
 	path = drivers/QcomSdx70Baseband
 	url = https://github.com/UniXNU/QcomSdx70Baseband.git
 
-# sheng: Reference only. The 24A446 tablet keeps the stock account path and does not select a replacement service.
+# sheng: Build the 24A446 AppleAuthStore compatibility library and daemons from this pinned source.
 [submodule "drivers/AppleAuthStore"]
 	path = drivers/AppleAuthStore
 	url = https://github.com/UniXNU/AppleAuthStore.git
