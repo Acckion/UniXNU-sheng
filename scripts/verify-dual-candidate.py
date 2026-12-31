@@ -61,8 +61,14 @@ def verify_r25t(a, meta, work, new, actual, receipt, *, integrated=False):
     if integrated:
         require(pack["PRODUCT"] in old and "product-id" not in old[pack["PRODUCT"]], 'unexpected baseline class')
         pack["public_class"](new)
+    import tomllib
+    expected_fixups = b"".join(value.encode() + b"\0" for value in
+                               tomllib.loads((BASE / "board.toml").read_text())["payload"].get("text_fixups", []))
+    require((pack['chosen'](new).get("text-fixups") or b"") == expected_fixups,
+            'missing signed text fixups in the boot device tree')
     def normalized(tree):
-        skip = {(("device-tree", "chosen"), "random-seed")}
+        skip = {(("device-tree", "chosen"), "random-seed"),
+                (("device-tree", "chosen"), "text-fixups")}
         if integrated:
             skip.add((pack["PRODUCT"], "product-id"))
         return {p: {k: v for k, v in obj.items() if (p, k) not in skip} for p, obj in tree.items()}

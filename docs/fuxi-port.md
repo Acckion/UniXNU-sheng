@@ -2,7 +2,7 @@
 
 This branch targets sheng on J820AP 24A446 with 16 GiB of memory and an existing separate darwin partition.
 
-The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the verified Apple Account and App Store state, AppSync and protected-app FairPlay support, and the remaining iCloud and APNs checks.
+The [file index](fuxi-files.tsv) records the pinned upstream Git objects and a local reference for each. A matching file does not prove that the device uses that code. See [Apple services](apple-services.md) for the verified Apple Account, App Store, AppSync, protected-app FairPlay and Photos iCloud sync state, the remaining iCloud and APNs checks, and the Health encryption-identity limitation.
 
 ## How to compare files
 
@@ -65,7 +65,7 @@ The former comparison used 291 entries from `6f0cb0d`. The present target has 29
 | QcomQshSensors | Same 6fd63289 source pin, portable clients only | [RF01 motion](rf01-motion.md) uses the tablet DSP transport. Six-pose rotation, level and compass still require device acceptance. |
 | FuxiCamera, QcomPmicFlash, QcomPmicHaptics | No verified 24A446 sheng service | Phone sensors, actuator, power rails and V57AP overlay are unsuitable. A camera probe and the tablet UVC source do not provide a working camera on this profile. |
 | QcomSdx70Baseband | Wi-Fi tablet | No cellular modem, telephony, GNSS modem service or eSIM activation. |
-| AppleAuthStore | [Pinned compatibility runtime](apple-services.md) | The tablet runtime builds `libunixnu_apple_auth_store.dylib`, `unixnu-anisetted`, `unixnu-nacd` and optional `unixnu-sapd` from a private copy of the pinned submodule after applying `patches/apple-auth-store/sheng-native-ios.patch`, `patches/apple-auth-store/sheng-store-guid-align.patch` and `patches/apple-auth-store/sheng-absinthe.patch`. Host staging, Apple Account two-factor sign-in that persists across reboot, and a free App Store app's download, installation and launch are recorded; iCloud sync and APNs remain separate checks. |
+| AppleAuthStore | [Pinned compatibility runtime](apple-services.md) | The tablet runtime builds `libunixnu_apple_auth_store.dylib`, `unixnu-anisetted`, `unixnu-nacd` and optional `unixnu-sapd` from a private copy of the pinned submodule after applying `patches/apple-auth-store/sheng-native-ios.patch`, `patches/apple-auth-store/sheng-store-guid-align.patch` and `patches/apple-auth-store/sheng-absinthe.patch`. Host staging, Apple Account two-factor sign-in that persists across reboot, a free App Store app's download, installation and launch, and Photos iCloud sync are recorded; Health cloud sync is blocked by missing device-to-device encryption/Manatee identity, and APNs remains a separate check. |
 
 ## Kernel, clocks and memory
 

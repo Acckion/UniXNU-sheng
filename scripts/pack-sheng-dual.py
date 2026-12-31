@@ -233,6 +233,7 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     if audio in before:
         check(before[audio] == after[audio], "conflicting previous audio node")
     allowed = {(("device-tree", "chosen"), "random-seed"),
+               (("device-tree", "chosen"), "text-fixups"),
                (("device-tree", "defaults"), "kern.maxvnodes"),
                (("device-tree", "product"), "product-soc-name")}
     if motion:
@@ -266,7 +267,7 @@ def compare(before, after, tablet_model=None, *, ipad_features=None, memory=Fals
     return {"nodes": len(after), "changed_properties": changes, "acoustic_id": 2029}
 
 
-def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs, tablet_model):
+def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs, tablet_model, text_fixups=b""):
     menu.fsck(image)
     meta = load(image.with_suffix(".json"))
     check(sha(image) == meta["payload_sha256"] and meta["payload_bytes"] == image.stat().st_size,
@@ -285,6 +286,8 @@ def verify_efi(image, original, records, kernel, root_hash, seed_hash, bootargs,
     for name, key in (("trustcache", "trust_sha256"), ("gpuaddon", "addon_sha256")):
         check(manifest[menu.KERNEL + "." + name] == records[key], "wrong " + name)
     tree = read_adt(files[menu.KERNEL + ".adt"])
+    check((chosen(tree).get("text-fixups") or b"") == text_fixups,
+          "unexpected signed text fixups")
     tag = refresh.profile(bootargs.split())
     motion = check_integrated_payload(files[menu.KERNEL], tree, tag)
     if motion:
@@ -420,7 +423,9 @@ def build(args):
     payload.begin_build(ctx)
     with refresh.display_node(devicetree):
         image = payload.build(ctx, kernel)
-    meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line, TABLET_MODEL)
+    text_fixups = b"".join(value.encode() + b"\0" for value in ctx.board["payload"].get("text_fixups", []))
+    meta = verify_efi(image, old, records, kernel, root_hash, records["seed_sha256"], line, TABLET_MODEL,
+                      text_fixups)
     sys.path[:0] = [str(tree / "kits/XnuPrelink"), str(HERE / "sheng-prelink")]
     from kc_image import Image
     from sheng_j820_layout import inspect

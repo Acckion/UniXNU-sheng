@@ -16,7 +16,7 @@
 | Check manual brightness | [System control, B1 wake restore and paired panel drivers](docs/tablet-input.md#manual-brightness) |
 | Test services | [Apple Account, App Store, iCloud and APNs](docs/apple-services.md) · [Boot self-check](docs/tablet-selfcheck.md) |
 
-The stock Apple service paths are included. Apple Account sign-in with two-factor authentication persists across reboot, and a free App Store app completes purchase, download, installation and launch. [Apple services](docs/apple-services.md) also covers AppSync, protected-app FairPlay decryption, and the remaining iCloud sync and APNs checks. No system image, account credential or board identity is published.
+The stock Apple service paths are included. Apple Account sign-in with two-factor authentication persists across reboot, a free App Store app completes purchase, download, installation and launch, and Photos iCloud sync is verified. [Apple services](docs/apple-services.md) also covers AppSync, protected-app FairPlay decryption, the Health device-to-device encryption limitation, and the remaining iCloud and APNs checks. No system image, account credential or board identity is published.
 
 **Use the dual build guide on this branch.** The inherited text below documents the upstream macOS target. Its package workflow, single-system installation and formatting directions do not apply to the dual layout. Never write an iPadOS image to Android userdata.
 

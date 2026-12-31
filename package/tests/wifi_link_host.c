@@ -3,9 +3,33 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../WifiLink.h"
+#include "../WifiQuality.h"
 
 int main(void)
 {
+    /* Link Quality Metric mapping: OFF when radio, link, or station is down; UNKNOWN for no RSSI; three buckets. */
+    for (int flags = 0; flags < 8; ++flags) {
+        for (int dbm = -128; dbm < 128; ++dbm) {
+            const int metric = sheng_wifi_link_quality(flags & 1, flags & 2, flags & 4, dbm);
+            if (flags != 7) assert(metric == SHENG_WIFI_LQM_OFF);
+            else if (dbm <= -127 || dbm >= 0) assert(metric == SHENG_WIFI_LQM_UNKNOWN);
+            else {
+                assert(metric == SHENG_WIFI_LQM_MINIMALLY_VIABLE ||
+                       metric == SHENG_WIFI_LQM_POOR || metric == SHENG_WIFI_LQM_GOOD);
+                assert(metric >= sheng_wifi_link_quality(1, 1, 1, dbm - 1));
+            }
+        }
+    }
+    assert(sheng_wifi_link_quality(1, 1, 1, -72) == SHENG_WIFI_LQM_GOOD);
+    assert(sheng_wifi_link_quality(1, 1, 1, -73) == SHENG_WIFI_LQM_POOR);
+    assert(sheng_wifi_link_quality(1, 1, 1, -82) == SHENG_WIFI_LQM_POOR);
+    assert(sheng_wifi_link_quality(1, 1, 1, -83) == SHENG_WIFI_LQM_MINIMALLY_VIABLE);
+    assert(sheng_wifi_link_quality(1, 1, 1, 0) == SHENG_WIFI_LQM_UNKNOWN);
+    assert(sheng_wifi_link_quality(1, 1, 1, -127) == SHENG_WIFI_LQM_UNKNOWN);
+    assert(sheng_wifi_link_quality(0, 1, 1, -50) == SHENG_WIFI_LQM_OFF);
+    assert(sheng_wifi_link_quality(1, 0, 1, -50) == SHENG_WIFI_LQM_OFF);
+    assert(sheng_wifi_link_quality(1, 1, 0, -50) == SHENG_WIFI_LQM_OFF);
+
     /* PHY mode mapping */
     assert(sheng_wifi_apple_phy_mode(NW_PHY_11AX, 5745) == SHENG_APPLE80211_MODE_11AX);
     assert(sheng_wifi_apple_phy_mode(NW_PHY_11BE, 5745) == SHENG_APPLE80211_MODE_11BE);

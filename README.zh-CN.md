@@ -11,7 +11,7 @@
 - [双系统构建](docs/r1-build.md)和[菜单核验](docs/dual-menu.md)需要本机原始备份。公开仓库不附带系统镜像、设备身份或账户材料。
 - [GPU](docs/tablet-gpu.md)、[纹理与壁纸](docs/tablet-graphics.md)、[触控与亮度](docs/tablet-input.md)、[无线网络](docs/tablet-network.md)和[启动自检](docs/tablet-selfcheck.md)各有主机检查说明。
 - [手动亮度与唤醒恢复](docs/tablet-input.md#manual-brightness)使用独立的 `ShengBacklight.dylib`。iPadOS 决定目标亮度，B1 适配系统请求，驱动负责写入和核对两路背光。
-- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)已验证 Apple 账户双重认证登录、重启后保持登录，以及免费 App Store 应用的购买、下载、安装和启动；AppSync、受保护应用的 FairPlay 解密以及待验证的 iCloud 同步和 APNs 投递见该页说明。
+- [Apple 账户、App Store、iCloud 和推送](docs/apple-services.md)已验证 Apple 账户双重认证登录、重启后保持登录、免费 App Store 应用的购买、下载、安装和启动，以及照片 iCloud 同步；AppSync、受保护应用的 FairPlay 解密、健康同步的设备端到端加密限制以及其余 iCloud 和 APNs 检查见该页说明。
 
 **保护双系统分区。** 使用上面的双系统构建流程。不要执行上游 macOS 的单系统安装或格式化命令，也不要向 Android 的 `userdata` 写入 iPadOS。
 

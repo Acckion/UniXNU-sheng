@@ -29,6 +29,16 @@ post BSD link and Apple80211 events. The phone coordinates its own
 power state machine with its display. This change keeps sheng's
 existing wake policy and the station's teardown and rejoin handling.
 
+## Link quality
+
+The tablet station publishes XNU's Link Quality Metric on en0 from the
+join state, link state and station RSSI. A down link or radio reports OFF,
+an absent sample reports UNKNOWN, and associated RSSI values map to the
+POSIX LQM buckets (20/50/100). The value is refreshed from station
+callbacks and the traffic thread so a delayed ifnet attachment recovers.
+On 24A446 the network stack reports `LQM: good` and Photos iCloud sync
+proceeds instead of pausing for poor network quality.
+
 ## Verification
 
 Run these checks from the device repository.
@@ -46,7 +56,8 @@ The tablet runner exercises the production MTU branch under address and
 undefined behavior sanitizers. The IPv4 and IPv6 cases traverse the same
 callback in opposite order. A host model supplies interface and radio
 events for ordinary sleep, opt-in radio-off and M3, delayed teardown and
-a new connection. It also checks errors and unrelated interfaces.
+a new connection. It also checks errors, LQM transitions and unrelated
+interfaces.
 
 A connected hotspot does not establish that a DHCP lease, route or DNS
 resolver is available. On the tablet, check those separately, compare

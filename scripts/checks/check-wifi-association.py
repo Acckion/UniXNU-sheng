@@ -47,6 +47,7 @@ prefix = r'''
 #include "nw_abi.h"
 #include "WifiScan.h"
 #include "WifiScanPolicy.h"
+#include "WifiQuality.h"
 #define SHENG_POWER_POLICY_IMPL 1
 #include "ShengPowerPolicy.h"
 volatile uint32_t sheng_power_mode = SHENG_PM_AUTO;
@@ -57,6 +58,7 @@ static int mock_bss_count, pool_trims;
 static void nw_wifi_buffer_pool_trim_mock() { ++pool_trims; }
 #define nw_wifi_buffer_pool_trim nw_wifi_buffer_pool_trim_mock
 using test_user_addr_t = uintptr_t;
+using ifnet_t = int;
 #define user_addr_t test_user_addr_t
 struct apple80211req { uint32_t req_len; user_addr_t req_data; uint32_t req_kernel = 0; int32_t req_val = 0; };
 static bool copy_fault, gUserJoin, gKeyed, gKeepJoin, had_bssid, had_key;
@@ -65,6 +67,8 @@ static uint64_t gLinkUpMs;
 static uint64_t continuous_ms() { return mock_now_ms; }
 static constexpr uint32_t kScanReq = 10, kScanTypeCached = 3;
 static bool gPower = true, gLinkSuppressed, gAssocModern, gJoinPending;
+static bool gLinkUp;
+static int linkQuality = -3;
 static uint32_t gConnectionId, gLastCleanedConnectionId;
 static uint32_t gVirtualIfState[5];
 static int gAssocResult, calls, connect_error;
@@ -118,6 +122,7 @@ static std::vector<Event> sent;
 static int ifnet_set_flags(int, unsigned flags, unsigned mask) {
     if_flags = (if_flags & ~mask) | (flags & mask); return 0;
 }
+static int ifnet_set_link_quality(int, int quality) { linkQuality = quality; return 0; }
 static int sheng_kev_post(kev_msg *msg) {
     Event event{msg->kev_class, msg->event_code, {}};
     for (auto &v : msg->dv) {
@@ -214,11 +219,11 @@ int main() {
     }
     auto rq = fixture(656, 32, 6);
     assert(associate(rq) == 0);
-    physical.state = NW_STA_UP; physical.ssid_len = 8;
+    physical.state = NW_STA_UP; physical.ssid_len = 8; physical.signal_dbm = -60;
     memcpy(physical.ssid, "test-net", 8);
     memcpy(physical.bssid, "\x02\x11\x22\x33\x44\x55", 6);
     on_connect_done(NW_RES_OK);
-    assert(gAssocResult == 1 && (if_flags & IFF_RUNNING));
+    assert(gAssocResult == 1 && (if_flags & IFF_RUNNING) && linkQuality == SHENG_WIFI_LQM_GOOD);
     assert(sent.size() == 5 && sent[1].cls == 6 && sent[1].code == 9);
     assert(sent[1].data.size() == 564 && !memcmp(sent[1].data.data(), "en0\0", 4));
     // APPLE80211_M_BSSID_CHANGED (code 3) carries the 28-byte payload with reason = 3 (LINK_UP_JOIN) at offset 0x18.
@@ -254,7 +259,7 @@ int main() {
     physical.state = NW_STA_UP;
     uint32_t off[6] = {1, 1, 0}; apple80211req pr = {sizeof off, reinterpret_cast<user_addr_t>(off)};
     assert(power(pr) == 0 && disconnects == 1 && !gPower && gLinkSuppressed);
-    assert(power_calls == 1 && last_power == 0);
+    assert(power_calls == 1 && last_power == 0 && linkQuality == SHENG_WIFI_LQM_OFF);
     assert(!(if_flags & IFF_RUNNING) && sent.size() == 6);
     assert(sent[0].cls == 1 && sent[0].code == KEV_DL_LINK_OFF);
     assert(sent[1].cls == 6 && sent[1].code == 4 && sent[1].data.size() == 48);
